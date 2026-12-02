@@ -223,6 +223,7 @@ function render_custom_pr_selector(frm) {
                                 <th width="110px" class="text-right">${__('Qty to Bill')}</th>
                             </tr></thead>
                             <tbody>${rows_html || '<tr><td colspan="6" class="text-center p-4">All items in this supplier/mode filtered have been billed.</td></tr>'}</tbody>
+                            ${data.length ? `<tfoot><tr style="font-weight:700; background:#f5f7fa;"><td colspan="3" class="text-right">${__('Total')} · ${data.length} ${__('items')}</td><td colspan="2"></td><td class="text-right">${flt(data.reduce((s, d) => s + flt(d.pending_qty), 0), 2)}</td></tr></tfoot>` : ''}
                         </table>
                     </div>
                 </div>`;

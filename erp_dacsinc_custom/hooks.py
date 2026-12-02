@@ -49,7 +49,9 @@ app_include_js = [
     # Workspace shortcuts without a count filter are not counted (single DocTypes have no table)
     "/assets/erp_dacsinc_custom/js/shortcut_count_fix.js?v=1.0.0",
     # "Add charges": freight / packing / insurance lines at the goods' GST rate (docs/charges.md)
-    "/assets/erp_dacsinc_custom/js/charges.js?v=1.0.1"
+    "/assets/erp_dacsinc_custom/js/charges.js?v=1.0.1",
+    # Live "Total" under editable-qty tables (Send Qty / Qty to Receive …) — see live_total.js
+    "/assets/erp_dacsinc_custom/js/live_total.js?v=1.0.0"
 ]
 
 app_include_css = [
@@ -340,11 +342,16 @@ doc_events = {
         "on_trash": "erp_dacsinc_custom.access_reverse.on_custom_docperm_change",
     },
     # Submitted closing → sales report email with Excel (pos_notify.py).
-    # Cash in the drawer: counted / handed over / left, a reason for any short or extra (pos_cash.py).
+    # Cash in the drawer: counted / handed over / expenses / left, a reason for any short or extra (pos_cash.py).
     "POS Closing Entry": {
         "validate": "erp_dacsinc_custom.pos_cash.closing_validate",
         "before_submit": "erp_dacsinc_custom.pos_cash.closing_before_submit",
-        "on_submit": "erp_dacsinc_custom.pos_notify.send_closing_report",
+        "on_submit": [
+            # Post the cash taken out / expenses first — if it can't post, the closing won't submit.
+            "erp_dacsinc_custom.pos_cash.post_cash_journal",
+            "erp_dacsinc_custom.pos_notify.send_closing_report",
+        ],
+        "on_cancel": "erp_dacsinc_custom.pos_cash.reverse_cash_journal",
     },
     # Card / UPI open at 0; the cash opening is carried from the last closing, or has a reason.
     "POS Opening Entry": {
@@ -813,6 +820,8 @@ after_migrate = [
     "erp_dacsinc_custom.pos_request.setup",
     # Cash-in-the-drawer fields on POS Opening / Closing Entry (pos_cash.py). Idempotent.
     "erp_dacsinc_custom.pos_cash.create_fields",
+    # Sales Order › Order Category (Corporate / School), mandatory (so_order_category.py). Idempotent.
+    "erp_dacsinc_custom.so_order_category.setup_fields",
     # Sheets changed locally and pushed with the code are taken once (access_sync).
     "erp_dacsinc_custom.access_sync.sync_from_bundle",
     "erp_dacsinc_custom.order_flow_permissions.sync_order_flow_page_roles",
@@ -943,6 +952,9 @@ override_whitelisted_methods = {
     # Global search without master records the user may not open (master_guard.py)
     "frappe.utils.global_search.search": "erp_dacsinc_custom.master_guard.global_search",
     "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice": "erp_dacsinc_custom.purchase_order.make_purchase_invoice_custom",
+    # Sales Order from a 'to Lead' Quotation reuses the Lead's existing customer
+    # (Lead.custom_lead_customer) instead of creating a duplicate (sales_order_from_quotation.py)
+    "erpnext.selling.doctype.quotation.quotation.make_sales_order": "erp_dacsinc_custom.sales_order_from_quotation.make_sales_order",
     # POS Profile "Brands" table — see pos_brand_filter.py
     "erpnext.selling.page.point_of_sale.point_of_sale.get_items": "erp_dacsinc_custom.pos_brand_filter.get_items",
     # Recent Orders also searches the walk-in name / mobile — see pos_walkin.py

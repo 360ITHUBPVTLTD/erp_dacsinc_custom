@@ -3626,13 +3626,22 @@ def get_item_stock_details_bulk(item_bom_pairs, sales_order_name):
                     sc_defaults["service_item"] = last_service[0].service_item
 
         # 8c. Pick Lists that ERPNext still counts as holding this item's stock.
-        # If any of them is stale (its Sales Order line is already delivered) it will
-        # silently block every new Pick List for this item, so report it up front.
+        # If any of them is stale (its Sales Order LINE is already fully delivered) it
+        # will silently block every new Pick List for this item, so report it up front.
+        #
+        # "Stale" is keyed off the whole Sales Order line being delivered
+        # (so_delivered >= so_line_qty), NOT off this one Pick List's quantity. On a
+        # line still partly open, an open Pick List is the genuine remaining pick
+        # balance (ready to ship), not a stale blocker — the same cap the main pick
+        # pipeline uses (picked_sub_undelivered). Comparing against the Pick List's own
+        # qty used to flag that balance as "Held by a Closed Order" on partly-delivered
+        # lines, especially when the same item sits on several lines of one order.
         blockers = [b for b in pick_blockers_by_item.get(item_code, []) if flt(b.held_qty) > 0]
         stale_blockers = [
             {"pick_list": b.pick_list, "pick_status": b.pick_status, "held_qty": flt(b.held_qty),
-             "sales_order": b.sales_order, "qty": flt(b.qty), "so_delivered": flt(b.so_delivered)}
-            for b in blockers if flt(b.so_delivered) >= flt(b.qty) > 0
+             "sales_order": b.sales_order, "qty": flt(b.qty), "so_delivered": flt(b.so_delivered),
+             "so_line_qty": flt(b.so_line_qty)}
+            for b in blockers if flt(b.so_line_qty) > 0 and flt(b.so_delivered) >= flt(b.so_line_qty)
         ]
         if stale_blockers:
             from erp_dacsinc_custom import pick_people
@@ -4688,7 +4697,9 @@ def _get_pick_blockers(item_codes):
              (SELECT IFNULL(SUM(sii.qty), 0) FROM `tabSales Invoice Item` sii
                JOIN `tabSales Invoice` si ON si.name = sii.parent
                WHERE sii.so_detail = pli.sales_order_item AND si.docstatus = 1 AND IFNULL(si.update_stock, 0) = 1)
-            ) AS so_delivered
+            ) AS so_delivered,
+            (SELECT IFNULL(soi.qty, 0) FROM `tabSales Order Item` soi
+               WHERE soi.name = pli.sales_order_item) AS so_line_qty
         FROM `tabPick List Item` pli
         JOIN `tabPick List` pl ON pl.name = pli.parent
         WHERE pli.item_code IN %(items)s
@@ -5034,6 +5045,18 @@ def create_pick_list_for_items(sales_order, items=None):
     return {"created": created}
 
 
+def _request_bom_cache():
+    """A dict scoped to the current request, so BOM explosions and their Bin
+    stock snapshots are computed once per page load and shared across every
+    check_bom_raw_materials_in_stock call in it (the tracker checks many Sales
+    Orders against the same BOMs). frappe.local is torn down when the request
+    ends, so nothing leaks between requests or users."""
+    cache = getattr(frappe.local, "_of_bom_rm_cache", None)
+    if cache is None:
+        cache = frappe.local._of_bom_rm_cache = {}
+    return cache
+
+
 def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_order=None):
     """
     True only if every raw material in `bom_no` has enough qty physically in
@@ -5059,16 +5082,27 @@ def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_o
     if not bom_no or qty_needed <= 0:
         return True, []
 
-    cache = bom_cache if bom_cache is not None else {}
+    # One request-level cache shared across every call (see _request_bom_cache):
+    # the same BOM is exploded, and its stock snapshotted, once per page load
+    # instead of once per Sales Order. A snapshot against current Bin quantities
+    # is exactly the existing contract (the docstring above), so sharing it is
+    # value-identical — the DB doesn't change mid-request.
+    cache = bom_cache if bom_cache is not None else _request_bom_cache()
     rm_lines = cache.get(bom_no)
     if rm_lines is None:
-        try:
-            bom_doc = frappe.get_doc("BOM", bom_no)
-        except frappe.DoesNotExistError:
+        # Read only the BOM Item columns used, and BOM.quantity, instead of
+        # frappe.get_doc("BOM", ...) which hydrates every child table. A BOM
+        # that doesn't exist has no quantity → treat as fulfilled, as before.
+        bom_batch_qty = frappe.db.get_value("BOM", bom_no, "quantity")
+        if bom_batch_qty is None:
             cache[bom_no] = []
             return True, []
+        bom_items = frappe.db.sql("""
+            SELECT item_code, item_name, uom, stock_uom, stock_qty, qty
+            FROM `tabBOM Item` WHERE parent = %s ORDER BY idx
+        """, bom_no, as_dict=True)
 
-        rm_codes = [bi.item_code for bi in bom_doc.items]
+        rm_codes = [bi.item_code for bi in bom_items]
         stock_map = {}
         if rm_codes:
             for s in frappe.db.sql("""
@@ -5083,9 +5117,9 @@ def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_o
         # what makes `qty_per_fg` actually mean that, for any BOM whose own
         # Quantity isn't 1 (same normalization get_pending_so_with_raw_materials_summary
         # and _explode_rm_requirements apply to this same BOM data).
-        bom_batch_qty = flt(bom_doc.quantity) or 1.0
+        bom_batch_qty = flt(bom_batch_qty) or 1.0
         rm_lines = []
-        for bi in bom_doc.items:
+        for bi in bom_items:
             qty_per_fg = (flt(bi.stock_qty) if bi.stock_qty else flt(bi.qty)) / bom_batch_qty
             rm_lines.append({
                 "item_code": bi.item_code,

@@ -817,6 +817,7 @@ function generate_stock_overview_table(frm, callback) {
                 <table class="so-table so-table--rows">
                     <thead>
                         <tr>
+                            <th style="width:4%;" title="Serial number">Sl No</th>
                             <th style="width:18%; min-width:190px;">Item</th>
                             <th style="width:7%;">Required</th>
                             <th style="width:7%;">Delivered</th>
@@ -829,7 +830,7 @@ function generate_stock_overview_table(frm, callback) {
                         </tr>
                     </thead>
                     <tbody id="stock-tbody">
-                        <tr><td colspan="9" class="so-empty">
+                        <tr><td colspan="10" class="so-empty">
                             <i class="fa fa-spinner fa-spin"></i> Loading Stock Data…
                         </td></tr>
                     </tbody>
@@ -845,7 +846,7 @@ function generate_stock_overview_table(frm, callback) {
     const tbody = container.find('#stock-tbody');
 
     if (!items.length) {
-        tbody.html('<tr><td colspan="9" class="text-center text-muted" style="padding:20px;">Add Items to See Their Stock Status.</td></tr>');
+        tbody.html('<tr><td colspan="10" class="text-center text-muted" style="padding:20px;">Add Items to See Their Stock Status.</td></tr>');
         return;
     }
 
@@ -863,7 +864,7 @@ function generate_stock_overview_table(frm, callback) {
         },
         callback: (r) => {
             if (!r.message) {
-                tbody.html('<tr><td colspan="9" class="text-center text-danger" style="padding:20px;">Error Loading Stock Details.</td></tr>');
+                tbody.html('<tr><td colspan="10" class="text-center text-danger" style="padding:20px;">Error Loading Stock Details.</td></tr>');
                 return;
             }
 
@@ -909,11 +910,13 @@ function generate_stock_overview_table(frm, callback) {
             // and rendered as one short checklist above the table.
             const so_summary = { needs_invoice_qty: 0, ready_to_ship_qty: 0, shortfall_qty: 0 };
 
+            let _slno = 0;
             const rows_html = items.map(item => {
                 // The API key is "ITEM_CODE||bom_or_no_bom" (plus "||<line>" when the item is on several lines)
                 const pair_key = so_stock_pair_key(frm, item);
                 const d = dataMap[pair_key];
                 if (!d) return '';
+                const _sl = ++_slno;   // running Serial No, counted only for rows that actually render
 
                 // ── BOM chip: compact pill, full ID on hover ──────────
                 const bom_no = d.bom_no || item.bom_no || '';
@@ -1508,6 +1511,7 @@ function generate_stock_overview_table(frm, callback) {
                 // anywhere on the row opens it.
                 const main_row = `
                     <tr class="so-row-main${rm_row_html ? ' is-toggleable' : ''}" data-pair-key="${esc(pair_key)}">
+                        <td class="so-num so-slno">${_sl}</td>
                         <td>
                             <div class="so-stack">
                                 <div>
@@ -1543,7 +1547,19 @@ function generate_stock_overview_table(frm, callback) {
                 return main_row + rm_row_html;
             }).join('');
 
-            tbody.html(rows_html || '<tr><td colspan="9" class="so-empty">No Valid Items Found.</td></tr>');
+            tbody.html(rows_html || '<tr><td colspan="10" class="so-empty">No Valid Items Found.</td></tr>');
+
+            // Total row (item count + Required / Delivered totals) — display only, no flow change.
+            const _tot_items = items.filter(it => dataMap[so_stock_pair_key(frm, it)]);
+            if (_tot_items.length) {
+                tbody.append(`<tr class="so-row-total" style="font-weight:700; background:var(--subtle-fg,#f5f7fa);">
+                    <td></td>
+                    <td class="text-right">${__('Total')} · ${_tot_items.length} ${__('items')}</td>
+                    <td>${so_qty(_tot_items.reduce((s, it) => s + flt(it.qty), 0))}</td>
+                    <td>${so_qty(_tot_items.reduce((s, it) => s + flt(it.delivered_qty), 0))}</td>
+                    <td colspan="6"></td>
+                </tr>`);
+            }
 
             // One short checklist, aggregated across every line, so the very
             // first thing someone sees on opening this order is exactly
@@ -1853,6 +1869,7 @@ function show_so_picklists_modal(frm, pick_lists) {
     const table_html = `<div class="so-scroll"><table class="so-table">
         <thead><tr><th>Sales Order</th><th>Customer</th><th>Pick List</th><th>Item</th><th>Qty</th><th>Warehouse</th><th>Status</th><th></th></tr></thead>
         <tbody>${rows_html}</tbody>
+        <tfoot><tr style="font-weight:700;"><td colspan="4" class="text-right">${__('Total')} · ${pick_lists.length} ${__('rows')}</td><td>${so_qty(pick_lists.reduce((s, r) => s + flt(r.qty), 0))}</td><td colspan="3"></td></tr></tfoot>
     </table></div>`;
 
     so_open_modal(`Pick Lists — ${frm.doc.name}`, table_html);
@@ -1941,7 +1958,7 @@ function _wire_row_toggle_and_search(container, tbody, frm) {
         $count.text(term ? `${shown} of ${$rows.length}` : '');
         tbody.find('tr.so-no-match').remove();
         if (term && shown === 0) {
-            tbody.append(`<tr class="so-no-match"><td colspan="9" class="so-empty">No Items Match “${esc(term)}”.</td></tr>`);
+            tbody.append(`<tr class="so-no-match"><td colspan="10" class="so-empty">No Items Match “${esc(term)}”.</td></tr>`);
         }
     };
 
@@ -2393,7 +2410,7 @@ function get_rm_breakdown_html(data, so_name, docstatus, pair_key) {
 
     return `
         <tr class="so-rm-row">
-            <td colspan="9">
+            <td colspan="10">
                 <div class="so-rm">
                     <div class="so-rm__head" style="flex-direction:column; align-items:stretch; gap:8px;">
                         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:space-between;">
@@ -5313,6 +5330,7 @@ function show_details_modal(pair_key, type, extra) {
             <table class="so-table">
                 <thead><tr><th>Pick List</th><th>Status</th><th>Warehouse</th><th>Qty</th><th>Picked</th><th>Delivery</th><th>Action</th></tr></thead>
                 <tbody>${doc_rows || '<tr><td colspan="7" class="so-empty">No pick lists found.</td></tr>'}</tbody>
+                ${doc_rows ? `<tfoot><tr style="font-weight:700;"><td colspan="3" class="text-right">${__('Total')} · ${docs.length} ${__('pick lists')}</td><td>${so_qty(docs.reduce((s, x) => s + flt(x.qty), 0))}</td><td>${so_qty(docs.reduce((s, x) => s + flt(x.picked_qty), 0))}</td><td colspan="2"></td></tr></tfoot>` : ''}
             </table>`, true)
             + (has_draft
                 ? `<p class="so-hint"><i class="fa fa-pencil"></i>
@@ -5342,6 +5360,7 @@ function show_details_modal(pair_key, type, extra) {
             <table class="so-table">
                 <thead><tr><th>Warehouse</th><th>Qty</th></tr></thead>
                 <tbody>${wh_rows}</tbody>
+                ${wh_rows ? `<tfoot><tr style="font-weight:700;"><td class="text-right">${__('Total')} · ${(rm_item.rm_stock_breakdown || []).length} ${__('warehouses')}</td><td>${so_qty((rm_item.rm_stock_breakdown || []).reduce((s, w) => s + flt(w.actual_qty), 0))}</td></tr></tfoot>` : ''}
             </table>`, wh_rows, 'Only the VV Puram - IND row above counts toward this order\'s Raw Material calculations.');
     }
 
@@ -5664,6 +5683,13 @@ function so_embroidery_trips_section(d, item_code) {
         <table class="so-table">
             <thead><tr><th>Embroidery Work Order</th><th>Jobber</th><th>Sent on</th><th>Sent</th><th>Received</th><th>At Jobber</th><th>Action</th></tr></thead>
             <tbody>${rows}</tbody>
+            <tfoot><tr style="font-weight:700;">
+                <td colspan="3" class="text-right">${__('Total')} · ${hist.length} ${__('trips')}</td>
+                <td>${so_qty(hist.reduce((s, t) => s + flt(t.sent), 0))}</td>
+                <td>${so_qty(hist.reduce((s, t) => s + flt(t.received), 0), 'pos')}</td>
+                <td>${f(hist.reduce((s, t) => s + flt(t.at_jobber), 0))}</td>
+                <td></td>
+            </tr></tfoot>
         </table>`, true, 'Every trip for this item, including finished ones');
 }
 
@@ -6155,6 +6181,15 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                         <th class="text-right">${__('Can Send')}</th><th>${__('Send Qty')}</th>
                     </tr></thead>
                     <tbody>${rows}</tbody>
+                    <tfoot><tr class="bg-light" style="font-weight:700;">
+                        <td></td>
+                        <td class="text-right">${__('Total')} · ${items.length} ${__('items')}</td>
+                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.qty), 0))}</td>
+                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.sent_from_so) + flt(x.sent_from_po), 0))}</td>
+                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.draft_pick_qty), 0))}</td>
+                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.sendable), 0))}</td>
+                        <td class="text-right cc-live-total" data-sum=".so-fp-qty" data-dp="2">0</td>
+                    </tr></tfoot>
                 </table></div>` },
             // Only suppliers marked as jobbers (Supplier → Is Jobber).
             { fieldtype: 'Link', fieldname: 'supplier', label: __('Full Piece Jobber'), options: 'Supplier', reqd: 1,

@@ -182,9 +182,15 @@ const OF_EWO_FILTERS = (key, jobber_label) => [['received', 'select', OF_TRI('re
 // Stock Tracker counts for this warehouse by default (the store everything is picked from).
 const OF_MAIN_WAREHOUSE = 'VV Puram - IND';
 
+// Tabs (besides the tracker's SO subtab) whose rows are Sales Orders and so
+// share the one Order Category filter dropdown (#of-tracker-category) and send
+// its value as `order_category`. Finance / Logistics only *show* the category
+// (invoice rows can span orders of more than one category), so they're not here.
+const OF_CATEGORY_TABS = ['approval', 'billing', 'picklist'];
+
 const OF_TABLE_FILTERS = {
-    'approval': [['approval_stage', 'mirror', '#of-approval-stage', 'Approval stage'], ['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['customer', 'link', 'Customer']],
-    'tracker.so': [['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['industry', 'mirror', '#of-tracker-industry', 'Industry'],
+    'approval': [['approval_stage', 'mirror', '#of-approval-stage', 'Approval stage'], ['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['customer', 'link', 'Customer']],
+    'tracker.so': [['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['industry', 'mirror', '#of-tracker-industry', 'Industry'], ['order_category', 'mirror', '#of-tracker-category', 'Order Category'],
         ['delivery', 'select', [['not', 'Not dispatched'], ['partly', 'Partly dispatched'], ['fully', 'Fully dispatched', 1]], 'Dispatch'],
         ['customer', 'link', 'Customer']],
     'tracker.mr': [['ordered', 'select', OF_TRI('ordered'), 'Ordered'], ['received', 'select', OF_TRI('received', true), 'Received'],
@@ -192,7 +198,7 @@ const OF_TABLE_FILTERS = {
         ['customer', 'link', 'Customer'], ['pos', 'pos']],
     'tracker.ewo_fp': OF_EWO_FILTERS('ewo_fp', 'Jobber').concat([['customer', 'link', 'Customer']]),
     'tracker.ewo_pn': OF_EWO_FILTERS('ewo_pn', 'Jobber').concat([['customer', 'link', 'Customer']]),
-    'picklist': [['status', 'status', 'pl', 'Status'], ['customer', 'link', 'Customer'], ['item', 'link', 'Item']],
+    'picklist': [['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['status', 'status', 'pl', 'Status'], ['customer', 'link', 'Customer'], ['item', 'link', 'Item']],
     'purchase.po': OF_PO_FILTERS.concat([['supplier', 'link', 'Supplier'], ['customer', 'link', 'Customer']]),
     'purchase.receipt': [['status', 'status', 'receipt', 'Billing'], ['supplier', 'link', 'Supplier']],
     'purchase.bill': [['supplier', 'link', 'Supplier']],
@@ -205,7 +211,8 @@ const OF_TABLE_FILTERS = {
     // "Waiting for invoice" is on by default (the empty value): only orders with delivered qty not
     // yet invoiced, fully or partly; "All orders" shows the whole queue (order_flow_api.get_billing_flow).
     'billing': [['invoice', 'select', [['all', 'All orders']], 'Waiting for invoice', 'Yes (incl. partly invoiced)'],
-        ['stage', 'select', [['deliver', 'Ready for Delivery Note'], ['bill', 'Needs invoice']], 'Stage'], ['customer', 'link', 'Customer']],
+        ['stage', 'select', [['deliver', 'Ready for Delivery Note'], ['bill', 'Needs invoice']], 'Stage'],
+        ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['customer', 'link', 'Customer']],
     // e-Invoice / e-Way Bill (order_flow_api._EINV_CHOICES / _EWB_CHOICES): any of them may be a paid
     // invoice, so each one switches to All orders (the third value).
     'accounts.receivables': [['status', 'status', 'inv', 'Payment'], ['goods', 'select', OF_GOODS('delivered'), 'Delivery'],
@@ -260,6 +267,7 @@ class OrderFlow {
         this.uniform_status_filter = ''; // Embroidery Transfers tab only — see #of-uniform-status
         this.stock_warehouse_filter = OF_MAIN_WAREHOUSE; // Stock Tracker: counts for the main warehouse unless another is chosen
         this.tracker_industry_filter = ''; // Sales Tracker's SO subtab only — see #of-tracker-industry
+        this.tracker_category_filter = ''; // Sales Tracker's SO subtab only — Order Category (Corporate/School), see #of-tracker-category
         this.approval_rejected_stage_filter = ''; // SO Approvals' Rejected Orders sub-tab only — 'merchandiser' | 'final'
 
         // Draft/Submitted filter-pill state, per tab + sub-list — '' means
@@ -783,6 +791,7 @@ class OrderFlow {
                 merchandiser_filter: this.merchandiser_filter, approval_stage_filter: this.approval_stage_filter,
                 uniform_status_filter: this.uniform_status_filter, stock_warehouse_filter: this.stock_warehouse_filter,
                 tracker_industry_filter: this.tracker_industry_filter,
+                tracker_category_filter: this.tracker_category_filter,
                 tracker_subtab: this.tracker_subtab, pur_subtab: this.pur_subtab, job_subtab: this.job_subtab,
                 acc_subtab: this.acc_subtab, approval_subtab: this.approval_subtab,
             }));
@@ -804,7 +813,7 @@ class OrderFlow {
         if (p.docstatus_filter && typeof p.docstatus_filter === 'object') {
             Object.keys(this.docstatus_filter).forEach(t => Object.assign(this.docstatus_filter[t], p.docstatus_filter[t] || {}));
         }
-        ['merchandiser_filter', 'approval_stage_filter', 'uniform_status_filter', 'tracker_industry_filter'].forEach(k => { this[k] = str(p[k]); });
+        ['merchandiser_filter', 'approval_stage_filter', 'uniform_status_filter', 'tracker_industry_filter', 'tracker_category_filter'].forEach(k => { this[k] = str(p[k]); });
         if (p.stock_warehouse_filter !== undefined) this.stock_warehouse_filter = str(p.stock_warehouse_filter);
         ['tracker_subtab', 'pur_subtab', 'job_subtab', 'acc_subtab', 'approval_subtab'].forEach(k => { if (str(p[k])) this[k] = p[k]; });
         this._prefs_dates = { from: str(p.date_from), to: str(p.date_to) };
@@ -828,6 +837,7 @@ class OrderFlow {
         if (!$b.find('#of-days').val()) { $b.find('#of-days').val('120'); this.days = 120; }   // an old option
         $b.find('#of-approval-stage').val(this.approval_stage_filter || '');
         $b.find('#of-uniform-status').val(this.uniform_status_filter || '');
+        $b.find('#of-tracker-category').val(this.tracker_category_filter || '');   // Order Category (static options; a remembered choice)
         $b.find('.of-stage-btn').removeClass('is-active').filter(`[data-stage="${this.stage_filter}"]`).addClass('is-active');
         if (!$b.find('.of-stage-btn.is-active').length) {
             this.stage_filter = 'all';
@@ -1163,6 +1173,11 @@ class OrderFlow {
                     <select class="of-select of-moved" id="of-tracker-industry" style="display: none;" title="Filter by customer industry">
                         <option value="">All Industries</option>
                     </select>
+                    <select class="of-select of-moved" id="of-tracker-category" style="display: none;" title="Filter by Order Category">
+                        <option value="">All Categories</option>
+                        <option value="Corporate">Corporate</option>
+                        <option value="School">School</option>
+                    </select>
                     <select class="of-select" id="of-scope">
                         <option value="open">Open orders</option>
                         <option value="all">All orders</option>
@@ -1301,6 +1316,7 @@ class OrderFlow {
                     .filter(`[data-subtab="${sub}"]`).addClass('is-active');
                 this.$body.find('#of-stage-bar').toggleClass('of-hidden', sub !== 'so');
                 this.$body.find('#of-tracker-industry').toggle(sub === 'so');
+                this.$body.find('#of-tracker-category').toggle(sub === 'so');
                 this.update_show_pos_visibility();
                 ['so', 'mr', 'fp', 'pn'].forEach(s => {
                     this.$body.find(`#of-tracker-sec-${s}`).toggleClass('of-hidden', s !== sub);
@@ -1395,6 +1411,7 @@ class OrderFlow {
         this.$body.on('change', '#of-uniform-status', (e) => { this.uniform_status_filter = e.target.value; this.reset_all_pagination(); this.refresh(true); });
         this.$body.on('change', '#of-stock-warehouse', (e) => { this.stock_warehouse_filter = e.target.value; this.reset_all_pagination(); this.refresh(true); });
         this.$body.on('change', '#of-tracker-industry', (e) => { this.tracker_industry_filter = e.target.value; this.reset_all_pagination(); this.refresh(true); });
+        this.$body.on('change', '#of-tracker-category', (e) => { this.tracker_category_filter = e.target.value; this.reset_all_pagination(); this.refresh(true); });
 
         // Draft/Submitted filter pills — Purchase Flow's PO/Receipt, Job
         // Work's PO/Receipt/EWO, Sales Tracker's MR sub-tab (see
@@ -2457,6 +2474,7 @@ class OrderFlow {
                               { fieldtype: 'Float', fieldname: 'qty', label: __('Received now'), in_list_view: 1, columns: 1 },
                               { fieldtype: 'Link', fieldname: 'to_warehouse', options: 'Warehouse', label: __('Into warehouse'), in_list_view: 1, columns: 3 },
                           ] },
+                        { fieldtype: 'HTML', fieldname: 'total_note', options: `<div style="text-align:right;font-weight:700;padding:6px 2px;">${__('Total')} · ${pending.length} ${__('lines')} · ${__('Pending')} <b>${of_round2(pending.reduce((s, l) => s + flt_of(l.pending_qty), 0))}</b></div>` },
                     ],
                     primary_action_label: __('Receive'),
                     primary_action: () => {
@@ -2483,6 +2501,15 @@ class OrderFlow {
                     },
                 });
                 dialog.$wrapper.addClass('of-receive-lines-dialog');   // fixed lines: no add / upload
+                // Cap "Received now" at the line's Pending — you can't receive more than is out
+                // at the jobber. (Submit already blocks it; this stops the over-entry up front.)
+                dialog.$wrapper.on('change', '.grid-row [data-fieldname="qty"]', function () {
+                    const name = $(this).closest('.grid-row').attr('data-name');
+                    const row = (dialog.fields_dict.lines.grid.get_data() || []).find(r => r.name === name);
+                    if (row && flt_of(row.qty) > flt_of(row.pending_qty)) {
+                        frappe.model.set_value(row.doctype, row.name, 'qty', flt_of(row.pending_qty));
+                    }
+                });
                 dialog.show();
             });
         });
@@ -2701,7 +2728,7 @@ class OrderFlow {
     }
 
     update_merchandiser_visibility() {
-        const show = (this.active === 'approval' || this.active === 'tracker') && this.merch_filter_allowed();
+        const show = (this.active === 'approval' || this.active === 'tracker' || this.active === 'picklist') && this.merch_filter_allowed();
         this.$body.find('#of-merchandiser').toggle(show);
     }
 
@@ -2726,6 +2753,10 @@ class OrderFlow {
         this.$body.find('#of-uniform-status').toggle(tab === 'uniform');
         this.$body.find('#of-stock-warehouse').toggle(tab === 'stock');
         this.$body.find('#of-tracker-industry').toggle(tab === 'tracker' && this.tracker_subtab === 'so');
+        // Order Category applies to every tab whose rows are Sales Orders (the SO
+        // subtab of the tracker, plus Approvals / Pending DN-SI / Pick Lists).
+        this.$body.find('#of-tracker-category').toggle(
+            (tab === 'tracker' && this.tracker_subtab === 'so') || OF_CATEGORY_TABS.includes(tab));
         // Scope/days scope Sales-Order-linked activity, which the Stock
         // Tracker's global item report has none of.
         // Stock Tracker is a live report (neither applies); SO Approvals lists
@@ -2784,7 +2815,7 @@ class OrderFlow {
         if (this.active !== 'tracker') this.load_summary();
         if (force) this.cache = {};
 
-        const key = `${this.active}:${this.days}:${this.scope}:${this.stage_filter}:${this.search}:${this.merchandiser_filter}:${this.approval_stage_filter}:${this.uniform_status_filter}:${this.stock_warehouse_filter}:${this.tracker_industry_filter}:${JSON.stringify(this.docstatus_filter[this.active] || {})}:${this.pagination_cache_part(this.active)}:${JSON.stringify(this.party_args(this.active))}`;
+        const key = `${this.active}:${this.days}:${this.scope}:${this.stage_filter}:${this.search}:${this.merchandiser_filter}:${this.approval_stage_filter}:${this.uniform_status_filter}:${this.stock_warehouse_filter}:${this.tracker_industry_filter}:${this.tracker_category_filter}:${JSON.stringify(this.docstatus_filter[this.active] || {})}:${this.pagination_cache_part(this.active)}:${JSON.stringify(this.party_args(this.active))}`;
         if (this.cache[key]) {
             this._req_seq = (this._req_seq || 0) + 1;   // any answer still on its way is now stale
             this.$body.find(`#of-panel-${this.active}`).removeClass('of-is-loading');
@@ -2823,12 +2854,15 @@ class OrderFlow {
 
         // merchandiser only narrows Approvals and Tracker — every other tab
         // stays unscoped by it (see update_merchandiser_visibility)
-        const merch = ((this.active === 'approval' || this.active === 'tracker') && this.merch_filter_allowed())
+        const merch = ((this.active === 'approval' || this.active === 'tracker' || this.active === 'picklist') && this.merch_filter_allowed())
             ? (this.merchandiser_filter || null) : null;
         const args = { days: this.days, search: this.search || null, scope: this.scope, merchandiser: merch, approval_stage: this.approval_stage_filter || null };
         if (this.active === 'tracker') {
             args.stage_filter = this.stage_filter;
             args.industry = this.tracker_industry_filter || null;
+        }
+        if (this.active === 'tracker' || OF_CATEGORY_TABS.includes(this.active)) {
+            args.order_category = this.tracker_category_filter || null;
         }
         if (this.active === 'uniform') {
             args.status = this.uniform_status_filter || null;
@@ -2862,14 +2896,14 @@ class OrderFlow {
                 method: 'erp_dacsinc_custom.order_flow_api.get_summary',
                 // Same filters as the rows below it — merchandiser included — so a
                 // stage card's count always equals what clicking it lists.
-                args: Object.assign({ days: this.days, scope: this.scope, search: this.search || null, merchandiser: this.merchandiser_filter || null, approval_stage: this.approval_stage_filter || null, industry: this.tracker_industry_filter || null }, this.party_args('tracker'))
+                args: Object.assign({ days: this.days, scope: this.scope, search: this.search || null, merchandiser: this.merchandiser_filter || null, approval_stage: this.approval_stage_filter || null, industry: this.tracker_industry_filter || null, order_category: this.tracker_category_filter || null }, this.party_args('tracker'))
             }).then(r => {
                 if (req !== this._summary_seq || this.active !== 'tracker') return;   // superseded
                 const s = r.message || {};
                 this.render_tracker_summary(s);
             });
         } else {
-            const key = `${this.active}:${this.days}:${this.scope}:${this.stage_filter}:${this.search}:${this.merchandiser_filter}:${this.approval_stage_filter}:${this.uniform_status_filter}:${this.stock_warehouse_filter}:${this.tracker_industry_filter}:${JSON.stringify(this.docstatus_filter[this.active] || {})}:${this.pagination_cache_part(this.active)}:${JSON.stringify(this.party_args(this.active))}`;
+            const key = `${this.active}:${this.days}:${this.scope}:${this.stage_filter}:${this.search}:${this.merchandiser_filter}:${this.approval_stage_filter}:${this.uniform_status_filter}:${this.stock_warehouse_filter}:${this.tracker_industry_filter}:${this.tracker_category_filter}:${JSON.stringify(this.docstatus_filter[this.active] || {})}:${this.pagination_cache_part(this.active)}:${JSON.stringify(this.party_args(this.active))}`;
             const data = this.cache[key];
             if (data) {
                 if (this.active === 'purchase') this.render_purchase_summary(data);
@@ -3976,6 +4010,7 @@ class OrderFlow {
                             ${is_new ? '<span class="of-new-dot" title="New activity notification"></span>' : ''}
                             ${o.is_overdue ? '<span class="of-chip of-chip--bad" style="margin-left:4px;">Overdue</span>' : ''}
                             ${o.skip_delivery_note ? '<span class="of-chip" style="margin-left:4px; background:#e83e8c; color:#fff; font-size:9px; padding:2px 5px; border-radius:3px; font-weight:700;">Direct Bill</span>' : ''}
+                            ${of_category_chip(o.custom_order_category)}
                             <div class="of-meta" style="font-weight:500;">
                                 <a href="/app/customer/${encodeURIComponent(o.customer)}" target="_blank" style="color:inherit;">${of_customer_display(o.customer_name || o.customer, o.contact_person_name)}</a>
                             </div>
@@ -5354,13 +5389,15 @@ class OrderFlow {
                 : of_round2(r.picked_qty);
             return `<tr>
                 <td><a href="/app/pick-list/${encodeURIComponent(r.name)}" target="_blank"
-                       style="font-weight:700;">${of_esc(r.name)}</a>
+                       style="font-weight:700;">${of_esc(r.name)}</a>${of_category_chip(r.order_categories)}
                     <div class="of-micro text-muted">${of_esc(r.purpose || '')}</div>
                     ${of_creator_html(r)}</td>
                 <td class="of-pl-status">${status_pill(r)}</td>
                 <td>${of_esc(r.customer_name || r.customer || '')}
                     ${r.customer && r.customer_name && r.customer !== r.customer_name
-                        ? `<div class="of-micro text-muted">${of_esc(r.customer)}</div>` : ''}</td>
+                        ? `<div class="of-micro text-muted">${of_esc(r.customer)}</div>` : ''}
+                    ${r.merchandiser_user ? `<div class="of-micro" style="margin-top:2px;color:var(--of-info);" title="Merchandiser assigned to this customer">
+                        <i class="fa fa-user"></i> ${of_esc(r.merchandiser_name || r.merchandiser_user)}</div>` : ''}</td>
                 <td>${so_links || '<span class="of-val--zero">—</span>'}</td>
                 <td style="min-width:200px;text-align:left;">${of_pl_items_html(r.items, of_num(r.docstatus) === 0)}</td>
                 <td>${of_round2(r.total_qty)}</td>
@@ -5446,7 +5483,7 @@ class OrderFlow {
 
             return `<tr data-so="${of_esc(o.name)}" class="of-row-main">
                 <td><i class="fa fa-caret-right of-so-toggle" data-so="${of_esc(o.name)}" style="cursor:pointer; width:12px; font-size:14px; color:var(--text-light);"></i>
-                    ${of_so_link(o.name, {bold: true})}<a href="#" class="of-order-status" data-so="${o.name}" title="${of_esc(__('Order Status — where every item of this order is right now'))}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; border-radius:4px; background:var(--of-blue-tint, rgba(52,152,219,.12)); color:var(--of-blue, #2980b9); font-size:11px; vertical-align:middle; text-decoration:none;"><i class="fa fa-map-signs"></i></a>
+                    ${of_so_link(o.name, {bold: true})}<a href="#" class="of-order-status" data-so="${o.name}" title="${of_esc(__('Order Status — where every item of this order is right now'))}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; border-radius:4px; background:var(--of-blue-tint, rgba(52,152,219,.12)); color:var(--of-blue, #2980b9); font-size:11px; vertical-align:middle; text-decoration:none;"><i class="fa fa-map-signs"></i></a>${of_category_chip(o.custom_order_category)}
                     ${of_creator_html(o)}</td>
                 <td style="text-align:left;">
                     <a href="/app/customer/${encodeURIComponent(o.customer)}" target="_blank" style="font-weight:600;">${of_customer_display(o.customer_name || o.customer, o.contact_person_name)}</a>
@@ -5508,7 +5545,7 @@ class OrderFlow {
                     <a href="/app/customer/${encodeURIComponent(s.customer)}" target="_blank" style="font-weight:600;">${of_customer_display(s.customer_name || s.customer, s.contact_person_name)}</a>
                     <div class="of-micro text-muted">${of_esc(s.customer || '')}</div>${of_remark_html(s.remarks)}
                 </td>
-                <td>${of_so_links(s.sales_orders)}
+                <td>${of_so_links(s.sales_orders)}${of_category_chip(s.order_categories)}
                     ${s.so_customer_names ? `<div class="of-micro text-muted">${of_esc(s.so_customer_names)}</div>` : ''}</td>
                 <td class="of-meta">${of_date(s.posting_date)}
                     <div class="of-micro">Due ${of_date(s.due_date)}</div></td>
@@ -5825,7 +5862,7 @@ class OrderFlow {
                 ` : ''}
                 <td>
                     <i class="fa fa-caret-right of-so-toggle" data-so="${o.name}" style="cursor:pointer; width:12px; font-size:14px; color:var(--text-light);"></i>
-                    ${of_so_link(o.name, {bold: true})}
+                    ${of_so_link(o.name, {bold: true})}${of_category_chip(o.custom_order_category)}
                     <div class="of-meta" style="font-weight:500;">
                         <a href="/app/customer/${encodeURIComponent(o.customer)}" target="_blank" style="color:inherit;">${of_customer_display(o.customer_name || o.customer, o.contact_person_name)}</a>
                     </div>
@@ -6341,6 +6378,13 @@ class OrderFlow {
                         <tbody>
                             ${rows_html || `<tr><td colspan="9" class="of-empty"><i class="fa fa-inbox"></i>No transfers found.</td></tr>`}
                         </tbody>
+                        ${transfers.length ? `<tfoot><tr style="font-weight:700; background:var(--subtle-fg,#f5f7fa);">
+                            <td class="text-right">${__('Total')} · ${transfers.length} ${__('transfers')}</td>
+                            <td style="text-align:left;">${transfers.reduce((s, t) => s + ((t.items || []).length), 0)} ${__('items')}</td>
+                            <td><b>${of_round2(transfers.reduce((s, t) => s + flt_of(t.qty), 0))}</b></td>
+                            <td><b>${of_round2(transfers.reduce((s, t) => s + flt_of(t.received_qty), 0))}</b></td>
+                            <td colspan="5"></td>
+                        </tr></tfoot>` : ''}
                     </table>
                 </div>
                 ${of_pagination_html('uniform', null, data)}
@@ -6609,7 +6653,7 @@ class OrderFlow {
                 <td style="text-align:left;">
                     <a href="/app/customer/${encodeURIComponent(r.customer)}" target="_blank" style="font-weight:600;">${of_esc(r.customer_name || r.customer)}</a>
                 </td>
-                <td>${of_so_links(r.sales_orders)}</td>
+                <td>${of_so_links(r.sales_orders)}${of_category_chip(r.order_categories)}</td>
                 <td class="of-meta">${of_date(r.posting_date)}</td>
                 <td style="font-weight:700;">${of_money(r.grand_total, r.currency)}</td>
                 <td>${status_pill}</td>
@@ -6880,6 +6924,18 @@ function of_esc(v) {
     if (v === undefined || v === null) return '';
     return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
         .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Order Category chip(s) shown next to a Sales Order everywhere it appears on
+// this dashboard (green Corporate, purple School). Accepts a single value
+// ("Corporate") or a comma-joined list ("Corporate, School") — an invoice or a
+// Pick List can cover orders of more than one category — and renders one chip
+// each. Empty / no category renders nothing.
+function of_category_chip(cat) {
+    if (!cat) return '';
+    return String(cat).split(',').map(c => c.trim()).filter(Boolean).map(c =>
+        `<span class="of-chip" style="margin-left:4px; background:${c === 'School' ? '#8e44ad' : '#16a085'}; color:#fff; font-size:9px; padding:2px 5px; border-radius:3px; font-weight:700;" title="Order Category">${of_esc(c)}</span>`
+    ).join('');
 }
 
 // A role can be configured to SEE a Sales Order on this dashboard (the tab

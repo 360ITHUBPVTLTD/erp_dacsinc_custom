@@ -414,6 +414,34 @@
 			return out;
 		};
 
+		// "MRP (incl. tax)" column in the item list (list view only). The server
+		// (pos_brand_filter.get_items) puts mrp_incl_tax = POS Price + the item's GST on each
+		// item; here it is shown as a column, between Price and UOM. Added from the app, not core.
+		const orig_header = Sel.render_item_list_column_header;
+		Sel.render_item_list_column_header = function () {
+			const $h = $(orig_header.apply(this, arguments));
+			if (!$h.find(".column-mrp").length) {
+				$h.find(".column-price").after(`<div class="column-mrp">${__("MRP (incl. tax)")}</div>`);
+			}
+			return $h;
+		};
+		const orig_item_html = Sel.get_item_html;
+		Sel.get_item_html = function (item) {
+			const html = orig_item_html.apply(this, arguments);
+			const mrp = flt(item && item.mrp_incl_tax);
+			if (mrp <= 0) return html;   // no MRP to show — leave the item as core rendered it
+			const txt = format_currency(mrp, item && item.currency, flt(mrp, 2) % 1 != 0 ? 2 : 0);
+			const $el = $(html);
+			if (this.hide_images) {
+				// list view: the MRP as a column, between Price and UOM
+				$el.find(".item-detail > .item-price").after(`<div class="item-mrp">${txt}</div>`);
+			} else {
+				// card view: the MRP as a small line under the rate
+				$el.find(".item-detail > .item-rate").after(`<div class="item-mrp-card">${__("MRP")} ${txt}</div>`);
+			}
+			return $el;
+		};
+
 		// Item search. Only the first 500 items (alphabetical) are loaded into the screen, so a
 		// search there alone misses everything after them. Matches among the loaded items show at
 		// once; the server (pos_brand_filter.get_conditions: every word in code, name, barcode,
@@ -503,6 +531,26 @@
 		const css = document.createElement("style");
 		css.id = "dacs-pos-style";
 		css.textContent = `
+			/* list view (items-container.hide-item-image): one 5-column grid shared by the header row and
+			   every item row, so columns line up exactly and never overflow (minmax(0, …fr) fits the width). */
+			.point-of-sale-app .items-container.hide-item-image > .list-column,
+			.point-of-sale-app .items-container.hide-item-image > .item-wrapper > .item-detail {
+				display: grid !important;
+				grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) !important;
+				gap: 0.75rem !important; align-items: center !important; width: 100% !important; }
+			.point-of-sale-app .items-container.hide-item-image > .list-column > div,
+			.point-of-sale-app .items-container.hide-item-image > .item-wrapper > .item-detail > div {
+				width: auto !important; min-width: 0 !important; text-align: left !important; }
+			.point-of-sale-app .items-container.hide-item-image > .list-column > .column-qty-available,
+			.point-of-sale-app .items-container.hide-item-image > .item-wrapper > .item-detail > .item-qty-available {
+				text-align: right !important; justify-self: end !important; }
+			.point-of-sale-app .items-container.hide-item-image > .item-wrapper > .item-detail > .item-mrp {
+				font-weight: 600; color: #1a7f37; }
+			/* card/grid view: the MRP as a small line under the rate; let the box grow so it isn't clipped */
+			.point-of-sale-app .item-wrapper > .item-detail:has(> .item-mrp-card) {
+				height: auto !important; min-height: 4.6rem !important; padding-bottom: 4px; }
+			.point-of-sale-app .item-wrapper > .item-detail > .item-mrp-card {
+				font-size: 12px; font-weight: 600; color: #1a7f37; margin-top: 2px; line-height: 1.2; }
 			/* opening dialog: what the last closing left in the drawer */
 			.dacs-carry { padding: 10px 12px; border-radius: var(--border-radius-md, 8px); background: var(--subtle-fg, #f4f5f6);
 				font-size: var(--text-sm, 13px); line-height: 1.5; margin-bottom: 4px; }
