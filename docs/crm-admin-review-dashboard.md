@@ -166,6 +166,20 @@ assigned to you"), both in the preview and on create. `create_duplicate_lead` is
 longer `allow_guest`. It needs a signed-in user with Lead create permission who can open
 the source lead.
 
+## Quotation Sent (User Wise): attributed to the lead owner
+
+In `get_lead_category_report`, the Quotation Sent section counts **submitted** quotations
+(`docstatus = 1`) whose `transaction_date` is in the selected range (all submitted when no
+range is picked), and attributes each to the **lead owner**, not the user who created it —
+someone else (often an admin or back-office) raises the quotation on the salesperson's behalf,
+and the Lead section is grouped by lead owner too. The lead owner is read from the quotation's
+`custom_lead_owner` (filled from the Lead on creation, `custom_script.py`); the creator (`owner`)
+is only a fallback when `custom_lead_owner` is blank (e.g. an old customer quotation with no lead).
+So a quotation merges into the same user row as that user's leads. A **DAC CRM** user (not Head /
+Administrator) sees only the quotations of the leads they own (scope on `custom_lead_owner`); Head /
+Administrator see every user's. Count = number of such quotations, revenue = sum of `grand_total`,
+split by `quotation_to` (Customer / Lead).
+
 ## Roles and access
 
 Hiding something in the page is not a control; every rule below is enforced on the server.

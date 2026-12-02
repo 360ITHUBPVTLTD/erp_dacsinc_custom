@@ -137,6 +137,7 @@ function mr_stock_panel(frm) {
 					<thead><tr><th>${__("Item")}</th><th class="text-right">${__("Requested")}</th>
 						<th class="text-right">${__("At target warehouse")}</th><th class="text-right">${__("At source warehouse")}</th><th></th></tr></thead>
 					<tbody>${body}</tbody>
+					<tfoot><tr style="font-weight:700;"><td class="text-right">${__("Total")} · ${rows.length} ${__("items")}</td><td class="text-right">${format_number(rows.reduce((s, d) => s + (flt(d.qty) || 0), 0))}</td><td colspan="3"></td></tr></tfoot>
 				</table>`);
 		});
 	}, 300);

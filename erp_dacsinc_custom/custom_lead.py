@@ -1353,18 +1353,20 @@ def get_lead_category_report(from_date=None, to_date=None):
     if from_date and to_date:
         quotation_filters["transaction_date"] = ["between", [from_date, to_date]]
 
-    # Scope quotations to the current user exactly like the leads above: a DAC CRM user
-    # (not DAC CRM Head / Administrator) must see only the quotations they created in the
-    # "Quotation Sent (User Wise)" section, not every user's. The section is grouped by
-    # q.owner, so filter on the same field so their row's totals stay correct.
+    # The "Quotation Sent (User Wise)" section is attributed to the **lead owner**, not the
+    # user who created the quotation — someone else (e.g. an admin or back-office) often raises
+    # it on the salesperson's behalf, and the Lead section is grouped by lead owner too. The
+    # lead owner is captured on the quotation as custom_lead_owner (from the Lead); the creator
+    # (owner) is only a fallback when it's blank. A DAC CRM user (not DAC CRM Head / Administrator)
+    # sees only the quotations of the leads they own, so scope on the same field.
     if not is_admin:
-        quotation_filters["owner"] = user
+        quotation_filters["custom_lead_owner"] = user
 
     quotations = frappe.get_all(
         "Quotation",
         filters=quotation_filters,
         fields=[
-            "name", "owner", "quotation_to", "party_name",
+            "name", "owner", "custom_lead_owner", "quotation_to", "party_name",
             "grand_total", "transaction_date", "status","customer_name"
         ],
         order_by="transaction_date desc"
@@ -1373,7 +1375,7 @@ def get_lead_category_report(from_date=None, to_date=None):
     all_quotation_labels = set()
 
     for q in quotations:
-        owner = q.owner or "Unknown"
+        owner = q.custom_lead_owner or q.owner or "Unknown"  # the lead owner, creator only as fallback
         label = q.quotation_to or "Unknown"
         revenue = float(q.grand_total or 0)
         all_quotation_labels.add(label)

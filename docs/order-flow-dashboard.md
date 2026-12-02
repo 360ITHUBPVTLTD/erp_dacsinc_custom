@@ -48,6 +48,19 @@ A Pick List that is fully picked but not yet delivered has status
 appear under Open — that queue is **Pending DN/SI**'s job, and duplicating it
 here would just mean two tabs claiming the same work.
 
+The **Customer** column also names the **merchandiser** assigned to that
+customer, under the customer name (same blue user line as the Sales Tracker
+row). There is no merchandiser field on the Pick List — it is derived live
+from the Pick List's own customer: `get_pick_list_flow` `LEFT JOIN`s
+`tabCustomer`/`tabUser` on `pl.customer` and returns `merchandiser_user` /
+`merchandiser_name` per row (LEFT, so a Pick List with no customer — a plain
+transfer — still lists, just blank). It is also **filterable**: the shared
+`#of-merchandiser` dropdown is now shown on this tab too (same
+admin/final-approver visibility rule as the Sales Tracker — `merch_filter_allowed`;
+a scoped Merchandiser User is already limited to their own customers' Pick
+Lists and so never sees the dropdown), and `get_pick_list_flow` takes a
+`merchandiser` argument narrowing to `plcust.custom_merchandiser_user`.
+
 Each row's Action column shows the one thing it is waiting on: **Submit**
 (a draft — submitting it from here calls the same
 `update_and_submit_pick_list` the Sales Order widget uses, with no row edits,
@@ -208,6 +221,30 @@ anyone — those would only be dead choices in the dropdown).
 every caller that shares that function — `get_sales_tracker` and
 `get_summary` both narrow by it, keeping the stage tiles above the table in
 agreement with the rows below.
+
+Every Sales Order also carries an **Order Category** (`custom_order_category`,
+Select: **Corporate** / **School**, mandatory, default **Corporate** —
+`so_order_category.py`, created by `setup_fields` on `after_migrate` and the
+`sales_order_order_category` patch, which also backfills every pre-existing
+order to Corporate so the new mandatory field never blocks an old draft or an
+amend). The field replaces ERPNext's own **Order Type** (Sales / Maintenance /
+Shopping Cart) on the form: that standard field is unused here and is hidden by
+a Property Setter (`setup_fields`), keeping its "Sales" default so nothing that
+reads `order_type` downstream breaks.
+
+**It appears wherever this dashboard shows a Sales Order.** Each order gets a
+small colour-coded chip next to its number (green Corporate, purple School —
+`of_category_chip`). One shared **category filter** dropdown
+(`#of-tracker-category`, static Corporate/School) is shown on every tab whose
+rows *are* Sales Orders: the Sales Tracker's SO subtab plus the tabs in
+`OF_CATEGORY_TABS` (**Approvals**, **Pending DN/SI**, **Pick Lists**). Those
+callers each take an `order_category` argument — a plain
+`so.custom_order_category` condition (threaded through `get_sales_tracker` and
+`get_summary` so the tracker tiles and rows agree; a Pick List spans orders, so
+there it's an `EXISTS` over the Pick List's lines, and the chip lists every
+category the list covers). **Finance** and **Logistics** rows are invoices,
+which can bill orders of more than one category, so they *show* the category
+(derived from the invoice's Sales Orders) but have no category dropdown.
 
 The tracker's own primary Action Required button is visually emphasized
 (`td > .of-action-btn` — bigger, bolder, a subtle shadow) so it reads as
@@ -2332,3 +2369,30 @@ list can show and filter by it:
 - **Form:** `get_so_approvers` returns `stage` (`so_stage.for_form`, recomputed on open), and the
   headline shows the Order Stage (submitted orders) or a red "Rejected at … by … on … — Reason"
   (`so_stage_alert_html` in `sales_order.js`).
+
+## Performance — why the tracker stays fast as data grows
+
+`get_sales_tracker`, `get_summary` and `get_billing_flow` all run `_get_tracker_rows`, which computes
+each order's stage (`_compute_stage_info`) for *every* matching order, and the stage of a not-yet-sourced
+order asks "could its BOMs be made from stock now?". Two things keep that from becoming a per-order query
+storm, and **must not be undone**:
+
+- **BOMs are read in bulk, never `frappe.get_doc("BOM", …)`.** `_rm_ready_for_sco` reads every BOM it
+  needs from `tabBOM Item` in one query; `check_bom_raw_materials_in_stock` reads `tabBOM Item` +
+  `tabBOM.quantity` for the one BOM it's asked about. `get_doc` hydrates every child table of the BOM
+  (items, operations, scrap, exploded items) — with thousands of BOMs that was the single biggest cost
+  (~3k queries per tracker load). The columns read are the only ones used, so this is value-identical.
+- **One request-level BOM cache (`_request_bom_cache` in `custom_script.py`).** `check_bom_raw_materials_in_stock`
+  shares one BOM-explosion + stock snapshot across every call in a page load (the tracker checks many
+  orders against the same BOMs), instead of a fresh cache per Sales Order. A snapshot against current
+  `tabBin` is the existing contract, so sharing it changes no result — the DB doesn't move mid-request.
+- **Indexes on the hot join/filter columns** (`patches/order_flow_perf_indexes.py`, add-only): `tabPick
+  List Item.sales_order` / `.sales_order_item`, `tabCustomer.custom_merchandiser_user` / `.industry`,
+  `tabSubcontracting Order.purchase_order`, `tabEmbroidery Work Order.saels_order_id` / `.purchase_order`,
+  `tabMaterial Request Item.sales_order`. None were indexed; each was a full scan that slows with every
+  new row and competes with other users' scans — exactly the "slower with more data / more users" case.
+
+Together these cut the three heavy calls from ~5–6 s to ~1.4 s each on the current dataset, and the
+indexes matter most under the growth and concurrency that a single warm timing doesn't show. The two
+heavy calls on a tracker refresh (`get_sales_tracker` + `get_summary`) are deliberately **not** merged
+or cross-request cached — that would risk showing stale counts — so keeping each call cheap is the lever.

@@ -62,3 +62,23 @@ custom_duplicate_lead_id = main` — so it is the same set whether the form is o
 or on any duplicate. A quotation's Sales Orders are the docstatus < 2 Sales Orders whose line
 `prevdoc_docname` is that quotation (the same link `sync_lead_data` uses to drive the Lead → Order
 transition and PO value).
+
+## Sales Order from a 'to Lead' quotation — reuse the Lead's existing customer
+
+A Quotation can still be raised the ordinary way **to the Lead** (`quotation_to = "Lead"`), not only
+through the duplicate-lead "Create › Quotation" path above. When such a Lead already belongs to a
+customer we know — recorded on the Lead as `custom_lead_customer` — making the Sales Order used to
+create a **brand-new, duplicate Customer**: ERPNext's `_make_customer`
+(`erpnext/selling/doctype/quotation/quotation.py`) only reuses an existing Customer when
+`Customer.lead_name` equals the Lead, and never consults `custom_lead_customer`.
+
+`sales_order_from_quotation.make_sales_order` overrides the whitelisted
+`erpnext.selling.doctype.quotation.quotation.make_sales_order` (both the Quotation form's "Create ›
+Sales Order" button and the "make SO for selected items" dialog route through it). It is identical to
+stock except, for a 'to Lead' quotation whose Lead has an **existing active** `custom_lead_customer`
+(and where ERPNext would not already find a Customer via `lead_name`), the Sales Order reuses **that**
+customer instead of creating a duplicate. It leaves every other path untouched — a 'to Customer'
+quotation, a Lead with no `custom_lead_customer`, a disabled one, or a Lead ERPNext can already resolve
+on its own all fall straight through to stock behaviour. The override returns `None` from
+`resolved_existing_customer` in each of those cases, so the swap of `_make_customer` only happens for
+the one case that would otherwise duplicate, and the swap is scoped to that one quotation.

@@ -345,6 +345,32 @@ Server: `get_item_stock_details_bulk` in `custom_script.py`.
 Client: `public/js/sales_order.js` (`get_rm_breakdown_html` and the FG row's
 Status/Next Action cell around `so_rm_physically_in_stock`).
 
+`generate_stock_overview_table` renders this table in two places from one
+function — the Sales Order form and the Order Flow desk page (which calls it
+with a `mock_frm`), so column changes land in both. Its first column is a
+running **Sl No** (counted only for rows that actually render; the search
+filter leaves the original numbers in place). The empty / loading / error
+rows and the RM breakdown sub-row (`so-rm-row`) span the full width, so their
+`colspan` tracks the column count.
+
+### Totals on item/qty tables, and live totals on editable-qty dialogs
+
+Most item/qty tables across the Sales Order, Purchase Order, Material Request,
+Purchase Invoice, POS-stock and embroidery dialogs carry a bold **Total · N
+items** footer with the quantity sum(s) for that table — display only, summed
+from the rows already on screen, no change to any create/send/receive logic.
+
+Where a column is an **editable qty input** (Send Qty, Qty to Receive, Receive
+Qty, Qty to Supply …), that footer cell updates **live** as the user types. The
+mechanism is one global, auto-wiring handler, `public/js/live_total.js`
+(`app_include_js`): mark a footer cell `class="cc-live-total"` with
+`data-sum="<selector of that table's qty inputs>"` (optional `data-dp` for
+decimals). A single document-level delegated handler re-sums the enabled, > 0
+inputs into that cell on input / checkbox change / dialog open — inert on any
+table without a `cc-live-total` cell, and it never touches the inputs or the
+submit path. Add a total to a new dialog by giving its input class a selector
+and adding one such footer cell; no per-dialog wiring is needed.
+
 For each Sales Order line this computes `fg_shortfall` — how many more units
 of the finished good still need producing, after netting out delivered
 qty, physical FG stock, and picks. **`fg_shortfall` is the thing that drives
@@ -1101,6 +1127,25 @@ The names follow the access sheet (role permissions) and Customer › Merchandis
 Shown in: SO › **Stock Conflicts** (Who is holding it), the Incoming dialog's **Other orders waiting for
 this item** (merchandiser under the order, each open Pick List under On Pick List), the **stale Pick
 Lists** prompt, and Order Flow › Stock › draft / submitted Pick List reservation details.
+
+### "Held by a Closed Order" means the whole LINE is delivered, not just this pick
+
+The stock widget flags Pick Lists that ERPNext still counts as holding this item's stock but whose
+Sales Order **line** is already satisfied (`stale_blockers` → the **"N Held by a Closed Order"** note and
+the **Fix Stale Pick Lists** button, `so_fix_stale_pick_lists` → `reconcile_pick_lists`). A Pick List
+left Open after its line was delivered by another route keeps its quantity reserved and silently blocks
+further picking of the item, so it is surfaced up front.
+
+"Stale" is keyed off the **whole line** being delivered — `so_delivered >= so_line_qty` (the line's
+ordered qty, read in `_get_pick_blockers`) — **not** off the single Pick List's own quantity. On a line
+still partly open, an open Pick List is the genuine **remaining pick balance** (ready to ship), the same
+quantity the main pick pipeline keeps as `picked_sub_undelivered` (capped at `outstanding_line_qty`).
+The earlier test `so_delivered >= pick_list.qty` wrongly flagged that balance as "Held by a Closed Order"
+on any partly-delivered line — most visibly when the **same item sits on several lines of one order**, so
+one line's direct Delivery Note pushed `so_delivered` past another open pick's small qty. Clicking Fix
+then reported "Nothing needed changing" because the picks were never actually stale. The whole-line test
+keeps genuinely orphaned picks flagged (line fully or over-delivered) while a partly-delivered line's
+picked quantity reads correctly as ready-to-ship.
 
 ### The shortfall action accounts for what's already on order
 

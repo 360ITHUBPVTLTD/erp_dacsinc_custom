@@ -237,14 +237,15 @@ def _card(title, inner, note=""):
 		border-radius:12px;margin:0 0 14px;border-collapse:separate;">{head}<tr><td style="padding:4px 20px 16px;{FONT}">{inner}</td></tr></table>"""
 
 
-def _row(label, amount, note="", strong=False, alert=False, shade=False, dark=False):
+def _row(label, amount, note="", strong=False, alert=False, shade=False, dark=False, indent=False):
 	esc = frappe.utils.escape_html
 	bg = INK if dark else (SOFT if shade else "#ffffff")
 	col = "#ffffff" if dark else (RED if alert else INK)
 	ncol = "#cbd5e1" if dark else (RED if alert else MUTED)
 	w = "700" if strong or dark else "400"
+	pad = "9px 12px 9px 32px" if indent else "9px 12px"
 	return f"""<tr>
-		<td style="padding:9px 12px;background:{bg};border-bottom:1px solid {LINE};font-size:14px;color:{col};font-weight:{w};{FONT}">{esc(label)}
+		<td style="padding:{pad};background:{bg};border-bottom:1px solid {LINE};font-size:14px;color:{col};font-weight:{w};{FONT}">{esc(label)}
 			{f'<div style="font-size:12px;font-weight:400;color:{ncol};margin-top:2px;">{esc(note)}</div>' if note else ''}</td>
 		<td align="right" style="padding:9px 12px;background:{bg};border-bottom:1px solid {LINE};font-size:15px;color:{col};font-weight:{w};
 			white-space:nowrap;{FONT}">{amount}</td></tr>"""
@@ -293,9 +294,28 @@ def _cash_html(d, m):
 	se = (("− " if st.short_extra < 0 else "+ ") + m(abs(st.short_extra))) if st.short_extra else m(0)
 	rows += _row("Short (−) / extra (+)", se, (st.reason or "no reason given") if st.short_extra else "matches",
 				 alert=bool(st.short_extra))
+	if st.short_extra < 0:   # the short splits into the expense part and the actual cash missing
+		rows += _row("of the short — spent on expenses", m(st.expense),
+					 (f"{st.expense_note} — booked to {st.expense_account_label}" if st.expense_note
+					  else f"booked to {st.expense_account_label}") if st.expense else "none", indent=True)
+		rows += _row("of the short — cash missing (the rest)", m(st.shortage),
+					 f"booked to {st.difference_account_label}" if st.shortage else "none",
+					 alert=bool(st.shortage), indent=True)
+	if st.overage:
+		rows += _row("Cash surplus (extra)", m(st.overage), f"booked to {st.difference_account_label}", alert=True)
 	rows += _row("− Cash taken out at closing", m(st.taken_out), "to the office / bank")
 	rows += _row("Cash left in drawer for the next shift", m(st.left), dark=True)
-	html = banner + _card("Cash drawer", _table(rows), "Opening + cash sales − change = expected; counted − taken out = left for the next shift")
+	note = ("Opening + cash sales − change = expected. A shortfall is already out of the counted cash — the part spent "
+			"on expenses is booked as an expense and the rest as a cash shortage; cash taken out goes to Cash - HO. "
+			"Cash left = counted − taken out, and the store's cash ledger is posted to match it.")
+	html = banner + _card("Cash drawer", _table(rows), note)
+	if st.journal_entry and st.postings:
+		je = frappe.utils.escape_html(st.journal_entry)
+		post_rows = "".join(_row(acc, (("Dr " if dr == "Dr" else "Cr ") + m(amt))) for acc, dr, amt in st.postings)
+		html += _card("Accounting — what the system posted",
+					  f"<p style='margin:0 0 8px'>Journal Entry <b>{je}</b> was posted automatically by the system when "
+					  f"this closing was submitted, so the store's cash ledger matches the ₹ amount left in the drawer:</p>"
+					  + _table(post_rows), "")
 	if st.other:
 		orows = "".join(f"""<tr>
 			<td style="padding:9px 8px;border-bottom:1px solid {LINE};font-size:14px;color:{INK};{FONT}">{esc(_mode_label(r.mode_of_payment))}</td>
@@ -445,6 +465,7 @@ def cash_statement(d):
 		counted=flt(sum(flt(r.closing_amount) for r in rows if r.mode_of_payment in cash), 2),
 		taken_out=flt(c.get("custom_cash_handed_over"), 2),
 		reason=c.get("custom_difference_reason") or "",
+		journal_entry=c.get("custom_cash_journal_entry") or "",
 		prev=opening.get("custom_previous_closing") if opening else None,
 		carried=flt(opening.get("custom_carried_forward"), 2) if opening else 0,
 		opening_reason=(opening.get("custom_opening_change_reason") or "") if opening else "",
@@ -452,6 +473,33 @@ def cash_statement(d):
 	)
 	st.short_extra = flt(st.counted - st.expected, 2)
 	st.left = flt(st.counted - st.taken_out, 2)
+	# the shortfall splits into the expense part and the genuine shortage; an overage is the surplus
+	shortfall = flt(max(0.0, st.expected - st.counted), 2)
+	st.expense = flt(min(flt(c.get("custom_cash_expense"), 2), shortfall), 2)
+	st.expense_note = (c.get("custom_cash_expense_note") or "").strip()
+	st.shortage = flt(shortfall - st.expense, 2)
+	st.overage = flt(max(0.0, st.counted - st.expected), 2)
+	_short = lambda a: (a or "").rsplit(" - ", 1)[0]
+	exp_acc = c.pos_profile and frappe.db.get_value("POS Profile", c.pos_profile, "custom_pos_expense_account")
+	diff_acc = c.pos_profile and frappe.db.get_value("POS Profile", c.pos_profile, "custom_pos_cash_difference_account")
+	ho_acc = frappe.db.get_value("Company", c.company, "default_cash_account")
+	store_acc = next((frappe.db.get_value("Mode of Payment Account", {"parent": r.mode_of_payment, "company": c.company}, "default_account")
+					  for r in rows if r.mode_of_payment in cash), None)
+	st.expense_account_label = _short(exp_acc) or "the store's expense account"
+	st.difference_account_label = _short(diff_acc) or "Cash Short / Over"
+	# the exact Journal Entry postings, so the mail can show what the system booked
+	st.postings = []
+	if st.taken_out:
+		st.postings.append((_short(ho_acc) or "Cash - HO", "Dr", st.taken_out))
+	if st.expense:
+		st.postings.append((st.expense_account_label, "Dr", st.expense))
+	if st.shortage:
+		st.postings.append((st.difference_account_label, "Dr", st.shortage))
+	if st.overage:
+		st.postings.append((st.difference_account_label, "Cr", st.overage))
+	store_net = flt(st.taken_out + st.expense + st.shortage - st.overage, 2)
+	if abs(store_net) > 0.004:
+		st.postings.append((_short(store_acc) or "store cash", "Cr" if store_net >= 0 else "Dr", abs(store_net)))
 	st.opening_diff = flt(st.opening - st.carried, 2) if st.prev else 0
 	st.other_off = [r for r in st.other if abs(flt(r.closing_amount) - flt(r.expected_amount)) > 0.004]
 	return st
@@ -476,9 +524,19 @@ def cash_lines(d):
 			("= Cash expected in the drawer", f"{st.expected:,.2f}", "", False),
 			("Cash counted", f"{st.counted:,.2f}", "", False),
 			("Short (−) / extra (+)", _signed(st.short_extra) if st.short_extra else "0.00",
-			 "matches" if not st.short_extra else (st.reason or "no reason given"), bool(st.short_extra)),
-			("− Cash taken out at closing", f"{st.taken_out:,.2f}", "", False),
+			 "matches" if not st.short_extra else (st.reason or "no reason given"), bool(st.short_extra))]
+	if st.short_extra < 0:
+		out.append(("      of the short — spent on expenses", f"{st.expense:,.2f}",
+					((f"{st.expense_note} — booked to {st.expense_account_label}" if st.expense_note
+					  else f"booked to {st.expense_account_label}") if st.expense else "none"), False))
+		out.append(("      of the short — cash missing (the rest)", f"{st.shortage:,.2f}",
+					f"booked to {st.difference_account_label}" if st.shortage else "none", bool(st.shortage)))
+	if st.overage:
+		out.append(("Cash surplus (extra)", f"{st.overage:,.2f}", f"booked to {st.difference_account_label}", True))
+	out += [("− Cash taken out at closing", f"{st.taken_out:,.2f}", "to the office / bank", False),
 			("= Cash left in drawer for the next shift", f"{st.left:,.2f}", "", False)]
+	if st.journal_entry:
+		out.append(("Accounting", st.journal_entry, "Journal Entry posted so the store's cash ledger matches the drawer", False))
 	for r in st.other:
 		diff = flt(flt(r.closing_amount) - flt(r.expected_amount), 2)
 		out.append((f"{r.mode_of_payment}", f"{flt(r.closing_amount):,.2f}",

@@ -281,6 +281,14 @@ in Admin Settings › Customer (Admin to begin with), System Manager and Adminis
 
 ## Point of Sale screen (`public/js/pos_page_extend.js`, `pos_walkin.py`)
 
+**MRP (incl. tax)** on each item: the store MRP = the POS Price (the tax-exclusive `price_list_rate`)
+plus the item's GST. The GST % is read from the item's Tax Rate template name (`custom_tax_rate`, e.g.
+"GST 18% - IND" → 18). `pos_brand_filter.get_items` adds `mrp_incl_tax` to each item; `pos_page_extend.js`
+wraps `ItemSelector.get_item_html` / `render_item_list_column_header` to show it in **both** POS views —
+a **column** between Price and UOM in the **list** view (POS Profile › Hide Images on), and a small
+**"MRP …" line under the rate** in the **card** view (Hide Images off). Core is not touched. Example:
+POS Price 211.02 at 18% → MRP 249.00 (matches the "@249" in the item name).
+
 **Item search** (`pos_brand_filter.get_conditions` / `_ranked_codes`, `Sel.filter_items`):
 - **Every typed word must match**, in any order and anywhere: item code, name, description,
   brand, item group, any barcode, and any field added in POS Settings › **POS Search Fields**
@@ -450,27 +458,78 @@ it holds however an entry is made. Cash = a Mode of Payment of type Cash.
     the opening; card / UPI show only their sales (they open at 0).
   - **Form layout** (`pos_cash.apply_closing_layout`, Property Setters exported with the
     custom fields to `custom/pos_closing_entry.json`, synced on migrate): what the cashier
-    fills in comes first — "Close the cash drawer" (notes on what to do, steps 1–3), then
+    fills in comes first — "Close the cash drawer" (notes on what to do, steps 1–4), then
     "Payment modes" (card / UPI note) — then "Shift (filled in automatically)", Totals and
     "Bills in this shift" (collapsed). The opening entry's fields are exported to
     `custom/pos_opening_entry.json`. `create_fields` (after_migrate) defines the same fields.
-  - The cash fields sit above the payment table as steps ("Close the cash drawer"):
-    Cash expected (read only) · **1. Cash counted in the drawer** (typed here, copied into
-    the cash row's Closing Amount; either can be typed, they stay the same; read only when
-    a store has several cash modes) · Short / extra · **2. Why short / extra** (shown and
-    required only when any mode differs, `depends_on`) · **3. Cash taken out now** (more
-    than counted is refused on the spot and on save) · Cash left in drawer for the next shift.
-  - Difference = closing − expected, recomputed on the server.
-  - `custom_expected_cash`, `custom_cash_counted` (= the cash rows' closing amounts),
-    `custom_cash_short_extra`, `custom_cash_handed_over` (taken out, 0 … counted) and
-    `custom_cash_left_in_drawer` (counted − taken out: the next opening starts from it)
-    are recomputed on the server.
-  - Any mode with a difference needs `custom_difference_reason` before submit.
+  - The cash fields sit above the payment table in three columns ("Close the cash drawer"):
+    - **Column 1 — count:** Cash expected (read only) · **1. Cash counted in the drawer** (typed here,
+      copied into the cash row's Closing Amount; either can be typed, read only when a store has
+      several cash modes) · **Short (−) / extra (+)** (the total gap).
+    - **Column 2 — if short, explain it:** **Spent on expenses** (`custom_cash_expense`, the part of the
+      short that was an expense) · **What was the expense for** (`custom_cash_expense_note`, required when
+      the expense > 0) · **Cash missing** (`custom_cash_shortage`, read-only = short − expense) · **Why is
+      the cash missing?** (`custom_difference_reason`).
+    - **Column 3 — hand over & result:** **3. Cash taken out now** (to the office / bank) · Cash left in
+      drawer · Cash movement Journal Entry.
+  - A cash **expense spent during the shift is already out of the counted cash**, so it shows as a
+    short — step "spent on expenses" is *how much of that short was an expense*, not an extra deduction.
+    So **cash left = counted − taken out** (the short is not subtracted again).
+  - **The reason (`custom_difference_reason`) is asked only when it's needed** (`pos_closing_entry.js`
+    sets it visible / required, and `closing_before_submit` enforces it): when there is genuine **cash
+    missing** (short − expense > 0), **extra cash**, or a **card / UPI amount differs**. A cash short that
+    was *wholly* an expense needs no reason — the expense note explains it.
+  - `custom_expected_cash`, `custom_cash_counted`, `custom_cash_short_extra`, `custom_cash_handed_over`
+    (taken out, 0 … counted), `custom_cash_expense` (0 … short), `custom_cash_shortage` and
+    `custom_cash_left_in_drawer` (counted − taken out) are recomputed on the server. The expense note
+    becomes the remark on the expense line of the Journal Entry and shows in the closing email.
   - The form says what to do at the top (amounts are pre-filled / give the reason), and
     the totals follow as the cashier types (`pos_closing_entry.js`; the cash modes come
     from `pos_cash.which_are_cash`, since store logins can't list Mode of Payment).
 - Closings made before these fields count their cash rows, with nothing handed over.
 - The fields are created by `pos_cash.create_fields` (after_migrate).
+
+### Cash movement posted to the ledgers (`pos_cash.post_cash_journal`, patch `pos_closing_cash_accounting`)
+
+When a closing is submitted, everything the expected cash did other than staying in the drawer is
+posted out of the store's cash ledger, so that ledger ends at the cash left in the drawer. The
+expected cash splits into: **taken out** to HO, the **expense** part of a shortfall, a genuine
+**cash shortage** (or **surplus**), and what **stays** in the drawer (`pos_cash.cash_breakdown`).
+
+- Each store's cash sales land in its own cash ledger — the account on its cash Mode of
+  Payment (`Cash - VV Puram - IND`, `Cash - Varthur - IND`, …). `Cash - HO - IND` is the company
+  Default Cash Account.
+- **POS Profile › Cash Expense Account** (`custom_pos_expense_account`): where the expense part of
+  a shortfall is posted. **POS Profile › Cash Short / Over Account** (`custom_pos_cash_difference_account`):
+  where a genuine shortage / surplus is posted. The cashier picks neither. The patch creates, under
+  Indirect Expenses, a **per-store `<store> Petty Expenses`** ledger (petty cash spent at that store's
+  counter) and one company **`Cash Short / Over`** ledger, and defaults every store's two fields to
+  them where blank. The petty
+  expense must NOT use the per-store `<store> POS Expense` ledgers: those are the stores' **Cost of
+  Goods Sold** accounts (the POS sale posts item cost there), so petty expenses would mix with COGS.
+- **On submit** (`post_cash_journal`, on_submit before the closing email), when anything left the
+  expected cash, one Journal Entry (Cash Entry) is posted and linked on the closing
+  (`custom_cash_journal_entry`, cost center = the POS Profile's, posting date = the closing's):
+  - **Dr Cash - HO - IND** — the cash taken out to the office / bank;
+  - **Dr** the store's Cash Expense Account — the expense part of the shortfall;
+  - **Dr** the Cash Short / Over account — a genuine shortage (or **Cr** it for a surplus);
+  - **Cr Cash - `<store>`** — the net, so the ledger ends at counted − taken out.
+  Example: expected 7,885, counted 7,500 (short 385, all tea), taken out 5,000 → Dr Cash-HO 5,000,
+  Dr POS Expense 385, Cr Cash-store 5,385; ledger 7,885 → 2,500 = the drawer.
+- **Clear notes on every system entry**: the JE's narration says it was created automatically by
+  the system from which closing, when, and why (the full split); a **system comment** repeats it on
+  the JE, and a comment is added on the closing too. The JE title is `POS Closing <name> — <store>`.
+- **Nothing left the expected cash** (0 taken out, counted = expected) → no Journal Entry; a
+  stale-shift auto-close (`flags.dacs_auto_closed`) posts nothing.
+- **Cancel** the closing → the Journal Entry is cancelled (`reverse_cash_journal`, on_cancel).
+  **Amend** → the link is `no_copy`, so the amended closing posts a fresh Journal Entry; a live
+  linked entry is never posted twice (`post_cash_journal` re-posts only when the link is empty
+  or points to a cancelled entry).
+- **Validation** (`closing_validate`): taken out ≤ counted; the expense ≤ the shortfall; the
+  expense account (when there's an expense) and the Cash Short / Over account (when there's a
+  genuine shortage / surplus) must be enabled ledgers of the company. If a posting can't be made
+  (the store has not exactly one cash account), the submit is refused (the closing stays a draft),
+  so a closing never submits without its accounting.
 - The closing report email (`pos_notify.closing_mail_html`; email-safe tables and inline
   styles, 640 px, fits a phone): a dark header with store, shift times, cashier and **net
   collected**; then the parts below; "How it was paid" tiles (cash net of change, card,
@@ -483,8 +542,8 @@ it holds however an entry is made. Cash = a Mode of Payment of type Cash.
     reason) and any card / UPI difference;
   - **Cash drawer**, a statement that adds up: opening cash (left at the last closing
     <name>, or "no earlier closing") + cash sales − cash refunds − change given back
-    = cash expected; cash counted; short / extra (reason); − cash taken out; = cash left
-    for the next shift;
+    = cash expected; cash counted; short / extra (reason); − cash taken out; − cash
+    expenses (each head and amount); = cash left for the next shift;
   - **Card / UPI**: expected (sales) vs as per machine / app, and the difference.
   It replaces the old per-mode Payments table. The Excel summary carries the same lines.
   "Net collected" is the bills' rounded totals (what was paid), so it matches the cash.
@@ -511,8 +570,8 @@ user's choice on 2 Oct 2026):
 **Store Cash Book** (report, `report/store_cash_book`): one line per shift (POS Opening
 Entry) in the date range: left at the previous closing, opening cash, opening differs
 by (and why), cash sales net of change, card, UPI, other modes, expected and counted
-cash, short / extra (and why), handed over, left in drawer, the opening / closing
-entries. Mismatches are red; a shift not yet closed shows "Open".
+cash, short / extra (and why), handed over, cash expenses, left in drawer, the opening /
+closing entries. Mismatches are red; a shift not yet closed shows "Open".
 - Based on POS Profile (`ref_doctype`): store managers hold POS Opening / Closing Entry
   only for their own records, which Frappe doesn't accept for running a report, but
   they view their POS Profile. Who may run it follows the access sheet's View on POS

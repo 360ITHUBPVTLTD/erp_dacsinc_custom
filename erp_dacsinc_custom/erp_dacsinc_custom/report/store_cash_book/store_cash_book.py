@@ -3,7 +3,8 @@
 
 What was left at the store's previous closing, what the shift opened with (and why it
 differs), the shift's sales by cash / card / UPI, expected and counted cash, short /
-extra (and why), cash handed over and cash left in the drawer for the next shift.
+extra (and why) split into what was spent on expenses and the cash missing, cash handed
+over, and cash left in the drawer for the next shift.
 POS logins see only their stores (pos_report_scope: the POS Profile filter and column).
 """
 
@@ -39,6 +40,8 @@ def columns():
 		cur("short_extra", "Short (−) / extra (+)", 120),
 		{"fieldname": "difference_reason", "label": _("Why short / extra"), "fieldtype": "Data", "width": 170},
 		cur("handed_over", "Handed over"),
+		cur("expenses", "Spent on expenses"),
+		cur("shortage", "Cash missing"),
 		cur("left_in_drawer", "Left in drawer"),
 		{"fieldname": "opening_entry", "label": _("Opening Entry"), "fieldtype": "Link", "options": "POS Opening Entry", "width": 150},
 		{"fieldname": "closing_entry", "label": _("Closing Entry"), "fieldtype": "Link", "options": "POS Closing Entry", "width": 160},
@@ -69,7 +72,7 @@ def data(filters):
 	closings = frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "pos_profile": ["in", stores],
 			"period_end_date": ["<=", get_datetime(f"{to_date} 23:59:59")]},
 			fields=["name", "pos_profile", "pos_opening_entry", "period_end_date", "custom_cash_handed_over",
-					"custom_difference_reason"], order_by="period_end_date")
+					"custom_cash_expense", "custom_cash_shortage", "custom_difference_reason"], order_by="period_end_date")
 	pay = _rows("POS Closing Entry Detail", [c.name for c in closings],
 				["mode_of_payment", "opening_amount", "expected_amount", "closing_amount"])
 	bal = _rows("POS Opening Entry Detail", [o.name for o in openings], ["mode_of_payment", "opening_amount"])
@@ -78,7 +81,9 @@ def data(filters):
 	for c in closings:
 		rows = pay.get(c.name, [])
 		c.counted = flt(sum(flt(r.closing_amount) for r in rows if r.mode_of_payment in cash), 2)
-		c.left = flt(c.counted - flt(c.custom_cash_handed_over), 2)
+		c.expenses = flt(c.custom_cash_expense, 2)
+		c.shortage = flt(c.custom_cash_shortage, 2)
+		c.left = flt(c.counted - flt(c.custom_cash_handed_over), 2)  # a shortfall is already out of the counted cash
 	by_opening = {c.pos_opening_entry: c for c in closings if c.pos_opening_entry}
 	names = {u: frappe.utils.get_fullname(u) for u in {o.user for o in openings}}
 
@@ -107,7 +112,7 @@ def data(filters):
 				closing_entry=c.name, closed_on=c.period_end_date, expected_cash=exp_cash, counted_cash=c.counted,
 				cash_sales=flt(exp_cash - open_cash, 2), short_extra=flt(c.counted - exp_cash, 2),
 				difference_reason=c.custom_difference_reason or "", handed_over=flt(c.custom_cash_handed_over),
-				left_in_drawer=c.left,
+				expenses=c.expenses, shortage=c.shortage, left_in_drawer=c.left,
 				**{k: flt(sum(flt(r.expected_amount) - flt(r.opening_amount) for r in other if kind(r) == k), 2)
 				   for k in ("card", "upi", "other")},
 			)

@@ -874,6 +874,12 @@ function show_po_full_piece_dashboard(frm) {
                                 </tr>`;
                                 }).join('')}
                             </tbody>
+                            <tfoot><tr style="font-weight:700; background:#f5f7fa;">
+                                <td class="text-right">Total · ${send_list.length} items</td>
+                                <td class="text-right">${flt(send_list.reduce((s, i) => s + flt(i.balance_avail, 2), 0), 2)}</td>
+                                <td class="text-right">${flt(send_list.reduce((s, i) => s + flt(i.already_assigned, 2), 0), 2)}</td>
+                                <td class="text-right cc-live-total" data-sum=".fp-qty" data-dp="2">${flt(send_list.reduce((s, i) => s + flt(i.balance_avail, 2), 0), 2)}</td>
+                            </tr></tfoot>
                         </table>
                         <div class="text-right mt-3">
                             <button class="btn btn-primary btn-sm" id="btn-fp-send-pre">Create Transfer Documents <i class="fa fa-arrow-right ml-1"></i></button>
@@ -997,6 +1003,12 @@ function show_po_full_piece_dashboard(frm) {
             //     });
             // });
 
+            // "Qty to Send" can't exceed Available — you can't send stock you don't have.
+            dialog.$wrapper.on('input', '.fp-qty', function () {
+                const max = parseFloat($(this).data('max'));
+                if (!isNaN(max) && (parseFloat($(this).val()) || 0) > max) $(this).val(max);
+            });
+
             dialog.$wrapper.on('click', '#btn-fp-send-pre', function () {
                 const jobber = dialog.$wrapper.find('input[data-fieldname="fp_jobber"]').val();
                 if (!jobber) return frappe.msgprint(__("Select Jobber."));
@@ -1080,7 +1092,10 @@ function show_po_full_piece_dashboard(frm) {
                                     </td>
                                 </tr>`;
                         });
-                        receipt_table_html += `</tbody></table>`;
+                        const _rcv = res.message.items;
+                        const _rcvSent = flt(_rcv.reduce((s, i) => s + flt(i.ordered_qty, 2), 0), 2);
+                        const _rcvBal = flt(_rcv.reduce((s, i) => s + flt(flt(i.ordered_qty, 2) - flt(i.received_qty || 0, 2), 2), 0), 2);
+                        receipt_table_html += `</tbody><tfoot><tr style="font-weight:700; background:#f5f7fa;"><td class="text-right">Total · ${_rcv.length} items</td><td class="text-right">${_rcvSent}</td><td class="text-right">${_rcvBal}</td><td class="text-right cc-live-total" data-sum=".receive-qty-input" data-dp="2">${_rcvBal}</td></tr></tfoot></table>`;
 
                         // --- FIX: This is the dialog where the error occurred ---
                         const d2 = new frappe.ui.Dialog({
@@ -1190,6 +1205,12 @@ function show_panel_process_dashboard(frm) {
                                 </tr>`;
                             }).join('')}
                             </tbody>
+                            <tfoot><tr style="font-weight:700; background:#f5f7fa;">
+                                <td></td>
+                                <td class="text-right">Total · ${pending_list.length} items</td>
+                                <td class="text-right">${flt(pending_list.reduce((s, i) => s + flt(i.pending_qty, 2), 0), 2)}</td>
+                                <td class="text-right cc-live-total" data-sum=".pw-qty-input" data-dp="2">${flt(pending_list.reduce((s, i) => s + flt(i.pending_qty, 2), 0), 2)}</td>
+                            </tr></tfoot>
                         </table>
                         <div class="text-right"><button class="btn btn-danger btn-sm" id="btn-pw-start"><i class="fa fa-plus"></i> Initialize Batch</button></div>
                     </div>
@@ -1267,6 +1288,12 @@ function show_panel_process_dashboard(frm) {
                     }
                 });
             };
+
+            // "Send Qty" can't exceed Max Pending.
+            dialog.$wrapper.on('input', '.pw-qty-input', function () {
+                const max = parseFloat($(this).data('max'));
+                if (!isNaN(max) && (parseFloat($(this).val()) || 0) > max) $(this).val(max);
+            });
 
             // Listener for Initialization (Part 1)
             dialog.$wrapper.on('click', '#btn-pw-start', function () {
@@ -1380,7 +1407,10 @@ function show_panel_process_dashboard(frm) {
                                 let bal = flt(ordered_qty - flt(i.received_qty || 0, 2), 2);
                                 tbl += `<tr data-row="${i.name}"><td>${i.item_code}</td><td class="text-right">${ordered_qty}</td><td class="text-right">${bal}</td><td><input type="number" class="form-control form-control-sm i-q text-right" value="${bal}" min="0" max="${bal}" data-max="${bal}" ${bal <= 0 ? 'disabled' : ''}></td></tr>`;
                             });
-                            tbl += `</tbody></table>`;
+                            const _pz = res.message.items;
+                            const _pzSent = flt(_pz.reduce((s, i) => s + flt(i.ordered_qty, 2), 0), 2);
+                            const _pzBal = flt(_pz.reduce((s, i) => s + flt(flt(i.ordered_qty, 2) - flt(i.received_qty || 0, 2), 2), 0), 2);
+                            tbl += `</tbody><tfoot><tr style="font-weight:700; background:#f5f7fa;"><td class="text-right">Total · ${_pz.length} items</td><td class="text-right">${_pzSent}</td><td class="text-right">${_pzBal}</td><td class="text-right cc-live-total" data-sum=".i-q" data-dp="2">${_pzBal}</td></tr></tfoot></table>`;
                             const rx_dlg = new frappe.ui.Dialog({
                                 title: 'Step 3: Panel Receipt confirmation',
                                 fields: [{ fieldtype: 'HTML', options: tbl }, { label: 'Note', fieldname: 'n', fieldtype: 'Small Text' }],
@@ -1579,6 +1609,12 @@ function show_sales_order_dialog(frm, data, is_subcontracted) {
                         <th class="text-right" title="The sum of the Final column for this item across every row below — what is still genuinely left to buy after stock, picks, and every existing Purchase Order / Material Request.">Still to Buy</th>
                     </tr></thead>
                     <tbody>${sum_rows}</tbody>
+                    <tfoot><tr style="font-weight:700; background:#f8f9fa;">
+                        <td>Total · ${item_summary.length} items</td>
+                        <td class="text-right">${flt(item_summary.reduce((s, i) => s + flt(i.avail), 0)).toFixed(0)}</td>
+                        <td colspan="3"></td>
+                        <td class="text-right" style="color:#d9534f;">${flt(item_summary.reduce((s, i) => s + flt(need_by_item[i.item_code] || 0), 0)).toFixed(0)}</td>
+                    </tr></tfoot>
                 </table>
             </div>`;
     }
@@ -1752,7 +1788,7 @@ function show_sales_order_dialog(frm, data, is_subcontracted) {
             </tr>`;
     });
 
-    html += `</tbody></table></div></div>`;
+    html += `</tbody><tfoot><tr style="font-weight:700; background:#f8f9fa;"><td></td><td colspan="3" class="text-right">Total selected · <span id="po-main-count">0</span> items</td><td class="text-right" style="color:#d9534f;"><span id="po-main-qty">0</span></td></tr></tfoot></table></div></div>`;
 
     // ── DIALOG INVOCATION ──
     const d = new frappe.ui.Dialog({
@@ -1875,6 +1911,22 @@ function show_sales_order_dialog(frm, data, is_subcontracted) {
         if (val > max) $(this).val(max);
         $c.prop("checked", val > 0).trigger("change");
     });
+
+    // Live total of the selected rows (count + qty) — display only, runs after the handlers above.
+    const _update_po_main_total = () => {
+        let cnt = 0, qty = 0;
+        $wrap.find("#so-main-tbody tr").each(function () {
+            if ($(this).find(".row-selector").prop("checked")) {
+                const v = flt($(this).find(".qty-input-main").val());
+                if (v > 0) { cnt++; qty += v; }
+            }
+        });
+        $wrap.find("#po-main-count").text(cnt);
+        $wrap.find("#po-main-qty").text(qty.toFixed(0));
+    };
+    $wrap.on("change", ".row-selector, #master-checkbox", _update_po_main_total);
+    $wrap.on("input", ".qty-input-main", _update_po_main_total);
+    _update_po_main_total();
 }
 
 function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
@@ -2015,6 +2067,7 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
                         <th width="24%" title="Per raw material: Need (this order's own qty-to-make × BOM ratio) versus what's already covered — this order's own stock/PO/MR share, plus anything genuinely unclaimed. Hover a status to see the full breakdown.">RM Availability Status</th>
                     </tr></thead>
                     <tbody>${fg_rows}</tbody>
+                    <tfoot><tr style="font-weight:700; background:#f8f9fa;"><td></td><td colspan="4" class="text-right">Total selected · <span id="rm-so-count">0</span> items</td><td class="text-center"><span id="rm-so-qty">0</span></td><td></td></tr></tfoot>
                 </table>
             </div>
 
@@ -2177,6 +2230,7 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
     }
 
     const render_rm_table = (rms) => {
+        let _rm_total_purchase = 0;
         let html = `
             <table class="rm-dialog-table">
             <thead><tr>
@@ -2199,6 +2253,7 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
                     + d.linked_mr_qty_total + d.general_mr_coming;
                 let purchase_rec_exact = Math.max(0, d.required_qty - effective_stock);
                 let purchase_rec = qty_round_up(purchase_rec_exact).rounded;
+                _rm_total_purchase += purchase_rec;
                 let safe_meta = JSON.stringify(d).replace(/'/g, "&#39;");
 
                 // Draft POs are listed and netted off like submitted ones, so
@@ -2262,7 +2317,7 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
             });
         }
 
-        html += "</tbody></table>";
+        html += "</tbody>" + (Object.keys(rms).length ? `<tfoot><tr style="font-weight:700; background:#ebf8ff;"><td class="text-right">Total · ${Object.keys(rms).length} items</td><td colspan="5"></td><td class="text-right" style="background:#ebf8ff;">${flt(_rm_total_purchase, 2)}</td></tr></tfoot>` : "") + "</table>";
         dialog.$wrapper.find('#rm-calc-area').html(html);
     }
 
@@ -2361,6 +2416,19 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
     dialog.show();
     dialog.$wrapper.find('.modal-dialog').css("min-width", "90%");
 
+    // Live total of the ticked Sales Orders (count + qty-to-make) — display only.
+    const _update_rm_so_total = () => {
+        let cnt = 0, qty = 0;
+        dialog.$wrapper.find('.rm-so-row').each(function () {
+            if ($(this).find('.so-check').prop('checked')) {
+                const v = flt($(this).find('.fg-fulfill-input').val());
+                if (v > 0) { cnt++; qty += v; }
+            }
+        });
+        dialog.$wrapper.find('#rm-so-count').text(cnt);
+        dialog.$wrapper.find('#rm-so-qty').text(qty.toFixed(0));
+    };
+
     // --- EVENTS & SEARCH LOGIC ---
 
     // 1. Search Functionality
@@ -2392,6 +2460,7 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
             $(this).closest('tr').find('.so-check').prop('checked', val > 0);
         }
         recalc_materials();
+        _update_rm_so_total();
     });
 
     // 3. Select All (Filters to only Visible, selectable items if search is active)
@@ -2403,7 +2472,7 @@ function show_so_selection_and_rm_purchase_dialog(frm, sales_orders) {
     });
 
     // Init
-    setTimeout(recalc_materials, 500);
+    setTimeout(() => { recalc_materials(); _update_rm_so_total(); }, 500);
 }
 
 async function show_stock_check_dialog(frm, materials, linked_subcontracting_docs) {
@@ -2670,6 +2739,7 @@ async function show_stock_check_dialog(frm, materials, linked_subcontracting_doc
                     <th>Supply Status</th>
                 </tr></thead>
                 <tbody>${table_rows}</tbody>
+                <tfoot><tr style="font-weight:700; background:#f5f7fa;"><td class="text-right">Total · ${updated_materials.length} items</td><td colspan="3"></td><td class="text-center cc-live-total" data-sum=".qty-to-supply-input" data-dp="${QTY_PREC}">${flt(updated_materials.reduce((s, it) => s + (flt(it.qty_to_supply) || 0), 0), QTY_PREC)}</td><td></td></tr></tfoot>
             </table>
             <div class="rm-search-empty text-muted text-center" style="display:none; padding:8px;">${__('No raw material matches this search.')}</div>`;
 
@@ -3000,12 +3070,15 @@ function show_receive_items_dialog(frm, sco_name) {
                         <td class="text-right font-weight-bold" style="background-color: #f0f9ff;">${max_receivable}</td>
                         
                         <td>
-                            <input type="number" step="1" min="0" class="form-control text-right"
+                            <input type="number" step="1" min="0" class="form-control text-right sco-rx-input"
                                    value="${display_pending}">
                         </td>
                     </tr>`;
             });
-            dialog_html += '</tbody></table>';
+            const _sco_ord = items.reduce((s, it) => s + flt(it.ordered_qty, 2), 0);
+            const _sco_rec = items.reduce((s, it) => s + flt(it.received_qty, 2), 0);
+            const _sco_rx = items.reduce((s, it) => s + Math.floor(it.pending_qty), 0);
+            dialog_html += `</tbody><tfoot><tr style="font-weight:700; background:#f5f7fa;"><td colspan="2" class="text-right">Total · ${items.length} items</td><td class="text-right">${flt(_sco_ord, 2)}</td><td class="text-right">${flt(_sco_rec, 2)}</td><td></td><td class="text-right cc-live-total" data-sum=".sco-rx-input" data-dp="2">${flt(_sco_rx, 2)}</td></tr></tfoot></table>`;
 
             const dialog = new frappe.ui.Dialog({
                 title: __("Receive Goods for SCO: {0}", [sco_name]),
@@ -3316,10 +3389,13 @@ function show_receive_embroidery_dialog(frm, ewo_name) {
                         <td class="text-right">${flt(item.ordered_qty, 2)}</td>
                         <td class="text-right text-success">${flt(item.previously_received_qty, 2)}</td>
                         <td class="text-right text-danger">${pending_qty}</td>
-                        <td><input type="number" class="form-control text-right" data-max="${pending_qty}" value="${pending_qty}"></td>
+                        <td><input type="number" class="form-control text-right emb-rx-input" data-max="${pending_qty}" value="${pending_qty}"></td>
                     </tr>`;
             });
-            dialog_html += `</tbody></table>`;
+            const _erOrd = r.message.reduce((s, it) => s + flt(it.ordered_qty, 2), 0);
+            const _erRec = r.message.reduce((s, it) => s + flt(it.previously_received_qty, 2), 0);
+            const _erPen = r.message.reduce((s, it) => s + flt(it.pending_qty, 2), 0);
+            dialog_html += `</tbody><tfoot><tr style="font-weight:700; background:#f5f7fa;"><td class="text-right">Total · ${r.message.length} items</td><td class="text-right">${flt(_erOrd, 2)}</td><td class="text-right">${flt(_erRec, 2)}</td><td class="text-right">${flt(_erPen, 2)}</td><td class="text-right cc-live-total" data-sum=".emb-rx-input" data-dp="2">${flt(_erPen, 2)}</td></tr></tfoot></table>`;
 
             const dialog = new frappe.ui.Dialog({
                 title: __("Receive Embroidery Items"),

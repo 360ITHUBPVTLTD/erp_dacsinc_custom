@@ -285,7 +285,7 @@ function render_fulfillment_dialog(frm, data) {
             <td class="p-2 text-center" style="background:#fffbeb;"><input type="number" min="0" class="form-control form-control-sm text-center qty-std font-weight-bold" style="color:#dc2626; border:0; background:transparent;" value="${(Number(row.shortage) || 0).toFixed(2)}"></td>
         </tr>`;
     });
-    h_std += `</tbody></table></div>`;
+    h_std += `</tbody>${data.standard.length ? `<tfoot><tr style="font-weight:700; background:#f8fafc;"><td></td><td class="p-2">Total · ${data.standard.length} items</td><td colspan="3" class="text-right p-2">Net Need</td><td class="text-center p-2" style="background:#fffbeb; color:#854d0e;">${data.standard.reduce((s, r) => s + (Number(r.shortage) || 0), 0).toFixed(2)}</td></tr></tfoot>` : ''}</table></div>`;
 
     // Renders the "Total Needed → ... → = Still to Request" table for one
     // RM row. Pulled out as its own function so both the initial render and
@@ -367,7 +367,7 @@ function render_fulfillment_dialog(frm, data) {
             <td class="p-2 text-center" style="background:#ecfdf5;"><input type="number" min="0" class="form-control form-control-sm text-center qty-rm font-weight-bold" style="border:0; background:transparent;" value="${rm.final_shortage.toFixed(2)}"></td>
         </tr>`;
     });
-    h_rm += `</tbody></table></div>`;
+    h_rm += `</tbody>${data.raw.length ? `<tfoot><tr style="font-weight:700; background:#f0f9ff;"><td></td><td class="p-2">Total · ${data.raw.length} items</td><td colspan="3" class="text-right p-2">Demand</td><td class="p-2 text-center" style="background:#ecfdf5;">${data.raw.reduce((s, r) => s + (Number(r.final_shortage) || 0), 0).toFixed(2)}</td></tr></tfoot>` : ''}</table></div>`;
 
     d.fields_dict.std_table.$wrapper.html(h_std);
     d.fields_dict.rm_table.$wrapper.html(h_rm);

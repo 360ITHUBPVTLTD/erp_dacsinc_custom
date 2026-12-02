@@ -58,6 +58,24 @@ disabled flag.
   item default and then reported every such line as "No accounting entries for the following
   warehouses: VV Puram - IND". A new job-work service item needs the same expense account.
 
+## POS collections: UPI / Card go to a clearing account, not the bank
+
+UPI and Card POS receipts do **not** reach the bank per sale — the acquirer / UPI app settles them
+in bulk at day or month end, and the accounts team passes the journal entry that moves the batch to
+the bank. So their POS Modes of Payment post to a **clearing account** (Bank type, under Bank
+Accounts), never the main bank `092484600001445 - YES BANK - IND`; that keeps the bank ledger equal
+to the bank statement, with the money in transit sitting visibly in the clearing account until it lands.
+
+- **UPI** (every store) → **`PhonePe Wallet 01445 - IND`** — the old `Phonepay Clearing 1445 - IND`, renamed.
+- **Card Payment** (every store) → **`Card Wallet 01445 - IND`** — created for this.
+- **NEFT / Cheque** stay on the main bank (they are a direct, immediate bank credit); **Cash** modes
+  keep their cash accounts (store cash / Cash - HO).
+
+One shared clearing account per channel (all stores), so one JE per channel clears each settlement.
+Set up by `patches/pos_upi_card_clearing_accounts.py` (idempotent; dated audit comment on every account
+and Mode of Payment it touches). This **supersedes** the earlier "card/UPI stay on Yes Bank" choice from
+the store-cash-accounts work — only cash was split by store then; UPI/Card clearing is this change.
+
 ## Not changed (needs the CA)
 
 VAT Refund 06-07 &09-10 (asset if still receivable, else written off); "Bank Account" (has a

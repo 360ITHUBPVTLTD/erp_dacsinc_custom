@@ -637,9 +637,9 @@ frappe.ui.form.on('Lead', {
         }
 
         if (frm.doc.custom_lead_category === 'Order') {
-            frm.add_custom_button(__('Duplicate Lead'), function () {
+            frm.add_custom_button(__('New Enquiry'), function () {
                 frappe.confirm(
-                    'Are you sure you want to duplicate this Lead?',
+                    'Create a new enquiry from this Lead?',
                     function () {
                         // Yes: Trigger the server function
                         frappe.call({
@@ -648,10 +648,10 @@ frappe.ui.form.on('Lead', {
                                 lead_name: frm.doc.name
                             },
                             freeze: true,
-                            freeze_message: __("Duplicating Lead..."),
+                            freeze_message: __("Creating New Enquiry..."),
                             callback: function (r) {
                                 if (r.message) {
-                                    frappe.msgprint(__("Lead Duplicated Successfully"));
+                                    frappe.msgprint(__("New Enquiry Created Successfully"));
                                     // Route to the new Lead
                                     frappe.set_route("Form", "Lead", r.message);
                                 }

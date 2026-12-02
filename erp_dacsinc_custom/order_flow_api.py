@@ -1027,7 +1027,7 @@ _TRACKER_ROW_CEILING = 5000
 
 
 def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, approval_stage=None, tab="tracker", industry=None,
-                      with_filter_options=False, names=None):
+                      order_category=None, with_filter_options=False, names=None):
     """
     Sales Orders ordered by most recent downstream activity, each enriched
     with doc-flow counts and `stage` (via _compute_stage_info) — the full
@@ -1107,6 +1107,10 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         conditions.append("cust.industry = %(industry)s")
         params["industry"] = industry
 
+    if order_category:
+        conditions.append("so.custom_order_category = %(order_category)s")
+        params["order_category"] = order_category
+
     # A user whose ONLY reason for seeing this tab is Merchandiser User (no
     # other tracker-granting role held) uses it to answer "where is MY order",
     # not to browse the whole company's order book — scope to the customers
@@ -1146,7 +1150,7 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         SELECT so.name, so.customer, so.customer_name, so.transaction_date, so.delivery_date,
                so.status, so.grand_total, so.currency, so.per_delivered, so.per_billed,
                so.owner, so.modified, so.skip_delivery_note, so.docstatus,
-               so.po_no, so.po_date, cust.industry,
+               so.po_no, so.po_date, so.custom_order_category, cust.industry,
                cust.custom_merchandiser_user, mu.full_name AS custom_merchandiser_name
         FROM `tabSales Order` so
         LEFT JOIN `tabCustomer` cust ON cust.name = so.customer
@@ -1522,7 +1526,7 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
 @frappe.whitelist()
 def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, merchandiser=None,
                        approval_stage=None, page=1, page_size=100, so_page=1, so_page_size=100,
-                       mr_page=1, mr_page_size=100, industry=None, mr_docstatus=None,
+                       mr_page=1, mr_page_size=100, industry=None, order_category=None, mr_docstatus=None,
                        ewo_fp_page=1, ewo_fp_page_size=100, ewo_pn_page=1, ewo_pn_page_size=100,
                        ewo_fp_docstatus=None, ewo_pn_docstatus=None):
     """
@@ -1556,7 +1560,8 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
     effective_scope = "all" if stage_filter == "completed" else scope
     full = _get_tracker_rows(days=days, search=search, scope=effective_scope,
                               merchandiser=merchandiser, approval_stage=approval_stage,
-                              industry=industry, with_filter_options=True) if reads_so else {"rows": [], "truncated": False}
+                              industry=industry, order_category=order_category,
+                              with_filter_options=True) if reads_so else {"rows": [], "truncated": False}
     rows = full["rows"]
     if not billing_visible:
         rows = [o for o in rows if o.get("stage", {}).get("stage_key") not in ("need_to_bill", "ready_to_deliver")]
@@ -2116,15 +2121,19 @@ def _rm_ready_for_sco(order_names):
 
     # Finished-good qty already committed to a Subcontracting PO per SO line —
     # that part needs no new PO (and its raw material may already be gone).
+    # Only these candidates' SO items are ever read back (already.get(c.so_item)),
+    # so restrict the aggregate to them instead of scanning every subcontracted
+    # PO item in the system — value-identical, bounded by this request's orders.
+    so_item_names = tuple({c.so_item for c in candidates})
     already = defaultdict(float)
     for r in frappe.db.sql("""
         SELECT poi.sales_order_item AS so_item, SUM(poi.fg_item_qty) AS qty
         FROM `tabPurchase Order Item` poi
         JOIN `tabPurchase Order` po ON po.name = poi.parent
         WHERE po.is_subcontracted = 1 AND po.docstatus < 2
-          AND IFNULL(poi.sales_order_item, '') != ''
+          AND poi.sales_order_item IN %(so_items)s
         GROUP BY poi.sales_order_item
-    """, as_dict=True):
+    """, {"so_items": so_item_names}, as_dict=True):
         already[r.so_item] = flt(r.qty)
 
     # Quantities already on Pick Lists (draft or submitted) per SO line item —
@@ -2145,21 +2154,24 @@ def _rm_ready_for_sco(order_names):
     """, {"names": tuple(order_names)}, as_dict=True):
         pick_list_qty[r.so_item] = flt(r.qty)
 
-    # Explode each BOM once.
-    boms = {}
-    for bom_no in {c.bom_no for c in candidates if c.bom_no}:
-        try:
-            bom_doc = frappe.get_doc("BOM", bom_no)
-        except frappe.DoesNotExistError:
-            boms[bom_no] = []
-            continue
-        boms[bom_no] = [
-            {"item_code": bi.item_code,
-             "item_name": bi.item_name or bi.item_code,
-             "uom": bi.stock_uom or bi.uom,
-             "qty_per_fg": flt(bi.stock_qty) if bi.stock_qty else flt(bi.qty)}
-            for bi in bom_doc.items
-        ]
+    # Explode each BOM once — one batched read of `tabBOM Item` for every BOM in
+    # play instead of a full `frappe.get_doc("BOM", ...)` (which hydrates every
+    # child table) per BOM. Value-identical: same four columns, same qty_per_fg
+    # rule; a BOM with no rows (missing / empty) stays [] as before.
+    bom_nos = {c.bom_no for c in candidates if c.bom_no}
+    boms = {b: [] for b in bom_nos}
+    if bom_nos:
+        for bi in frappe.db.sql("""
+            SELECT parent, item_code, item_name, stock_uom, uom, stock_qty, qty
+            FROM `tabBOM Item`
+            WHERE parent IN %(bom_nos)s
+            ORDER BY parent, idx
+        """, {"bom_nos": tuple(bom_nos)}, as_dict=True):
+            boms[bi.parent].append(
+                {"item_code": bi.item_code,
+                 "item_name": bi.item_name or bi.item_code,
+                 "uom": bi.stock_uom or bi.uom,
+                 "qty_per_fg": flt(bi.stock_qty) if bi.stock_qty else flt(bi.qty)})
 
     rm_codes = {rm["item_code"] for lines in boms.values() for rm in lines}
     # Per-order claims, not one shared Bin total — see _rm_stock_pools. An
@@ -3102,7 +3114,6 @@ def _has_bom_rm_shortage(sales_order_name):
             WHERE parent = %s AND bom_no IS NOT NULL AND bom_no != ''
         """, sales_order_name, as_dict=True)
 
-        bom_cache = {}
         for row in bom_rows:
             pl_qty = frappe.db.sql("""
                 SELECT SUM(CASE
@@ -3120,9 +3131,11 @@ def _has_bom_rm_shortage(sales_order_name):
             # Scoped to this order: material sitting in the warehouse for a
             # DIFFERENT Sales Order must not make this one's action read
             # "Create Subcontract PO" while its own Raw Material Pipeline
-            # shows Shortage for the same item.
+            # shows Shortage for the same item. BOM explosion / stock snapshot
+            # is shared request-wide (default _request_bom_cache) so the same
+            # BOM isn't re-read once per order.
             is_fulfilled, _shortages = check_bom_raw_materials_in_stock(
-                row.bom_no, qty_needed, bom_cache, sales_order=sales_order_name)
+                row.bom_no, qty_needed, sales_order=sales_order_name)
             if not is_fulfilled:
                 return True
         return False
@@ -3914,7 +3927,7 @@ def get_jobwork_flow(days=180, search=None, scope="open", merchandiser=None,
 # --------------------------------------------------------------------------
 
 @frappe.whitelist()
-def get_summary(days=120, scope="open", search=None, merchandiser=None, approval_stage=None, industry=None):
+def get_summary(days=120, scope="open", search=None, merchandiser=None, approval_stage=None, industry=None, order_category=None):
     """
     Headline stage counters for Number Cards on the Order Flow page.
     """
@@ -3937,7 +3950,7 @@ def get_summary(days=120, scope="open", search=None, merchandiser=None, approval
     summary_scope = "all" if scope == "open" else scope
     orders_all = _get_tracker_rows(days=days, scope=summary_scope, search=search,
                                     merchandiser=merchandiser, approval_stage=approval_stage,
-                                    industry=industry)["rows"]
+                                    industry=industry, order_category=order_category)["rows"]
 
     open_orders = 0
     completed = 0
@@ -4080,7 +4093,8 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
                si.outstanding_amount, si.owner, NULLIF(TRIM(si.remarks), 'No Remarks') AS remarks,
                ((IF(IFNULL(si.rounded_total, 0) = 0, si.grand_total, si.rounded_total) - si.outstanding_amount)) AS paid_amount,
                GROUP_CONCAT(DISTINCT sii.sales_order ORDER BY sii.sales_order SEPARATOR ', ') AS sales_orders,
-               GROUP_CONCAT(DISTINCT so.customer_name ORDER BY so.customer_name SEPARATOR ', ') AS so_customer_names
+               GROUP_CONCAT(DISTINCT so.customer_name ORDER BY so.customer_name SEPARATOR ', ') AS so_customer_names,
+               GROUP_CONCAT(DISTINCT so.custom_order_category ORDER BY so.custom_order_category SEPARATOR ', ') AS order_categories
         FROM {_si_from_join}
         WHERE {' AND '.join(_with_docstatus(si_conditions, "si.docstatus", sales_docstatus))}
         GROUP BY si.name, si.posting_date, si.due_date, si.status, si.docstatus,
@@ -4695,9 +4709,11 @@ def get_logistics_flow(days=None, search=None, scope="open", page=1, page_size=1
         SELECT si.name, si.posting_date, si.customer, si.customer_name, si.currency,
                si.grand_total, si.owner,
                si.transporter, si.transporter_name, si.lr_no, si.custom_signed_copy,
-               GROUP_CONCAT(DISTINCT sii.sales_order ORDER BY sii.sales_order SEPARATOR ', ') AS sales_orders
+               GROUP_CONCAT(DISTINCT sii.sales_order ORDER BY sii.sales_order SEPARATOR ', ') AS sales_orders,
+               GROUP_CONCAT(DISTINCT so.custom_order_category ORDER BY so.custom_order_category SEPARATOR ', ') AS order_categories
         FROM `tabSales Invoice` si
         LEFT JOIN `tabSales Invoice Item` sii ON sii.parent = si.name
+        LEFT JOIN `tabSales Order` so ON so.name = sii.sales_order
         LEFT JOIN `tabCustomer` cust ON cust.name = si.customer
         WHERE {' AND '.join(conditions)}
         GROUP BY si.name, si.posting_date, si.customer, si.customer_name, si.currency,
@@ -4877,7 +4893,7 @@ def get_draft_dn_si_for_so(sales_order):
 # --------------------------------------------------------------------------
 
 @frappe.whitelist()
-def get_pick_list_flow(search=None, scope="open", page=1, page_size=100, days=None):
+def get_pick_list_flow(search=None, scope="open", page=1, page_size=100, days=None, merchandiser=None, order_category=None):
     """
     Every Pick List still needing someone to act on it, so a draft never sits
     forgotten — a draft Pick List holds no stock and delivers nothing until
@@ -4942,18 +4958,44 @@ def get_pick_list_flow(search=None, scope="open", page=1, page_size=100, days=No
             WHERE pli.parent = pl.name
               AND """ + _merch_scope_so() + "))")
 
-    picklist_filter_options = _filter_options("picklist", [("`tabPick List` pl", conditions)], params, {
+    # The merchandiser is the one assigned to the Pick List's customer
+    # (Customer.custom_merchandiser_user) — shown on every row and, like the
+    # Sales Tracker, filterable by an admin/final-approver from the dropdown.
+    # LEFT JOIN so a Pick List with no customer (e.g. a plain transfer) still
+    # lists, just with no merchandiser.
+    merch_join = ("LEFT JOIN `tabCustomer` plcust ON plcust.name = pl.customer"
+                  " LEFT JOIN `tabUser` plmu ON plmu.name = plcust.custom_merchandiser_user")
+    if merchandiser:
+        conditions.append("plcust.custom_merchandiser_user = %(merchandiser)s")
+        params["merchandiser"] = merchandiser
+
+    # Order Category is per Sales Order, and a Pick List can pick for more than
+    # one order, so filter to Pick Lists that have at least one line for an
+    # order of that category (EXISTS, only when the filter is set — no cost
+    # otherwise), and show every category it covers on the row (subquery below).
+    if order_category:
+        conditions.append("""EXISTS (SELECT 1 FROM `tabPick List Item` pcat
+            JOIN `tabSales Order` pcatso ON pcatso.name = pcat.sales_order
+            WHERE pcat.parent = pl.name AND pcatso.custom_order_category = %(order_category)s)""")
+        params["order_category"] = order_category
+
+    picklist_filter_options = _filter_options("picklist", [(f"`tabPick List` pl {merch_join}", conditions)], params, {
         "customer": ("pl.customer", "Customer")})
     picklist_filter_options.update({k: v for k, v in _filter_options(
-        "picklist", [("`tabPick List` pl JOIN `tabPick List Item` fo ON fo.parent = pl.name", conditions)],
+        "picklist", [(f"`tabPick List` pl JOIN `tabPick List Item` fo ON fo.parent = pl.name {merch_join}", conditions)],
         params, {"item": ("fo.item_code", "Item")}).items() if k == "item"})
     paged = _paged_query(f"""
         SELECT pl.name, pl.docstatus, pl.status, pl.purpose, pl.company,
                pl.customer, pl.customer_name, pl.parent_warehouse,
                pl.per_delivered, pl.delivery_status, pl.modified, pl.creation, pl.owner,
                IFNULL(pl.custom_embroidery_hold_qty, 0) AS embroidery_hold_qty,
-               pl.custom_embroidery_ewo AS embroidery_ewo
-        FROM `tabPick List` pl
+               pl.custom_embroidery_ewo AS embroidery_ewo,
+               plcust.custom_merchandiser_user AS merchandiser_user,
+               plmu.full_name AS merchandiser_name,
+               (SELECT GROUP_CONCAT(DISTINCT pcatso.custom_order_category ORDER BY pcatso.custom_order_category SEPARATOR ', ')
+                  FROM `tabPick List Item` pcat JOIN `tabSales Order` pcatso ON pcatso.name = pcat.sales_order
+                  WHERE pcat.parent = pl.name) AS order_categories
+        FROM `tabPick List` pl {merch_join}
         WHERE {' AND '.join(conditions)}
         ORDER BY FIELD(pl.status, 'Draft', 'Open', 'Partly Delivered') ASC, pl.modified DESC
     """, params, page, page_size)
@@ -5055,7 +5097,7 @@ def get_pick_list_flow(search=None, scope="open", page=1, page_size=100, days=No
 
 
 @frappe.whitelist()
-def get_billing_flow(days=120, search=None, scope="open", page=1, page_size=100):
+def get_billing_flow(days=120, search=None, scope="open", page=1, page_size=100, order_category=None):
     """
     Sales Orders still short of fully billed once picking has started — the
     Sales Tracker's own "Ready for Delivery" stage (a submitted Pick List,
@@ -5073,7 +5115,8 @@ def get_billing_flow(days=120, search=None, scope="open", page=1, page_size=100)
     """
     _guard()
     _guard_tab("billing")
-    full = _get_tracker_rows(days=days, search=search, scope=scope, tab="billing", with_filter_options=True)
+    full = _get_tracker_rows(days=days, search=search, scope=scope, tab="billing",
+                             order_category=order_category, with_filter_options=True)
     # Choosing "All" in the shared scope selector (#of-scope) already tells
     # _get_tracker_rows above to stop excluding Completed orders at the SQL
     # level — but this tab's own stage_key filter, unconditionally limited to
@@ -5659,7 +5702,7 @@ def _get_primary_contact_names_map(customers):
 
 
 @frappe.whitelist()
-def get_pending_approvals(search=None, merchandiser=None, approval_stage=None, page=1, page_size=100, days=None):
+def get_pending_approvals(search=None, merchandiser=None, approval_stage=None, page=1, page_size=100, days=None, order_category=None):
     _guard()
     _guard_tab("approval")
     setup_sales_order_workflow()
@@ -5714,7 +5757,11 @@ def get_pending_approvals(search=None, merchandiser=None, approval_stage=None, p
             clause.append("so.workflow_state IN ('Pending Final Approval', 'Rejected')")
         conditions.append(f"({' OR '.join(clause)})")
         params["me"] = frappe.session.user
-        
+
+    if order_category:
+        conditions.append("so.custom_order_category = %(order_category)s")
+        params["order_category"] = order_category
+
     if search:
         for idx, word in enumerate(search.strip().split()):
             param_key = f"q_{idx}"
@@ -5732,6 +5779,7 @@ def get_pending_approvals(search=None, merchandiser=None, approval_stage=None, p
     paged = _paged_query(f"""
         SELECT so.name, so.customer, so.customer_name, so.transaction_date, so.delivery_date,
                so.workflow_state, so.grand_total, so.currency, so.owner, so.modified,
+               so.custom_order_category,
                cust.custom_merchandiser_user,
                u.full_name AS custom_merchandiser_name,
                owner_u.full_name AS creator_name,

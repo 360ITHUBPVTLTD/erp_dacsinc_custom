@@ -158,4 +158,37 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 			codes = by_item.get(it.get("item_code"))
 			if codes:
 				it["barcodes"] = codes  # for searching only; "barcode" stays as core set it
+		_attach_mrp(items)
 	return result
+
+
+# ------------------------------------------------------------------ MRP (incl. tax) column
+# The POS item list shows a store MRP = the POS Price (tax-exclusive price_list_rate) plus the
+# item's GST. The GST % is read from the item's Tax Rate template name (e.g. "GST 18% - IND" →
+# 18; "GST 0.1%" → 0.1; "Exempted" → 0). Shown in the Point of Sale list (pos_page_extend.js).
+import re
+
+
+def _rate_from_template(template):
+	if not template:
+		return 0.0
+	m = re.search(r"([\d.]+)\s*%", template)
+	return frappe.utils.flt(m.group(1)) if m else 0.0
+
+
+def _attach_mrp(items):
+	from frappe.utils import flt
+
+	codes = [it.get("item_code") for it in items if it.get("item_code")]
+	if not codes:
+		return
+	tmpl_of = dict(frappe.get_all("Item", filters={"name": ["in", codes]},
+								  fields=["name", "custom_tax_rate"], as_list=True))
+	rate_cache = {}
+	for it in items:
+		tmpl = tmpl_of.get(it.get("item_code"))
+		if tmpl not in rate_cache:
+			rate_cache[tmpl] = _rate_from_template(tmpl)
+		rate = rate_cache[tmpl]
+		plr = flt(it.get("price_list_rate"))
+		it["mrp_incl_tax"] = flt(plr * (1 + rate / 100.0), 2) if plr else 0.0
