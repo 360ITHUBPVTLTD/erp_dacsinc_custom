@@ -8,12 +8,12 @@
  "for_user": "",
  "hide_custom": 0,
  "icon": "share",
- "idx": 0,
+ "idx": 17,
  "indicator_color": "",
  "is_hidden": 0,
  "label": "Operation Team",
  "links": [],
- "modified": "2026-11-18 12:51:58.845741",
+ "modified": "2026-11-24 11:19:15.587835",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Operation Team",
@@ -68,18 +68,18 @@
   {
    "color": "Grey",
    "doc_view": "List",
-   "label": "Sales Register",
-   "link_to": "Sales Register",
-   "report_ref_doctype": "Sales Invoice",
-   "type": "Report"
-  },
-  {
-   "color": "Grey",
-   "doc_view": "List",
    "label": "Task",
    "link_to": "Task",
    "stats_filter": "[]",
    "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Sales Register",
+   "link_to": "Sales Register Report",
+   "report_ref_doctype": "Sales Invoice",
+   "type": "Report"
   },
   {
    "color": "Grey",

@@ -13,7 +13,7 @@
  "is_hidden": 0,
  "label": "Accounts Manager",
  "links": [],
- "modified": "2026-11-18 11:13:40.163357",
+ "modified": "2026-11-24 11:19:32.772881",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Accounts Manager",
@@ -86,6 +86,14 @@
   {
    "color": "Grey",
    "doc_view": "List",
+   "label": "Sales Register",
+   "link_to": "Sales Register Report",
+   "report_ref_doctype": "Sales Invoice",
+   "type": "Report"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
    "label": "Bank Reconciliation Tool",
    "link_to": "Bank Reconciliation Tool",
    "type": "DocType"
@@ -144,14 +152,6 @@
    "label": "Professional Tax Deductions",
    "link_to": "Professional Tax Deductions",
    "report_ref_doctype": "Salary Slip",
-   "type": "Report"
-  },
-  {
-   "color": "Grey",
-   "doc_view": "List",
-   "label": "Sales Register",
-   "link_to": "Sales Register",
-   "report_ref_doctype": "Sales Invoice",
    "type": "Report"
   },
   {

@@ -59,7 +59,7 @@
     "V",
     "",
     "V",
-    "V"
+    "VNE"
    ],
    "Customer": [
     "VNE",
@@ -79,7 +79,7 @@
     "V",
     "V",
     "V",
-    "V"
+    "VE"
    ],
    "Delivery Note": [
     "VNES",
@@ -99,7 +99,7 @@
     "VNES",
     "VNES",
     "",
-    "V"
+    "VNES"
    ],
    "Embroidery Work Order": [
     "",
@@ -119,7 +119,7 @@
     "VNES",
     "",
     "",
-    ""
+    "VNES"
    ],
    "Event Activity": [
     "",
@@ -229,17 +229,17 @@
     "",
     "",
     "VNES",
-    "VNES",
+    "VNESCD",
     "VNE",
     "VNES",
     "VNESC",
     "VNES",
     "VNES",
-    "V",
+    "VNESCD",
     "",
     "",
     "",
-    ""
+    "VNES"
    ],
    "POS Closing Entry": [
     "",
@@ -359,7 +359,7 @@
     "VNES",
     "VNES",
     "",
-    "V"
+    "VNESCD"
    ],
    "Purchase Invoice": [
     "VNES",
@@ -399,7 +399,7 @@
     "V",
     "",
     "V",
-    "V"
+    "VNES"
    ],
    "Purchase Receipt": [
     "V",
@@ -479,7 +479,7 @@
     "V",
     "V",
     "",
-    "V"
+    "VNES"
    ],
    "Stock Entry": [
     "",
@@ -499,7 +499,7 @@
     "VNES",
     "",
     "",
-    ""
+    "VNES"
    ],
    "Stock Reconciliation": [
     "",
@@ -559,7 +559,7 @@
     "VNES",
     "",
     "",
-    "V"
+    "VNE"
    ],
    "Subcontracting Receipt": [
     "",
@@ -599,7 +599,7 @@
     "V",
     "",
     "",
-    ""
+    "V"
    ],
    "Uniform Embroidery Transfer": [
     "",
@@ -643,7 +643,6 @@
    ]
   },
   "letters": "VNESCDO",
-  "note": "Role Permission Manager \u00b7 Administrator: Accounts Manager \u00b7 Purchase Invoice: VNES \u2192 VNESC",
   "roles": [
    "Accounts Executive",
    "Accounts Manager",
@@ -666,10 +665,10 @@
   ],
   "saved_by": "Administrator",
   "saved_by_name": "Administrator",
-  "saved_on": "2026-11-23 16:06:31.527085",
-  "version": 65
+  "saved_on": "2026-11-24 17:18:02.780024",
+  "version": 67
  },
- "fingerprint": "a34a6c6c1ab0759bef9710734584048abcd85d8a",
+ "fingerprint": "26e44dfa7d3e438ab651fdea175345a8014c99de",
  "tab_access": {
   "cells": {
    "Embroidery Transfers": [
@@ -690,7 +689,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "Finance": [
     "A",
@@ -810,7 +809,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "Job Work \u203a Embroidery - FP": [
     "",
@@ -830,7 +829,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "Job Work \u203a Embroidery - Panel": [
     "",
@@ -850,7 +849,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "Job Work \u203a Sub POs": [
     "",
@@ -870,7 +869,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "Job Work \u203a Sub Receipts": [
     "",
@@ -910,7 +909,7 @@
     "A",
     "",
     "",
-    ""
+    "A"
    ],
    "Logistics": [
     "A",
@@ -970,7 +969,7 @@
     "",
     "A",
     "",
-    ""
+    "A"
    ],
    "Purchase Flow": [
     "Y",
@@ -1070,7 +1069,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "SO Approvals \u203a 1. Pending Approval (my orders)": [
     "",
@@ -1090,7 +1089,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "SO Approvals \u203a 2. Merchandiser Unassigned Orders": [
     "",
@@ -1110,7 +1109,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "SO Approvals \u203a 3. Other Merchandisers' Orders": [
     "",
@@ -1130,7 +1129,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "SO Approvals \u203a 4. Pending Final SO Approval": [
     "",
@@ -1150,7 +1149,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "SO Approvals \u203a 5. Rejected Orders": [
     "",
@@ -1170,7 +1169,7 @@
     "",
     "",
     "",
-    ""
+    "A"
    ],
    "Sales Tracker": [
     "",
@@ -1190,7 +1189,7 @@
     "",
     "Y",
     "",
-    "Y"
+    "A"
    ],
    "Sales Tracker \u203a Embroidery - FP": [
     "",
@@ -1210,7 +1209,7 @@
     "",
     "",
     "",
-    "Y"
+    "A"
    ],
    "Sales Tracker \u203a Embroidery - Panel": [
     "",
@@ -1230,7 +1229,7 @@
     "",
     "",
     "",
-    "Y"
+    "A"
    ],
    "Sales Tracker \u203a Material Requests": [
     "",
@@ -1250,7 +1249,7 @@
     "",
     "",
     "",
-    "Y"
+    "A"
    ],
    "Sales Tracker \u203a Sales Orders": [
     "",
@@ -1270,7 +1269,7 @@
     "",
     "Y",
     "",
-    "Y"
+    "A"
    ],
    "Stock Tracker": [
     "",
@@ -1290,7 +1289,7 @@
     "A",
     "A",
     "",
-    ""
+    "A"
    ]
   },
   "roles": [
@@ -1315,7 +1314,7 @@
   ],
   "saved_by": "Administrator",
   "saved_by_name": "Administrator",
-  "saved_on": "2026-11-18 16:30:04.944817",
-  "version": 23
+  "saved_on": "2026-11-24 17:25:28.318815",
+  "version": 25
  }
 }
