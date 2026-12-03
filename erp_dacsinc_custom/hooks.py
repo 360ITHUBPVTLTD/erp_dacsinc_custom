@@ -31,6 +31,10 @@ extend_bootinfo = "erp_dacsinc_custom.custom_customer.extend_bootinfo"
 
 app_include_js = [
     "/assets/erp_dacsinc_custom/js/workflow.js?v=1.0.8",
+    # New-Address prompt: default the Address Title to the party NAME (address_quick_entry.js)
+    "/assets/erp_dacsinc_custom/js/address_quick_entry.js?v=1.0.1",
+    # ↻ refresh icon next to each fetched field (address text …) to re-pull it from its source (address_refresh.js)
+    "/assets/erp_dacsinc_custom/js/address_refresh.js?v=1.0.3",
     "/assets/erp_dacsinc_custom/js/toogle.js?v=1.0.5",
     # "Print it now?" after creating SI / PO / embroidery documents (MOM 8 Oct 2026)
     "/assets/erp_dacsinc_custom/js/print_prompt.js?v=1.0.6",
@@ -552,6 +556,8 @@ doc_events = {
     #     "on_update": "erp_dacsinc_custom.custom_customer.update_customer_sharing"
     # }
     "Address": {
+        # Address Title defaults to the party's NAME, not its coded ID (address_fields.py)
+        "before_validate": "erp_dacsinc_custom.address_fields.set_title_from_party",
         # its Customers / Suppliers without a primary address get this one (party_address.py)
         "after_insert": "erp_dacsinc_custom.party_address.on_address_save",
         "on_update": [
@@ -822,6 +828,8 @@ after_migrate = [
     "erp_dacsinc_custom.pos_cash.create_fields",
     # Sales Order › Order Category (Corporate / School), mandatory (so_order_category.py). Idempotent.
     "erp_dacsinc_custom.so_order_category.setup_fields",
+    # Address: secondary mobile + Address Title shown on selection / in the quick-add prompt (address_fields.py). Idempotent.
+    "erp_dacsinc_custom.address_fields.setup_fields",
     # Sheets changed locally and pushed with the code are taken once (access_sync).
     "erp_dacsinc_custom.access_sync.sync_from_bundle",
     "erp_dacsinc_custom.order_flow_permissions.sync_order_flow_page_roles",
