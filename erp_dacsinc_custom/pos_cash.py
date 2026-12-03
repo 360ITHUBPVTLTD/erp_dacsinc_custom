@@ -55,8 +55,14 @@ CLOSING_FIELDS = [
 	{"fieldname": "custom_cash_shortage", "fieldtype": "Currency", "label": "Cash missing (the rest)",
 	 "read_only": 1, "insert_after": "custom_cash_expense_note", "depends_on": "eval:doc.custom_cash_short_extra < 0",
 	 "description": "The rest of the short (short − expense). Booked to Cash Short / Over."},
+	# Shown / required ONLY by pos_closing_entry.js (need_reason = genuine missing cash, extra cash, or a
+	# card/UPI mismatch) — never a short that was wholly an expense. depends_on / mandatory_depends_on are
+	# kept blank on purpose: an earlier version left a stale "any payment row differs" rule on this field,
+	# which fired on a cash short even when the whole short was an expense (so Save demanded a reason that
+	# wasn't needed). The empty strings clear it via create_custom_fields(update=True); hidden by default
+	# so it only appears when the JS unhides it.
 	{"fieldname": "custom_difference_reason", "fieldtype": "Small Text", "label": "Why is the cash missing?",
-	 "insert_after": "custom_cash_shortage",
+	 "insert_after": "custom_cash_shortage", "hidden": 1, "depends_on": "", "mandatory_depends_on": "",
 	 "description": "Only when cash is actually missing / extra / card-UPI differs. Not needed if the whole short was an expense."},
 	# ---- column 3: take out & result ----
 	{"fieldname": "custom_cash_cb2", "fieldtype": "Column Break", "insert_after": "custom_difference_reason",

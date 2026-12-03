@@ -7,7 +7,8 @@ a running number that starts again at 1 every 1 April (agreed with the user 29-1
 |---|---|---|
 | Sales Order | SO/26-27/00001 | |
 | Delivery Note (challan) | DC/26-27/00001 | return: SR/26-27/00001 |
-| Sales Invoice (HO bills and POS closings) | **36868/26-27** — number, then the year | return (Credit Note, HO and POS closing returns): **312** |
+| Sales Invoice (Head-Office bills) | **36868/26-27** — number, then the year | return (Credit Note): **312** |
+| Sales Invoice — POS day-close (consolidated) | PJP / PRN / PVA / PVV /26-27/0001 by store (PS for an unmapped counter) | POS-close return: PCN/26-27/0001 |
 | POS Invoice | JP / RN / VA / VV /26-27/00001 by the store's warehouse; other counters POS/26-27/00001 | |
 | Payment Entry | Receive RCT/26-27/0001 · Pay PAY/26-27/0001 · Internal Transfer CTR/26-27/0001 | |
 | Material Request / RFQ / Supplier Quotation | MR/…/00001 · RFQ/…/0001 · SQ/…/00001 | |
@@ -51,7 +52,10 @@ never restart (GST asks only that a number is not repeated in the year).
 
 - `naming.py` › `set_series` (doc_events `"*"` › before_insert) sets `naming_series` on every listed doctype — users
   never pick it: `is_return` chooses the return series, Payment Entry its payment type, POS Invoice the store from
-  its warehouse (`set_warehouse`, else the POS Profile's), a Purchase Order `is_subcontracted` the SCO series.
+  its warehouse (`set_warehouse`, else the POS Profile's), a Purchase Order `is_subcontracted` the SCO series,
+  and a **consolidated Sales Invoice** (`is_consolidated`, the one ERPNext makes at a POS shift's close) the
+  per-store POS series by its POS Profile's warehouse — `PJP/PRN/PVA/PVV` (`pos_si_series`), returns `PCN`, the
+  fallback `PS` — so a POS day-close invoice is never numbered in the Head-Office invoice sequence.
 - The naming_series options list the new series first and keep the old ones, so earlier documents stay valid:
   for doctypes whose options live in `custom/<doctype>.json` (Sales Order, Delivery Note, Sales Invoice, POS Invoice,
   Material Request, Purchase Order, Purchase Receipt, Purchase Invoice, Stock Entry) the JSON carries them — migrate
