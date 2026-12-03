@@ -67,3 +67,6 @@ erp_dacsinc_custom.patches.sales_order_order_category
 erp_dacsinc_custom.patches.order_flow_perf_indexes
 erp_dacsinc_custom.patches.pos_upi_card_clearing_accounts
 erp_dacsinc_custom.patches.pos_sales_invoice_series
+erp_dacsinc_custom.patches.address_fields
+
+erp_dacsinc_custom.patches.print_contact_mobile_label
