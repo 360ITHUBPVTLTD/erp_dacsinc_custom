@@ -6,7 +6,8 @@ The base number is 14 characters, so the amended copy ERPNext makes ("-1") is st
 
 The series is chosen here (before_insert, every listed doctype), never by the user: a return gets its own series
 (CN / DBN / SR / PRR), a Payment Entry RCT / PAY / CTR by payment type, a POS bill the store's code, a subcontracted
-Purchase Order SCO. Quotation keeps
+Purchase Order SCO, and a POS day-close (consolidated) Sales Invoice its own per-store series (PJP / PRN / PVA / PVV,
+returns PCN) so it is never confused with a Head-Office invoice. Quotation keeps
 SAL-QTN-.YYYY.- (user, 29-10-2026).
 
 Invoices, credit / debit notes and Journal Entry notes continue the client's old numbers (user, 03-11-2026): a Sales
@@ -48,9 +49,29 @@ POS_STORE = {"JP Nagar Store - IND": "JP", "Rajajinagar Store - IND": "RN", "Var
 	"POS VV Puram - IND": "VV", "VV Puram - IND": "VV"}
 POS_OTHER = "POS"
 
+# POS day-close (consolidated) Sales Invoices get their OWN per-store series, kept apart from the HO
+# invoice number (36868/26-27) so a POS invoice is never confused with a Head-Office one (user,
+# 02-12-2026). "P" + the store's code: PJP / PRN / PVA / PVV; an unmapped counter falls back to PS.
+# Four digits (the amended "PJP/26-27/0001-1" is exactly the 16-char GST limit; consolidated invoices
+# are few per store per day, so four digits is ample). POS returns share ONE POS Credit Note series
+# (PCN): a per-store "PC<store>" would be 17 characters amended, and returns are rare — one series,
+# clearly apart from the HO Credit Note (CN).
+POS_SI_RETURN = "PCN/.FYS./.####"
+POS_SI_OTHER = "PS/.FYS./.#####"
+
 
 def pos_series(code):
 	return f"{code}/.FYS./.#####"
+
+
+def pos_si_series(doc):
+	"""Series for a consolidated POS Sales Invoice: PCN for a return, else P + the store's code from
+	the POS Profile's warehouse (PS for an unmapped counter)."""
+	if doc.get("is_return"):
+		return POS_SI_RETURN
+	wh = frappe.get_cached_value("POS Profile", doc.pos_profile, "warehouse") if doc.get("pos_profile") else ""
+	code = POS_STORE.get(wh or "")
+	return f"P{code}/.FYS./.####" if code else POS_SI_OTHER
 
 
 def all_series(doctype):
@@ -59,6 +80,11 @@ def all_series(doctype):
 		return list(PAYMENT.values())
 	if doctype == "POS Invoice":
 		return [pos_series(c) for c in dict.fromkeys([*POS_STORE.values(), POS_OTHER])]
+	if doctype == "Sales Invoice":
+		# HO invoice + HO credit note, then the POS day-close series (per store, the fallback, the POS return)
+		normal, ret = SERIES[doctype]
+		pos = [f"P{c}/.FYS./.####" for c in dict.fromkeys(POS_STORE.values())] + [POS_SI_OTHER, POS_SI_RETURN]
+		return [normal, ret] + pos
 	normal, ret = SERIES[doctype]
 	if doctype == "Purchase Order":
 		return [normal, SUBCONTRACTED_PO]
@@ -89,6 +115,10 @@ def set_series(doc, method=None):
 		series = SUBCONTRACTED_PO
 	elif dt == "Journal Entry" and doc.get("voucher_type") in JOURNAL_NOTES:
 		series = JOURNAL_NOTES[doc.voucher_type]
+	elif dt == "Sales Invoice" and doc.get("is_consolidated"):
+		# a POS day-close invoice (ERPNext consolidates each shift's POS bills into one): its own
+		# per-store series, never the HO invoice number
+		series = pos_si_series(doc)
 	elif dt in SERIES:
 		normal, ret = SERIES[dt]
 		series = ret if ret and doc.get("is_return") else normal

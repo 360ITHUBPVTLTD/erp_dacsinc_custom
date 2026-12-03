@@ -256,6 +256,31 @@ def _table(rows):
 		border-radius:8px;overflow:hidden;">{rows}</table>"""
 
 
+def _cash_impact_lines(st, m):
+	"""Plain-English, one line per thing the closing Journal Entry actually did — what moved and the
+	effect on the accounts — so a non-accountant can read the entry without knowing Dr / Cr."""
+	out = []
+	if st.taken_out:
+		out.append(f"{m(st.taken_out)} cash was taken out of the store and moved to the office / bank "
+				   f"— Head-Office cash goes up by this much.")
+	if st.expense:
+		out.append(f"{m(st.expense)} was spent from the drawer on store expenses — recorded as a cost (expense)"
+				   + (f": {st.expense_note}" if st.expense_note else "") + ".")
+	if st.shortage:
+		out.append(f"{m(st.shortage)} cash was missing — recorded as a loss (Cash Short / Over).")
+	if st.overage:
+		out.append(f"{m(st.overage)} cash was extra — recorded as a gain (Cash Short / Over).")
+	store_net = flt(st.taken_out + st.expense + st.shortage - st.overage, 2)
+	if abs(store_net) > 0.004:
+		if store_net >= 0:
+			out.append(f"The store's own cash in the books is reduced by {m(store_net)}, so it now equals the "
+					   f"cash left in the drawer.")
+		else:
+			out.append(f"The store's own cash in the books goes up by {m(abs(store_net))}, so it now equals the "
+					   f"cash left in the drawer.")
+	return out
+
+
 def _cash_html(d, m):
 	"""Status line, the cash drawer statement and the card / UPI check."""
 	st = cash_statement(d)
@@ -295,27 +320,35 @@ def _cash_html(d, m):
 	rows += _row("Short (−) / extra (+)", se, (st.reason or "no reason given") if st.short_extra else "matches",
 				 alert=bool(st.short_extra))
 	if st.short_extra < 0:   # the short splits into the expense part and the actual cash missing
-		rows += _row("of the short — spent on expenses", m(st.expense),
-					 (f"{st.expense_note} — booked to {st.expense_account_label}" if st.expense_note
-					  else f"booked to {st.expense_account_label}") if st.expense else "none", indent=True)
-		rows += _row("of the short — cash missing (the rest)", m(st.shortage),
-					 f"booked to {st.difference_account_label}" if st.shortage else "none",
+		rows += _row("Short — part spent on expenses", m(st.expense),
+					 (f"{st.expense_note} — recorded as a store expense" if st.expense_note
+					  else "recorded as a store expense") if st.expense else "none", indent=True)
+		rows += _row("Short — cash gone missing (the rest)", m(st.shortage),
+					 "recorded as a cash shortage" if st.shortage else "none",
 					 alert=bool(st.shortage), indent=True)
 	if st.overage:
-		rows += _row("Cash surplus (extra)", m(st.overage), f"booked to {st.difference_account_label}", alert=True)
-	rows += _row("− Cash taken out at closing", m(st.taken_out), "to the office / bank")
+		rows += _row("Extra cash (more than expected)", m(st.overage), "recorded as a cash surplus", alert=True)
+	rows += _row("− Cash taken out at closing", m(st.taken_out), "handed to the office / bank")
 	rows += _row("Cash left in drawer for the next shift", m(st.left), dark=True)
-	note = ("Opening + cash sales − change = expected. A shortfall is already out of the counted cash — the part spent "
-			"on expenses is booked as an expense and the rest as a cash shortage; cash taken out goes to Cash - HO. "
-			"Cash left = counted − taken out, and the store's cash ledger is posted to match it.")
+	note = ("How to read it: opening cash + cash sales − change given back = the cash that should be in the drawer. "
+			"We count it. If the count is short, some of it may be money spent on expenses and the rest is cash gone "
+			"missing — each on its own line above. Cash taken out is handed to the office / bank; whatever is left "
+			"stays in the drawer for the next shift.")
 	html = banner + _card("Cash drawer", _table(rows), note)
 	if st.journal_entry and st.postings:
 		je = frappe.utils.escape_html(st.journal_entry)
+		impact = _cash_impact_lines(st, m)
+		impact_html = "".join(
+			f"""<tr><td style="padding:8px 12px;border-bottom:1px solid {LINE};font-size:13px;color:{INK};{FONT}">
+			<span style="color:{ACCENT};font-weight:700;">&bull;</span> {esc(line)}</td></tr>""" for line in impact)
 		post_rows = "".join(_row(acc, (("Dr " if dr == "Dr" else "Cr ") + m(amt))) for acc, dr, amt in st.postings)
-		html += _card("Accounting — what the system posted",
-					  f"<p style='margin:0 0 8px'>Journal Entry <b>{je}</b> was posted automatically by the system when "
-					  f"this closing was submitted, so the store's cash ledger matches the ₹ amount left in the drawer:</p>"
-					  + _table(post_rows), "")
+		html += _card("What happens in the accounts",
+					  f"<p style='margin:0 0 10px;font-size:14px;color:{INK};'>Taking cash out of the store (and any expense "
+					  f"paid from the drawer, or a shortage / extra) is posted as a <b>Journal Entry</b> so the books always "
+					  f"match the drawer. This closing posted <b>{je}</b>. Here is what it did:</p>"
+					  + _table(impact_html)
+					  + f"<p style='margin:14px 0 6px;font-size:12px;color:{MUTED};'>The exact entry, for the accounts team "
+					  f"(Dr = debit, Cr = credit):</p>" + _table(post_rows), "")
 	if st.other:
 		orows = "".join(f"""<tr>
 			<td style="padding:9px 8px;border-bottom:1px solid {LINE};font-size:14px;color:{INK};{FONT}">{esc(_mode_label(r.mode_of_payment))}</td>
@@ -379,7 +412,7 @@ def closing_mail_html(d):
 	paid_html = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 8px;"><tr>{tiles}</tr></table>"""
 
 	stats = [("Bills", f"{d.sales_count}"), ("Returns", f"{d.returns_count} · {m(d.returns_total)}"),
-			 ("Items sold", f"{d.qty:g}"), ("Discounts", m(d.line_disc + d.bill_disc))]
+			 ("Qty sold", f"{d.qty:g}"), ("Discounts", m(d.line_disc + d.bill_disc))]
 	stats_html = "<tr>" + "".join(f"""<td width="25%" style="padding:12px 8px;text-align:center;border-right:{'1px solid ' + LINE if i < 3 else '0'};{FONT}">
 		<div style="font-size:11px;color:{MUTED};text-transform:uppercase;letter-spacing:.05em;">{k}</div>
 		<div style="font-size:16px;font-weight:700;color:{INK};margin-top:3px;">{v}</div></td>""" for i, (k, v) in enumerate(stats)) + "</tr>"
@@ -526,13 +559,13 @@ def cash_lines(d):
 			("Short (−) / extra (+)", _signed(st.short_extra) if st.short_extra else "0.00",
 			 "matches" if not st.short_extra else (st.reason or "no reason given"), bool(st.short_extra))]
 	if st.short_extra < 0:
-		out.append(("      of the short — spent on expenses", f"{st.expense:,.2f}",
-					((f"{st.expense_note} — booked to {st.expense_account_label}" if st.expense_note
-					  else f"booked to {st.expense_account_label}") if st.expense else "none"), False))
-		out.append(("      of the short — cash missing (the rest)", f"{st.shortage:,.2f}",
-					f"booked to {st.difference_account_label}" if st.shortage else "none", bool(st.shortage)))
+		out.append(("      Short — part spent on expenses", f"{st.expense:,.2f}",
+					((f"{st.expense_note} — recorded as a store expense" if st.expense_note
+					  else "recorded as a store expense") if st.expense else "none"), False))
+		out.append(("      Short — cash gone missing (the rest)", f"{st.shortage:,.2f}",
+					"recorded as a cash shortage" if st.shortage else "none", bool(st.shortage)))
 	if st.overage:
-		out.append(("Cash surplus (extra)", f"{st.overage:,.2f}", f"booked to {st.difference_account_label}", True))
+		out.append(("Extra cash (more than expected)", f"{st.overage:,.2f}", "recorded as a cash surplus", True))
 	out += [("− Cash taken out at closing", f"{st.taken_out:,.2f}", "to the office / bank", False),
 			("= Cash left in drawer for the next shift", f"{st.left:,.2f}", "", False)]
 	if st.journal_entry:

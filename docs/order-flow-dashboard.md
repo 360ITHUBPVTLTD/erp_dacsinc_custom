@@ -223,11 +223,12 @@ every caller that shares that function — `get_sales_tracker` and
 agreement with the rows below.
 
 Every Sales Order also carries an **Order Category** (`custom_order_category`,
-Select: **Corporate** / **School**, mandatory, default **Corporate** —
+Select: **Corporate** / **School**, mandatory with **no default** so a new order
+forces the user to choose, and **editable after submit** (`allow_on_submit`) —
 `so_order_category.py`, created by `setup_fields` on `after_migrate` and the
 `sales_order_order_category` patch, which also backfills every pre-existing
 order to Corporate so the new mandatory field never blocks an old draft or an
-amend). The field replaces ERPNext's own **Order Type** (Sales / Maintenance /
+amend; only new orders start blank). The field replaces ERPNext's own **Order Type** (Sales / Maintenance /
 Shopping Cart) on the form: that standard field is unused here and is hidden by
 a Property Setter (`setup_fields`), keeping its "Sales" default so nothing that
 reads `order_type` downstream breaks.
