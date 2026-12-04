@@ -70,3 +70,5 @@ erp_dacsinc_custom.patches.pos_sales_invoice_series
 erp_dacsinc_custom.patches.address_fields
 
 erp_dacsinc_custom.patches.print_contact_mobile_label
+
+erp_dacsinc_custom.patches.stock_entry_source

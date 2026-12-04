@@ -4361,6 +4361,8 @@ def create_receipt_documents(sco_name, items_to_receive):
         # --- CUSTOM FIELDS SET HERE ---
         se.custom_extra_fg_collect_from_jobbers = 1
         se.custom_reference_id = sco.purchase_order
+        from erp_dacsinc_custom import stock_entry_source
+        stock_entry_source.stamp(se, stock_entry_source.SRC_SCO_EXTRA_FG)
         # ------------------------------
 
         for ex in extra_items:

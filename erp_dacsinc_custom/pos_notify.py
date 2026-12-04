@@ -94,6 +94,36 @@ def mark_pos_transfer(doc, method=None):
 	doc.custom_is_pos_transfer = 1 if _is_pos_login() else 0
 
 
+# Material Receipt (stock in from nowhere) and Material Issue (stock out to nowhere) are "adjustment" types
+# that bypass sourcing — so making either by hand is restricted to Admin and Production Manager; everyone
+# else is refused with a clear alert (user, 04-12-2026; a POS Admin had made 10 Material Receipts, inflating
+# store stock). Kept in step with stock_entry_types.PRIVILEGED_TYPES (which also hides them from the type
+# list). Server flows are untouched: the PO extra-FG receipt inserts with ignore_permissions, the "Add
+# Stock" tools are System-Manager only, and every app flow stamps custom_system_generated — all exempt.
+def guard_restricted_stock_entry_type(doc, method=None):
+	"""Stock Entry before_validate: only Admin (Administrator / System Manager / Super Admin / Admin) or a
+	Production Manager may create a Material Receipt or a Material Issue by hand. Any other user is refused
+	with a clear alert. A backend-made entry (flags.ignore_permissions, or stamped custom_system_generated
+	by one of the app's own flows) is left alone."""
+	purpose = doc.get("purpose")
+	if purpose not in ("Material Receipt", "Material Issue") \
+			or getattr(doc.flags, "ignore_permissions", False) or doc.get("custom_system_generated"):
+		return
+	from erp_dacsinc_custom.order_flow_permissions import is_admin
+
+	user = frappe.session.user
+	if is_admin(user) or "Production Manager" in frappe.get_roles(user):
+		return
+	frappe.throw(
+		frappe._("You don't have access to create a <b>{0}</b> Stock Entry. Only Admin and Production "
+				 "Manager can. To move stock, use a Material Transfer (or a Material Request) instead.").format(purpose),
+		title=frappe._("Not allowed — {0}").format(purpose))
+
+
+# backwards-compatible alias (the hook name used before it covered Material Issue too)
+guard_material_receipt_access = guard_restricted_stock_entry_type
+
+
 def backfill_flags():
 	"""Tick "Created by POS User" on existing MRs / Stock Entries made by POS users
 	(owner holds POS Admin / POS Store Manager and is not an admin). Returns counts."""

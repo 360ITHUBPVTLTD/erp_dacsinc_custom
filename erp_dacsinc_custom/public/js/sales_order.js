@@ -944,7 +944,9 @@ function generate_stock_overview_table(frm, callback) {
 
                 const _build_dn_si_row_links = (d) => {
                     let html = '';
-                    const dns = _dedupe_by_parent(d.row_dns);
+                    // Real deliveries only — a Sales Return (is_return DN) comes in with negative qty; it
+                    // is shown below as its own "returned" indication, never listed as a delivery.
+                    const dns = _dedupe_by_parent((d.row_dns || []).filter(x => flt(x.qty) >= 0));
                     if (dns.length) {
                         const drafts = dns.filter(x => x.docstatus === 0);
                         const subms = dns.filter(x => x.docstatus === 1);
@@ -969,6 +971,12 @@ function generate_stock_overview_table(frm, callback) {
                             const links = subms.map(x => `<a href="/app/sales-invoice/${encodeURIComponent(x.parent)}" target="_blank" title="Sales Invoice: ${esc(x.parent)}"><b>${esc(x.parent.substring(x.parent.lastIndexOf('-') + 1))}</b></a>`).join(', ');
                             html += `<div class="so-micro" style="margin-top:2px; color:var(--so-green);"><i class="fa fa-file-text-o"></i> SI: ${links}</div>`;
                         }
+                    }
+                    // Delivered then RETURNED by the customer — a plain indication (qty + the Sales Return
+                    // doc), NOT a shortfall and NOT an action: the goods were delivered, they just came back.
+                    if (flt(d.returned_qty) > 0.001) {
+                        const rdocs = (d.return_docs || []).map(n => `<a href="/app/delivery-note/${encodeURIComponent(n)}" target="_blank" title="Sales Return: ${esc(n)}"><b>${esc(n.substring(n.lastIndexOf('-') + 1))}</b></a>`).join(', ');
+                        html += `<div class="so-micro" style="margin-top:2px; color:var(--so-orange);" title="Delivered, then returned by the customer (Sales Return / Credit Note) — shown for information, no action needed"><i class="fa fa-undo"></i> ${flt(d.returned_qty)} returned${rdocs ? ` (SR ${rdocs})` : ''}</div>`;
                     }
                     return html;
                 };
@@ -1384,6 +1392,15 @@ function generate_stock_overview_table(frm, callback) {
                         </a></div>`;
                 }
 
+                // Returned goods — a plain count shown in the Next Action cell (not an action): this
+                // item was delivered and then came back on a Sales Return / Credit Note, so there is
+                // nothing to do, but the row is clearly flagged as the returned one with its qty and the
+                // Sales Return document (user, 04-12-2026).
+                if (flt(d.returned_qty) > 0.001) {
+                    const rdocs = (d.return_docs || []).map(n => `<a href="/app/delivery-note/${encodeURIComponent(n)}" target="_blank" title="Sales Return: ${esc(n)}"><b>${esc(n.substring(n.lastIndexOf('-') + 1))}</b></a>`).join(', ');
+                    action_parts.push(`<div class="so-micro" style="color:var(--so-orange);font-weight:600;" title="Delivered then returned by the customer (Sales Return / Credit Note) — no action needed"><i class="fa fa-undo"></i> ${flt(d.returned_qty)} returned${rdocs ? ` · SR ${rdocs}` : ''}</div>`);
+                }
+
                 const action_html = so_build_action_html(action_parts);
 
                 // ── Incoming PO cell ──────────────────────────────────
@@ -1705,7 +1722,7 @@ function generate_stock_overview_table(frm, callback) {
                             <i class="fa fa-cube"></i> Finished Item MR · ${pending_fg_count}
                         </button>
                     ` : ''}
-                    ${dn_names.length > 0 ? `
+                    ${(dn_names.length > 0 && flt(frm.doc.per_billed) < 99.99) ? `
                         <button class="so-btn so-btn--primary" id="btn-create-si-all-dns" style="margin-left:6px;"
                                 title="One SI from all submitted DNs">
                             <i class="fa fa-file-text-o"></i> Create SI (All DNs)

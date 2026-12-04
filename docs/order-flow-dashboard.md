@@ -1217,6 +1217,36 @@ gives "To Be Dispatched (Draft)" → **Submit DN to Dispatch**, opening
 that DN instead of starting another one (confirmed live on
 SAL-ORD-2026-00124, drafts DN-26-00035 / DN-26-00036).
 
+**The percentage never rounds up to 100** (`of_pct_label`): 99.7 % shows as
+**99.7 %**, not "100 %", so a nearly-complete order (e.g. 997 of 1000 delivered,
+3 still to pick) is never mistaken for finished — the Delivery / Billing chips
+disagreeing with the item plan's "3 Pending" was exactly this rounding. Only a
+value that *would* round to 100 while still below it keeps one decimal; a whole
+number stays whole.
+
+**Delivery shows the ACTUAL forward figure; a return is separate.** ERPNext nets
+a **Sales Return** back out of `per_delivered`, so an order that was fully
+delivered and then had goods come back read as only partly delivered (and the
+tracker wrongly re-prompted "Pick / Make Subcontract PO" for the returned qty —
+e.g. SO 00213: 2 of 151 returned showed as "RM Ready — make 2"; SO 00410: all 11
+returned showed "Pick 10 / 1"). The stage now works off **gross delivered =
+`per_delivered` + `per_returned`** (`_compute_primary_stage_info`, `per_delivered_gross`):
+an order whose shipped qty (kept + returned) covers the order is **Completed** —
+labelled **"Delivered & Returned"** when returns drove it — and never prompts a
+pick/deliver for the returned qty; a *partial* return only leaves the genuinely
+never-shipped qty outstanding. The **Delivery column uses the gross figure** (so
+SO 00213 reads **Delivered 100 %**, not 98.7 %), with a separate **"↩ N returned"**
+marker beneath it and the Sales Return / Credit Note chips in Document Flow —
+`per_billed` already excludes the Credit Note (a Credit Note is its own `is_return`
+invoice), so Billing needs nothing. Orders with **no return are untouched** (a
+tolerance that only forgives rounding when a return exists keeps a genuine 99.x %
+order partial). `returned_qty` comes from submitted `is_return` Delivery Notes.
+A **completed order (incl. Delivered & Returned) also drops its RM-ready action**
+(`rm_ready_for_sco` cleared after the stage is computed), so the returned qty a
+Sales Return pulled out of `delivered_qty` never re-surfaces as a secondary
+"Make Subcontract PO (N)" in Action Required — Action Required reads only
+"Completed".
+
 ## "Submit Pick List" opens the review table, not the Pick List form
 
 The tracker's own `submit_pick_list` action (was `open_doc`) opens the same
@@ -2293,18 +2323,31 @@ never see a transfer. Unlike Full Piece / Panel (tracking only), a transfer **mo
   entries (newest first) and then the sending Material Transfer are cancelled (a draft entry is
   deleted) — on cancel, not before, since the submitted work order's links block their cancel. If an
   entry can't be cancelled (e.g. the embroidered items were already used) the cancel is refused and
-  nothing changes.
+  nothing changes. Staff cancel a transfer by the standard form **Cancel** (whoever has the Cancel
+  permission on Embroidery Work Order) and then make a fresh one by hand. (An in-dashboard Cancel button
+  plus a "create a duplicate of a cancelled transfer" were built and then **shelved** — re-creating a
+  transfer with the same quantity didn't serve the real reason for cancelling, a wrong qty; the
+  `uniform_transfer_api.cancel_embroidery_transfer` / `duplicate_embroidery_transfer` / `guard_transfer_cancel`
+  functions are kept, UNWIRED, to revive later.)
+- **The quantities are frozen on the form** (`uniform_transfer_api.setup_transfer_form`, after_migrate):
+  Ordered / Received / Pending Qty (and Source Pick Lists) are **read-only** on the Embroidery Work Order
+  form — they are set by Create Transfer and Receive (server-side), never hand-typed, so a stray edit on
+  the submitted / received form can't corrupt the receive maths. (Read-only Property Setters, not an
+  allow_on_submit change — the Receive flow still saves `received_qty` server-side.)
 - The old **Uniform Embroidery Transfer** doctype (numbered 1, 2 …) is no longer used by the tab; its
   records stay as they were.
 
 ## Stock Tracker: VV Puram first; held, free and ordered spelled out
 
-Counts are for **VV Puram - IND** by default (`OF_MAIN_WAREHOUSE`, the store orders are picked from);
-the table's Warehouse box picks another or All. The default is not treated as a filter ("Clear
-filters" returns to it). Per item: **On hand · Held for orders** (with a one-line breakdown) **· Free
-now · Ordered, not picked · Free after open orders · Other warehouses** (stock elsewhere, not counted).
-Opening an item shows the held breakdown by kind (each number opens its documents) and the stock in
-the other warehouses.
+Counts are for **VV Puram - IND** only (`OF_MAIN_WAREHOUSE`, the store orders are picked from). The
+Warehouse box is **locked to VV Puram and read-only** (user, 04-12-2026): the Stock Tracker is a
+single-warehouse view, so it never switches warehouse or shows "All". Stock in the other warehouses is
+reached by **opening an item** (its "Other warehouses" detail), not from the toolbar. `stock_warehouse_filter`
+is pinned to `OF_MAIN_WAREHOUSE` (the select is disabled, a stale saved choice is ignored on load), so
+`get_stock_tracker` is always called for VV Puram. Per item: **On hand · Held for orders** (with a
+one-line breakdown) **· Free now · Ordered, not picked · Free after open orders · Other warehouses**
+(stock elsewhere, not counted). Opening an item shows the held breakdown by kind (each number opens its
+documents) and the stock in the other warehouses.
 
 
 `get_stock_tracker` returns per item and per warehouse (and the page shows, with a legend and a

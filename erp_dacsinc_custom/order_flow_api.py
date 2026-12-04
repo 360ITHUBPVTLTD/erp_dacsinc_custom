@@ -1287,6 +1287,7 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
     for r in frappe.db.sql("""
         SELECT
             parent AS sales_order,
+            SUM(qty) AS ordered_qty,
             SUM(GREATEST(0, delivered_qty - IF(rate > 0, billed_amt / rate, 0))) AS needs_invoice_qty,
             SUM(GREATEST(0, LEAST(qty, picked_qty) - delivered_qty)) AS ready_to_ship_qty,
             -- Not yet delivered, not on a submitted pick, and not on a DRAFT
@@ -1308,9 +1309,26 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         row = by_name.get(r.sales_order)
         if not row:
             continue
+        row["ordered_qty"] = flt(r.ordered_qty)
         row["needs_invoice_qty"] = flt(r.needs_invoice_qty)
         row["ready_to_ship_qty"] = flt(r.ready_to_ship_qty)
         row["shortfall_qty"] = flt(r.shortfall_qty)
+
+    # Goods delivered and then RETURNED (a submitted Sales Return / is_return Delivery Note). ERPNext
+    # nets these back out of delivered_qty, so a fully-delivered order whose goods all came back reads
+    # per_delivered = 0 and would be re-shown as needing a pick / delivery. Counting the returned qty as
+    # "was shipped" lets the stage treat it as fulfilled-and-returned, not fresh. Only orders that
+    # actually have a Sales Return are touched; everything else keeps returned_qty 0.
+    for r in frappe.db.sql("""
+        SELECT dni.against_sales_order AS sales_order, SUM(ABS(dni.qty)) AS returned_qty
+        FROM `tabDelivery Note Item` dni
+        JOIN `tabDelivery Note` dn ON dn.name = dni.parent
+        WHERE dn.docstatus = 1 AND IFNULL(dn.is_return, 0) = 1 AND dni.against_sales_order IN %(names)s
+        GROUP BY dni.against_sales_order
+    """, {"names": tuple(names)}, as_dict=1):
+        row = by_name.get(r.sales_order)
+        if row:
+            row["returned_qty"] = flt(r.returned_qty)
 
     # "Raw material has arrived — a Subcontract PO can be raised now."
     for so_name, info in _rm_ready_for_sco(names).items():
@@ -1519,6 +1537,16 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
 
     for o in orders:
         o["stage"] = _compute_stage_info(o)
+        # A completed order (including "Delivered & Returned") must not still carry any leftover "to do"
+        # qty that a Sales Return pulled out of delivered_qty — those goods WERE shipped and then came
+        # back, so there is nothing left to make / ship / source. Clear the RM-ready action AND the
+        # ready-to-ship / shortfall indicators, so Action Required shows only "Completed".
+        if o["stage"].get("stage_key") == "completed":
+            o["rm_ready_for_sco"] = False
+            o["rm_ready_fg_qty"] = 0.0
+            o["rm_ready_items"] = []
+            o["ready_to_ship_qty"] = 0.0
+            o["shortfall_qty"] = 0.0
 
     return {"rows": orders, "truncated": truncated, "filter_options": filter_options}
 
@@ -2136,6 +2164,22 @@ def _rm_ready_for_sco(order_names):
     """, {"so_items": so_item_names}, as_dict=True):
         already[r.so_item] = flt(r.qty)
 
+    # Qty delivered then RETURNED per SO line (a submitted Sales Return — is_return Delivery Note). The
+    # Sales Order Item's delivered_qty is netted down by the return, so without this a returned line looks
+    # like it still needs making/sourcing (the SPO prompt and the tracker's "RM Ready" badge both offered
+    # a Subcontract PO for qty that was delivered and simply came back). Subtracting the returned qty makes
+    # the remaining-to-make exclude it (user, 04-12-2026).
+    returned_by_item = defaultdict(float)
+    for r in frappe.db.sql("""
+        SELECT dni.so_detail AS so_item, SUM(ABS(dni.qty)) AS qty
+        FROM `tabDelivery Note Item` dni
+        JOIN `tabDelivery Note` dn ON dn.name = dni.parent
+        WHERE dn.docstatus = 1 AND IFNULL(dn.is_return, 0) = 1
+          AND dni.so_detail IN %(so_items)s
+        GROUP BY dni.so_detail
+    """, {"so_items": so_item_names}, as_dict=True):
+        returned_by_item[r.so_item] = flt(r.qty)
+
     # Quantities already on Pick Lists (draft or submitted) per SO line item —
     # any quantity for which a Pick List is created should not be shown in
     # Subcontract PO prompts or have raw material calculated for it.
@@ -2189,7 +2233,8 @@ def _rm_ready_for_sco(order_names):
 
     ready = {}
     for c in candidates:
-        remaining = flt(c.qty) - flt(c.delivered_qty) - flt(already.get(c.so_item, 0)) - flt(pick_list_qty.get(c.so_item, 0))
+        remaining = (flt(c.qty) - flt(c.delivered_qty) - flt(returned_by_item.get(c.so_item, 0))
+                     - flt(already.get(c.so_item, 0)) - flt(pick_list_qty.get(c.so_item, 0)))
         if remaining <= 0.001:
             continue
         rm_lines = boms.get(c.bom_no) or []
@@ -2510,12 +2555,33 @@ def _compute_primary_stage_info(order):
 
     skip_dn = bool(order.get("skip_delivery_note"))
     needs_invoice = _needs_invoice(order)
-    is_completed = billed >= 100 if skip_dn else (delivered >= 100 and (billed >= 100 or not needs_invoice))
+    # Goods that were shipped at some point = still-delivered PLUS what was delivered then returned. Using
+    # this (not just per_delivered, which a Sales Return nets back to 0) means a fully-delivered-then-
+    # returned order reads as fulfilled, and a partial return only leaves the genuinely-never-shipped qty
+    # outstanding. per_returned is the returned qty as a share of the order; capped so a correction that
+    # returns slightly more than ordered can't push it over 100.
+    returned_qty = flt(order.get("returned_qty"))
+    ordered_qty = flt(order.get("ordered_qty"))
+    per_returned = min(100.0, returned_qty / ordered_qty * 100.0) if ordered_qty else 0.0
+    shipped = min(100.0, delivered + per_returned)   # how much ever left the shelf
+    has_return = per_returned > 0.01
+    # The Delivery / Billing columns show the ACTUAL forward figures (what was delivered / billed), not
+    # reduced by a return — a return is its own event, shown separately (the Document Flow's Sales Return /
+    # Credit Note chips, and the returned marker on the delivery chip). So the delivery column uses this
+    # gross figure, never the net per_delivered a Sales Return pulls down. per_billed is already a forward
+    # amount (a Credit Note is a separate is_return invoice), so billing needs nothing extra.
+    order["per_delivered_gross"] = shipped
+    order["per_returned"] = per_returned
+    # per_delivered is stored to 2 dp, so delivered + per_returned for a fully-accounted return order can
+    # land at 99.99 — allow a hair of tolerance, but ONLY when a return is involved, so a genuinely
+    # near-complete non-return order (e.g. 99.9 % delivered, 1 still to pick) is never falsely completed.
+    ship_done = shipped >= (99.9 if has_return else 100.0)
+    is_completed = billed >= 100 if skip_dn else (ship_done and (billed >= 100 or not needs_invoice))
     # Some of this order already shipped, and it isn't done yet — every
     # stage below this point describes what's blocking the *remaining*
     # balance, which reads as if nothing had happened at all unless it's
     # tagged as a continuation of a partial delivery, not a fresh start.
-    is_partially_delivered = delivered > 0 and not is_completed
+    is_partially_delivered = shipped > 0 and not is_completed
 
     is_overdue = False
     today = nowdate()
@@ -2525,14 +2591,18 @@ def _compute_primary_stage_info(order):
     order["is_overdue"] = is_overdue
 
     if is_completed:
+        # Fulfilled by returns: the goods were delivered and (fully, or down to the balance) came back.
+        # Say so plainly instead of a bare "Completed", and never prompt a pick / delivery for them.
+        returned_done = has_return and delivered < 100
         return {
             "stage_key": "completed",
-            "stage_label": "Completed",
+            "stage_label": "Delivered & Returned" if returned_done else "Completed",
             "badge_class": "of-pill--ready",
-            "icon": "check-circle",
+            "icon": "undo" if returned_done else "check-circle",
             "action_type": "none",
-            "action_label": "Completed",
-            "action_btn_class": "of-btn-disabled"
+            "action_label": "Delivered & Returned" if returned_done else "Completed",
+            "action_btn_class": "of-btn-disabled",
+            "returned_done": returned_done,
         }
 
     # If skip_dn, Pick List submitted triggers need_to_bill directly

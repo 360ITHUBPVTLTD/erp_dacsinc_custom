@@ -814,7 +814,8 @@ class OrderFlow {
             Object.keys(this.docstatus_filter).forEach(t => Object.assign(this.docstatus_filter[t], p.docstatus_filter[t] || {}));
         }
         ['merchandiser_filter', 'approval_stage_filter', 'uniform_status_filter', 'tracker_industry_filter', 'tracker_category_filter'].forEach(k => { this[k] = str(p[k]); });
-        if (p.stock_warehouse_filter !== undefined) this.stock_warehouse_filter = str(p.stock_warehouse_filter);
+        // Stock Tracker is locked to the main warehouse — a stale saved warehouse must not revive another one.
+        this.stock_warehouse_filter = OF_MAIN_WAREHOUSE;
         ['tracker_subtab', 'pur_subtab', 'job_subtab', 'acc_subtab', 'approval_subtab'].forEach(k => { if (str(p[k])) this[k] = p[k]; });
         this._prefs_dates = { from: str(p.date_from), to: str(p.date_to) };
     }
@@ -1167,7 +1168,7 @@ class OrderFlow {
                         <option value="Received">Received</option>
                         <option value="Cancelled">Cancelled</option>
                     </select>
-                    <select class="of-select of-moved" id="of-stock-warehouse" style="display: none;" title="Filter by warehouse">
+                    <select class="of-select of-moved" id="of-stock-warehouse" style="display: none;" title="Stock Tracker shows the main warehouse only (VV Puram)" disabled>
                         <option value="">All Warehouses</option>
                     </select>
                     <select class="of-select of-moved" id="of-tracker-industry" style="display: none;" title="Filter by customer industry">
@@ -1267,16 +1268,14 @@ class OrderFlow {
             select.val(this.merchandiser_filter || '');   // a remembered choice (load_view_prefs)
         });
 
-        frappe.call({
-            method: 'erp_dacsinc_custom.order_flow_api.get_warehouses'
-        }).then(r => {
-            const list = r.message || [];
-            const select = this.$body.find('#of-stock-warehouse');
-            list.forEach(w => {
-                select.append(`<option value="${of_esc(w.name)}">${of_esc(w.name)}</option>`);
-            });
-            select.val(this.stock_warehouse_filter || '');   // VV Puram by default
-        });
+        // Stock Tracker is locked to the main warehouse (VV Puram): only its stock is shown and the
+        // warehouse selector is read-only, so no other warehouse can be chosen (user, 04-12-2026).
+        // The other warehouses are still reachable by opening an item (its "Other warehouses" detail).
+        this.stock_warehouse_filter = OF_MAIN_WAREHOUSE;
+        this.$body.find('#of-stock-warehouse')
+            .html(`<option value="${of_esc(OF_MAIN_WAREHOUSE)}">${of_esc(OF_MAIN_WAREHOUSE)}</option>`)
+            .val(OF_MAIN_WAREHOUSE)
+            .prop('disabled', true);
 
         frappe.call({
             method: 'erp_dacsinc_custom.order_flow_api.get_customer_industries'
@@ -4054,7 +4053,8 @@ class OrderFlow {
                 </td>
                 <td style="text-align:left;">${chain}${rm_chain_html}${returns_html}</td>
                 <td>
-                    ${of_status_chip(o.per_delivered, st.stage_key, 'delivered', o.delivery_notes, o.draft_delivery_notes, o.stock_invoices, o.per_billed, o.needs_invoice_qty, o.draft_invoices)}
+                    ${of_status_chip((o.per_delivered_gross != null ? o.per_delivered_gross : o.per_delivered), st.stage_key, 'delivered', o.delivery_notes, o.draft_delivery_notes, o.stock_invoices, o.per_billed, o.needs_invoice_qty, o.draft_invoices)}
+                    ${flt_of(o.returned_qty) > 0.001 ? `<div class="of-micro" style="margin-top:2px;color:var(--of-orange);font-weight:600;" title="Goods delivered then returned (Sales Return) — shown separately, not deducted from the delivery figure above"><i class="fa fa-undo"></i> ${flt_of(o.returned_qty)} returned</div>` : ''}
                 </td>
                 <td>
                     ${of_status_chip(o.per_billed, st.stage_key, 'billed', o.invoices, o.draft_invoices)}
@@ -5490,8 +5490,8 @@ class OrderFlow {
                 </td>
                 <td class="of-meta">${of_date(o.transaction_date)}</td>
                 <td style="font-weight:700;">${of_money(o.grand_total, o.currency)}</td>
-                <td>${flt_of(o.per_delivered).toFixed(0)}%</td>
-                <td>${flt_of(o.per_billed).toFixed(0)}%</td>
+                <td>${of_pct_label(o.per_delivered)}%</td>
+                <td>${of_pct_label(o.per_billed)}%</td>
                 <td><span class="of-pill ${st.badge_class || 'of-pill--wait'}">${of_esc(st.stage_label || '')}</span>
                     ${(sec && sec.action_type) ? `<div class="of-micro" style="margin-top:4px;color:var(--of-orange);font-weight:600;">
                         <i class="fa fa-file-text-o"></i> ${__('Needs Invoice')}</div>` : ''}</td>
@@ -6838,6 +6838,15 @@ const OF_ICON = {
 };
 
 function flt_of(v) { const n = parseFloat(v); return isNaN(n) ? 0 : n; }
+// Percentage label that never rounds a part-done figure UP to 100: 99.7 shows "99.7", not "100",
+// so a nearly-complete order (e.g. 997 of 1000 delivered) is never mistaken for finished. A whole
+// number shows whole; only a value that WOULD round to 100 while still below it keeps one decimal.
+function of_pct_label(p) {
+    p = flt_of(p);
+    if (p >= 100) return '100';
+    const r = Math.round(p);
+    return r >= 100 ? (Math.floor(p * 10) / 10).toString() : String(r);
+}
 
 function of_to_title_case(str) {
     if (str === undefined || str === null) return '';
@@ -7337,10 +7346,10 @@ function of_status_chip(pct, stage_label, context, docs, draft_docs, stock_invoi
         // "Invoiced" is judged on the QTY still to invoice (needs_invoice_qty),
         // never per_delivered vs per_billed (qty vs amount).
         const b = flt_of(billed_pct);
-        const pc = p > 0 && p < 100 ? ` ${p.toFixed(0)}%` : '';
+        const pc = p > 0 && p < 100 ? ` ${of_pct_label(p)}%` : '';
         if (p < 100 && draft_docs && draft_docs.length) {
             docs = draft_docs;
-            return pill('of-pill--wait', `To Be Dispatched (Draft)${p > 0 ? ` · ${p.toFixed(0)}% sent` : ''}`);
+            return pill('of-pill--wait', `To Be Dispatched (Draft)${p > 0 ? ` · ${of_pct_label(p)}% sent` : ''}`);
         }
         if (p === 0) {
             if (stage_label === 'ready_to_deliver') return pill('of-pill--dn', 'Ready to Dispatch');
@@ -7368,7 +7377,7 @@ function of_status_chip(pct, stage_label, context, docs, draft_docs, stock_invoi
             }
             return '<span class="of-val of-val--zero">—</span>';
         } else if (p < 100) {
-            return pill('of-pill--dn', `${p.toFixed(0)}% Billed`);
+            return pill('of-pill--dn', `${of_pct_label(p)}% Billed`);
         } else {
             return pill('of-pill--ready', '✓ Billed');
         }
