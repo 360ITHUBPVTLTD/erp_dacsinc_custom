@@ -134,6 +134,8 @@ def create_embroidery_transfers(lines, from_warehouse, wip_warehouse, supplier=N
         se.append("items", {"item_code": l["source_item"], "qty": l["qty"],
                             "uom": frappe.db.get_value("Item", l["source_item"], "stock_uom"),
                             "s_warehouse": from_warehouse, "t_warehouse": wip_warehouse})
+    from erp_dacsinc_custom import stock_entry_source
+    stock_entry_source.stamp(se, stock_entry_source.SRC_EMB_SENT)
     se.insert(ignore_permissions=True)
 
     ewo = frappe.new_doc(EWO)
@@ -159,6 +161,76 @@ def create_embroidery_transfer(source_item, target_item, qty, from_warehouse, wi
     r = create_embroidery_transfers([{"source_item": source_item, "target_item": target_item, "qty": qty}],
                                     from_warehouse, wip_warehouse, supplier=supplier)
     return r["transfer"]
+
+
+def setup_transfer_form():
+    """Freeze the quantities on the Embroidery Work Order form so they can't be hand-edited once the
+    transfer is submitted / (partially) received (user, 04-12-2026). The qty is set by the dashboard's
+    Create Transfer (ordered_qty) and its Receive button (received_qty / pending_qty), both server-side;
+    a user typing over them on the submitted form corrupted the receive maths. Read-only Property
+    Setters (not allow_on_submit changes — the Receive flow's server-side save still needs
+    allow_on_submit to persist received_qty / pending_qty). App-managed, idempotent, no core file edit."""
+    for field in ("ordered_qty", "received_qty", "pending_qty", "source_pick_lists"):
+        frappe.make_property_setter(
+            {"doctype": "Embroidery Work Order Item", "doctype_or_field": "DocField", "fieldname": field,
+             "property": "read_only", "value": "1", "property_type": "Check"},
+            validate_fields_for_doctype=False)
+
+
+# --- Dormant (user, 04-12-2026): the in-dashboard Cancel button + "create a duplicate from a cancelled
+# transfer" were built then HIDDEN — re-creating with the same qty didn't serve the real need (a wrong
+# qty). The functions below are kept, UNWIRED, to revive later (re-add the before_cancel hook, the form
+# doctype_js and the uniform_html buttons). Staff cancel a transfer by the standard form Cancel for now;
+# the doctype's own on_cancel still returns the stock. Only setup_transfer_form (the qty freeze) is live.
+def guard_transfer_cancel(doc, method=None):
+    """Embroidery Work Order before_cancel (NOT wired — see the note above). A Stock Transfer may only be
+    cancelled while NOTHING has come back from the jobber (status Open, no receipts, no received entry) —
+    once anything is received, it can't be cancelled from the dashboard / form. Other work
+    types (Full Piece / Panel) are untouched. The sending Stock Entry is reversed by the doctype's own
+    on_cancel (EmbroideryWorkOrder.on_cancel), so nothing more is needed here."""
+    if doc.get("work_type") != STOCK_TRANSFER:
+        return
+    if doc.status not in (None, "", "Open") or any(flt(r.received_qty) > 0.0005 for r in (doc.get("items") or [])) \
+            or (doc.get("receipts") or []) or doc.get("stock_entry_received"):
+        frappe.throw(
+            frappe._("This embroidery transfer already has goods received back from the jobber, so it "
+                     "can't be cancelled. Reverse / handle the receipts first."),
+            title=frappe._("Transfer already received"))
+
+
+@frappe.whitelist()
+def cancel_embroidery_transfer(transfer_id):
+    """Embroidery Transfers tab / EWO form: cancel an Open transfer — the sending Stock Entry is cancelled
+    with it (guard_transfer_cancel) so the stock returns. Only a user whose role has the **Cancel**
+    permission on Embroidery Work Order may do it (the button is shown only to them too), so "who can
+    cancel" stays controlled by the access sheet / Role Permissions, not hard-coded here."""
+    guard_tab("uniform")
+    guard_act("uniform")
+    doc = _transfer(transfer_id)
+    if doc.docstatus != 1:
+        frappe.throw(frappe._("Only a submitted (Open) transfer can be cancelled."))
+    doc.check_permission("cancel")  # natural Cancel-permission check — raises if the role can't cancel
+    doc.cancel()  # before_cancel guards "nothing received"; on_cancel reverses the sending Stock Entry
+    return {"transfer": doc.name, "stock_entry": doc.get("stock_entry_sent")}
+
+
+@frappe.whitelist()
+def duplicate_embroidery_transfer(transfer_id):
+    """Create a brand-new transfer that copies every line, warehouse, jobber and note of an existing
+    (usually cancelled) one — a fresh Embroidery Work Order AND a fresh Stock Entry, each with its own
+    new number. Reuses create_embroidery_transfers, so the same free-stock rule applies: only stock not
+    held for Sales Orders can go, else it is refused."""
+    guard_tab("uniform")
+    guard_act("uniform")
+    src = _transfer(transfer_id)
+    if not src.get("items"):
+        frappe.throw(frappe._("This transfer has no lines to copy."))
+    lines = [{"source_item": r.item_code, "target_item": r.target_item or r.item_code,
+              "qty": flt(r.ordered_qty), "same_item": 1 if r.item_code == (r.target_item or r.item_code) else 0}
+             for r in src.items]
+    r = create_embroidery_transfers(lines, src.from_warehouse, src.wip_warehouse,
+                                    supplier=src.full_piece_jobber, notes=src.notes)
+    return {"transfer": r["transfer"], "stock_entry": r["stock_entry"], "from": transfer_id}
 
 @frappe.whitelist()
 def receive_embroidery_transfer(transfer_id, lines=None, to_warehouse=None, qty=None):
@@ -214,6 +286,8 @@ def receive_embroidery_transfer(transfer_id, lines=None, to_warehouse=None, qty=
                             "uom": frappe.db.get_value("Item", row.item_code, "stock_uom")})
         se.append("items", {"item_code": row.target_item, "qty": q, "t_warehouse": wh,
                             "uom": frappe.db.get_value("Item", row.target_item, "stock_uom")})
+        from erp_dacsinc_custom import stock_entry_source
+        stock_entry_source.stamp(se, stock_entry_source.SRC_EMB_RECV)
         se.insert(ignore_permissions=True)
         se.submit()
         row.received_qty = flt(row.received_qty) + q

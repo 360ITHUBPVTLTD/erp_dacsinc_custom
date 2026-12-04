@@ -55,6 +55,60 @@ A store's warehouse is its POS Profile's warehouse. "Touching" means the header 
 any row: Stock Entry from/to and s/t warehouse; Material Request set/from warehouse
 and the rows' warehouses.
 
+## Material Receipt / Material Issue are Admin / Production Manager only
+
+**Material Receipt** (stock in from nowhere) and **Material Issue** (stock out to nowhere) are "adjustment"
+Stock Entry types that bypass sourcing, so making either by hand is restricted to **Admin** (Administrator /
+System Manager / Super Admin / Admin) and **Production Manager**. Two layers, kept in step:
+
+- **Hidden from the type list** for every other user — `stock_entry_types.PRIVILEGED_TYPES` + `allowed_types`
+  (the Stock Entry Type dropdown, `public/js/stock_entry_type_filter.js`); the other 9 operational types stay
+  visible, so no normal flow is disturbed.
+- **Refused server-side** with a clear alert if one is still attempted — `pos_notify.guard_restricted_stock_entry_type`
+  (Stock Entry before_validate; user, 04-12-2026, after a POS Admin had made 10 Material Receipts, inflating
+  store stock with no outflow / purchase).
+
+A backend-made entry is always allowed: the app's own flows stamp `custom_system_generated` (see the System
+vs Manual section above) and the Subcontracting-extra-FG receipt inserts with `ignore_permissions` — both
+exempt, so e.g. the Full Piece receipt still works for whoever runs it. Existing entries are left as they are.
+
+## The Stock Entry Type list is trimmed per role (`stock_entry_types.ROLE_TYPES`)
+
+Beyond the two adjustment types, the Stock Entry Type dropdown shows each role only the types it needs, so
+users don't pick a type they'd never use (`allowed_types`, display only). A user is held to a role's list
+only when **every** stock-entry role they hold is listed here (a broader stock role — Stock Manager / Stock
+User / Executive — shows all operational types); a **Production Manager**, though limited to the
+manufacturing set, still keeps Material Receipt / Issue (those are added back for a role entitled to them).
+
+| Role(s) | Types offered |
+|---|---|
+| POS Admin, POS Store Manager, Store Manager, Warehouse Incharge, Warhouse Executive (sic), Inward Team | **Material Transfer** |
+| Merchandiser User, Operations Manager, Junior Merchandiser | Send to Subcontractor, Material Transfer, Repack |
+| Production Manager, Manufacturing Manager, Manufacturing User, Production Team, Production Assistant | Manufacture, Material Consumption for Manufacture, Material Transfer for Manufacture, Repack, Make Kit, Break Kit, Disassemble, Material Transfer (**+ Material Receipt / Issue for Production Manager**) |
+| Admin / System Manager / Super Admin, and Stock Manager / Stock User / any other stock role | all operational types (Material Receipt / Issue only for Admin set) |
+
+Display only — no permission is changed, and a document already saved with another type opens as before.
+
+## Stock Entry: who made it — System vs Manual (`stock_entry_source.py`)
+
+Every Stock Entry carries two read-only fields: **System Generated** (`custom_system_generated`, a filter)
+and **Creation Source** (`custom_creation_source`, which command made it). The app's own backend flows
+stamp them (`stock_entry_source.stamp()` before insert) — **Subcontracting extra FG**, **Embroidery Full
+Piece receipt**, **Embroidery transfer (sent / received)**, **Kit (Make / Break)**, **Add Stock
+(warehouse / item list)**; a Stock Entry a user makes on the form stays **Manual** (unchecked, blank). A
+patch (`stock_entry_source`, in `patches.txt` + after_migrate `setup_fields`) backfills existing entries
+from each flow's own signals (the extra-FG flag, the Embroidery Work Order links, the Make/Break Kit type);
+anything it can't attribute is left Manual. A **system-stamped** Material Receipt is exempt from the
+Admin/Production-Manager restriction below (it was made by a flow, not a user), so e.g. the Full Piece
+receipt still works for the user who runs it.
+
+## POS cashier: no "Add Stock Entry" button
+
+The **+ Add Stock Entry** button in the Stock Entry list is hidden for a **POS cashier** (holds POS User
+but not POS Store Manager / POS Admin, admins excluded) — they never create stock entries
+(`public/js/stock_entry_list.js`, alongside the Merchandiser-User / Operations-Manager rule). **POS Store
+Manager / POS Admin keep the button** — they make store transfers from this form.
+
 ## Stores' stock requests and transfers
 
 - **Warehouses** (`public/js/pos_stock.js`, `get_my_pos_defaults`; enforced on save by

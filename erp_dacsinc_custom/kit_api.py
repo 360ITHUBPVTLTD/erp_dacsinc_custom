@@ -89,6 +89,8 @@ def _new_entry(stock_entry_type, warehouse):
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type, se.purpose, se.posting_date = stock_entry_type, "Repack", nowdate()
 	se.company = frappe.db.get_value("Warehouse", warehouse, "company")
+	from erp_dacsinc_custom import stock_entry_source
+	stock_entry_source.stamp(se, stock_entry_source.SRC_KIT)
 	return se
 
 

@@ -355,6 +355,8 @@ class _Lane:
 				se.remarks = self.run["remark"]
 				for row in rows:
 					se.append("items", row)
+				from erp_dacsinc_custom import stock_entry_source
+				stock_entry_source.stamp(se, stock_entry_source.SRC_ADD_STOCK_WH)
 				se.insert()
 				se.submit()
 				entry = se.name

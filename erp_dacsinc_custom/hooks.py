@@ -634,7 +634,11 @@ doc_events = {
         # POS: "POS Transfer" tick on Stock Entries made from a POS login (pos_notify.py).
         "before_insert": "erp_dacsinc_custom.pos_notify.mark_pos_transfer",
         # POS Store Manager's own transfer: from their store; target another store / VV Puram (pos_scope).
-        "before_validate": "erp_dacsinc_custom.pos_scope.enforce_se_warehouses",
+        "before_validate": [
+            "erp_dacsinc_custom.pos_scope.enforce_se_warehouses",
+            # Only Admin / Production Manager may create a Material Receipt / Material Issue (pos_notify.py).
+            "erp_dacsinc_custom.pos_notify.guard_restricted_stock_entry_type",
+        ],
         # POS store requests: HO's transfer tells the store; the status follows drafts too (pos_request.py).
         "after_insert": "erp_dacsinc_custom.pos_request.mail_store_on_transfer",
         "on_update": "erp_dacsinc_custom.pos_request.update_from_stock_entry",
@@ -843,6 +847,10 @@ after_migrate = [
     # Embroidery Work Order Item, for Full Piece embroidery sent from a
     # Sales Order's own stock. Idempotent.
     "erp_dacsinc_custom.so_embroidery.create_embroidery_pick_list_fields",
+    # Freeze the Embroidery Work Order quantity fields on the form (read-only) — uniform_transfer_api.py.
+    "erp_dacsinc_custom.uniform_transfer_api.setup_transfer_form",
+    # Stock Entry: System Generated + Creation Source fields (stock_entry_source.py). Idempotent.
+    "erp_dacsinc_custom.stock_entry_source.setup_fields",
     # POS Invoice › Store Name on bills without one, from their POS Profile.
     "erp_dacsinc_custom.pos_receipt_email.fill_store_names",
     # Role Profiles flagged for the access sheet by hand (Admin, HR, Employee…).

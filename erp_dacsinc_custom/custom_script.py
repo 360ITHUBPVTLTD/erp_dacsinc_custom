@@ -2888,6 +2888,14 @@ def get_item_stock_details_bulk(item_bom_pairs, sales_order_name):
         so_item_names = tuple(i.name for i in so_items) or ("",)
         row_dns = [d for d in dn_items if d.sales_order_item in so_item_names]
         row_sis = [s for s in si_items if s.sales_order_item in so_item_names]
+        # Goods delivered then RETURNED come in as negative-qty rows on the Sales Return (an is_return
+        # Delivery Note, in dn_items with dn.docstatus < 2). ERPNext nets them out of delivered_qty, so
+        # the line would read as still-pending / to-make for the returned qty — but those goods WERE
+        # delivered. Add them back so the whole computation below treats the item as delivered; the
+        # return is surfaced on its own as `returned_qty` (a count), never deducted from delivered
+        # (user, 04-12-2026).
+        returned_qty = sum(-flt(d.qty) for d in row_dns if flt(d.qty) < 0)
+        delivered_qty = flt(delivered_qty + returned_qty)
         
         # 3. Physical Stock (tabBin)
         # "Available Stock" — and everything it feeds (fg_shortfall, the RM
@@ -4280,6 +4288,10 @@ def get_item_stock_details_bulk(item_bom_pairs, sales_order_name):
 
         results[pair] = {
             "item_code": item_code, "required_qty": required_qty, "delivered_qty": delivered_qty,
+            # Goods delivered then returned (already added back into delivered_qty above): the count, and
+            # the Sales Return / Credit Note documents, so the row can show a plain "↩ N returned" marker.
+            "returned_qty": returned_qty,
+            "return_docs": sorted({d.parent for d in row_dns if flt(d.qty) < 0}),
             "is_fully_billed": is_fully_billed,
             "row_dns": row_dns, "row_sis": row_sis,
             "total_available_stock": total_available_stock, "received_for_so_qty": recv_for_so_qty, "general_stock_qty": general_stock_qty,
@@ -4509,6 +4521,8 @@ def create_full_piece_receipt(ewo_name, items_data):
         se = frappe.new_doc("Stock Entry")
         se.stock_entry_type = "Material Receipt"
         se.posting_date = frappe.utils.nowdate()
+        from erp_dacsinc_custom import stock_entry_source
+        stock_entry_source.stamp(se, stock_entry_source.SRC_FP_RECEIPT)
         
         # You can add a link to the EWO itself if you have a custom field on Stock Entry
         # e.g., se.custom_ewo_reference = doc.name
@@ -4597,6 +4611,8 @@ def bulk_add_stock(item_codes, qty, warehouse):
     se.posting_date = frappe.utils.nowdate()
     for code in valid:
         se.append("items", {"item_code": code, "t_warehouse": warehouse, "qty": qty})
+    from erp_dacsinc_custom import stock_entry_source
+    stock_entry_source.stamp(se, stock_entry_source.SRC_ADD_STOCK_ITEM)
     se.insert()
     se.submit()
 
