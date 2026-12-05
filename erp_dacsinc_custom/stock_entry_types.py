@@ -28,7 +28,9 @@ ROLE_TYPES = {
 	"Operations Manager": _SUBCON,          # same work for every customer's orders (ops_manager.py)
 	"Junior Merchandiser": _SUBCON,
 	# store / warehouse staff only move stock — a transfer, nothing else
-	"POS Admin": ["Material Transfer"],
+	# (POS Admin may also take stock in by hand with a Material Receipt — see PRIVILEGED_TYPES
+	# and pos_notify.guard_restricted_stock_entry_type)
+	"POS Admin": ["Material Transfer", "Material Receipt"],
 	"POS Store Manager": ["Material Transfer"],
 	"Store Manager": ["Material Transfer"],
 	"Warehouse Incharge": ["Material Transfer"],
@@ -46,7 +48,7 @@ ROLE_TYPES = {
 # plus the roles listed here; hidden from every other user's list. Kept in step with
 # pos_notify.guard_restricted_stock_entry_type, which refuses them server-side too (user, 04-12-2026).
 PRIVILEGED_TYPES = {
-	"Material Receipt": ("Production Manager",),
+	"Material Receipt": ("Production Manager", "POS Admin"),
 	"Material Issue": ("Production Manager",),
 }
 # roles every login has; they decide nothing here
