@@ -4,13 +4,8 @@ Server side for the "Roles & Permissions" desk page (erp_dacsinc_custom.page
 built on top of erp_dacsinc_custom.role_permission_matrix (the single source
 of truth for what each role/profile actually means).
 
-Every whitelisted method here is for admins (System Manager / Admin / Super
-Admin, same three roles order_flow_permissions.ADMIN_ROLES treats as "full
-access") and user managers (HR Manager). A user manager runs the people side
-— create users, give / take the access sheet profiles and roles, edit details,
-send a password reset link, enable / disable — but never: gives an admin role,
-touches a user who holds one, changes their own access, or deletes a user
-(_check_manageable). Setting a password stays System Manager only.
+Every whitelisted method here is for admins only (System Manager / Admin /
+Super Admin). Setting a password stays System Manager only.
 """
 
 import frappe
@@ -23,7 +18,6 @@ from erp_dacsinc_custom.erp_dacsinc_custom.doctype.user_access_profile.user_acce
 from erp_dacsinc_custom.role_permission_matrix import ROLE_PROFILES
 
 ADMIN_ROLES = ("System Manager", "Admin", "Super Admin")
-USER_MANAGER_ROLES = ("HR Manager",)  # manage users here, within the limits above
 
 
 # The base profile (Employee + Employee Self Service only) is what users with no access
@@ -79,7 +73,7 @@ PROFILE_FIELDS = (
 def _guard():
     if frappe.session.user == "Administrator":
         return
-    if not (set(frappe.get_roles()) & (set(ADMIN_ROLES) | set(USER_MANAGER_ROLES))):
+    if not (set(frappe.get_roles()) & set(ADMIN_ROLES)):
         frappe.throw(
             _("You are not permitted to manage roles and permissions."),
             frappe.PermissionError,
