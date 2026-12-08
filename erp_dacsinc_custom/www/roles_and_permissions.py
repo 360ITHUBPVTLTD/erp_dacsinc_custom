@@ -10,12 +10,12 @@ no_cache = 1
 
 
 def get_context(context):
-	# Only Admin, System Manager and Administrator may open this page (access_worksheet.VIEW_ROLES).
+	# Only Admin and Administrator may open this page (access_worksheet.VIEW_ROLES).
 	if frappe.session.user == "Guest":
 		frappe.local.flags.redirect_location = "/login?redirect-to=/roles-and-permissions"
 		raise frappe.Redirect
 	if not can_view():
-		frappe.throw("Only Admin and System Manager can open Roles & Permissions.", frappe.PermissionError)
+		frappe.throw("Only Admin can open Roles & Permissions.", frappe.PermissionError)
 	signed_in = True
 	saved = load_all() if signed_in else {}
 	context.no_breadcrumbs = True

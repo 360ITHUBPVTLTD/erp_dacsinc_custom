@@ -45,11 +45,11 @@ MAX_ROWS = 200
 MAX_ROLES = 40
 EDIT_ROLE = "Admin"  # the only role that may change the agreed sheets
 # Resets (restore the marked worksheet, clear / refill the tab sheet, apply to the ERP,
-# reset profiles): System Manager only, after a typed confirmation on the page.
-RESET_ROLE = "System Manager"
-# Who may open /roles-and-permissions at all (and read the saved sheets): Admin, System
-# Manager, Administrator. Everyone else gets "not permitted"; guests go to the login page.
-VIEW_ROLES = ("Admin", "System Manager")
+# reset profiles): Admin only, after a typed confirmation on the page.
+RESET_ROLE = "Admin"
+# Who may open /roles-and-permissions at all (and read the saved sheets): Admin,
+# Administrator. Everyone else gets "not permitted"; guests go to the login page.
+VIEW_ROLES = ("Admin",)
 
 
 def can_view(user=None):
