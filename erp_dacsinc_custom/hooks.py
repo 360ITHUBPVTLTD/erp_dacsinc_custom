@@ -55,7 +55,9 @@ app_include_js = [
     # "Add charges": freight / packing / insurance lines at the goods' GST rate (docs/charges.md)
     "/assets/erp_dacsinc_custom/js/charges.js?v=1.0.1",
     # Live "Total" under editable-qty tables (Send Qty / Qty to Receive …) — see live_total.js
-    "/assets/erp_dacsinc_custom/js/live_total.js?v=1.0.0"
+    "/assets/erp_dacsinc_custom/js/live_total.js?v=1.0.0",
+    # GSTR-1 → "Export B2CS Excel" button + "B2CS Detail Report" page (gstr1_b2cs.py + gstr1_b2cs_export.js)
+    "/assets/erp_dacsinc_custom/js/gstr1_b2cs_export.js?v=1.0.4",
 ]
 
 app_include_css = [

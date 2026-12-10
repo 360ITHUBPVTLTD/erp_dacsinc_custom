@@ -1,0 +1,21 @@
+{
+ "content": null,
+ "creation": "2026-12-10 10:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Page",
+ "idx": 0,
+ "modified": "2026-12-10 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Erp Dacsinc Custom",
+ "name": "gstr-1-b2cs",
+ "owner": "Administrator",
+ "page_name": "gstr-1-b2cs",
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Accounts Manager"},
+  {"role": "Admin"}
+ ],
+ "script": null,
+ "style": null,
+ "title": "GSTR-1 B2CS Detail"
+}
