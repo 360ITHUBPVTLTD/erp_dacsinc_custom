@@ -2,6 +2,12 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 	// Capture URL params immediately (passed when opened in a new tab from GSTR-1)
 	var url_params = new URLSearchParams(window.location.search);
 
+	var ALLOWED_ROLES = ["System Manager", "Accounts Manager", "Admin"];
+	if (!ALLOWED_ROLES.some(function (r) { return frappe.user.has_role(r); })) {
+		frappe.show_not_permitted(wrapper);
+		return;
+	}
+
 	var page = frappe.ui.make_app_page({
 		parent: wrapper,
 		title: __("GSTR-1 B2CS Detail"),
@@ -22,7 +28,10 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 			if (co) {
 				frappe.db.get_value("Company", co, "gstin", function (r) {
 					if (r && r.gstin) F.company_gstin.set_value(r.gstin);
+					else F.company_gstin.set_value("");
 				});
+			} else {
+				F.company_gstin.set_value("");
 			}
 		},
 	});
@@ -46,6 +55,17 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		fieldname: "to_date",
 		default: frappe.datetime.month_end(),
 	});
+
+	// Auto-fetch GSTIN for the default company — the `default:` on a Link field
+	// does not trigger the change callback, so we do it explicitly on page load.
+	setTimeout(function () {
+		var co = F.company.get_value();
+		if (co && !F.company_gstin.get_value()) {
+			frappe.db.get_value("Company", co, "gstin", function (r) {
+				if (r && r.gstin) F.company_gstin.set_value(r.gstin);
+			});
+		}
+	}, 200);
 
 	// ----- action buttons -----
 	page.set_primary_action(__("Refresh"), load_data, "refresh");
@@ -75,16 +95,26 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 	var $body = $('<div class="b2cs-page-body" style="padding:16px 20px;"></div>').appendTo(page.main);
 
 	// ----- auto-load from URL params (new tab opened from GSTR-1 button) -----
-	var p_gstin = url_params.get("company_gstin");
 	var p_from  = url_params.get("from_date");
 	var p_to    = url_params.get("to_date");
-	if (p_gstin && p_from && p_to) {
-		var p_co = url_params.get("company");
+	var p_gstin = url_params.get("company_gstin");
+	var p_co    = url_params.get("company");
+
+	if (p_from && p_to) {
 		if (p_co)    F.company.set_value(p_co);
-		F.company_gstin.set_value(p_gstin);
-		F.from_date.set_value(p_from);
-		F.to_date.set_value(p_to);
-		setTimeout(load_data, 150);
+		if (p_from)  F.from_date.set_value(p_from);
+		if (p_to)    F.to_date.set_value(p_to);
+
+		if (p_gstin) {
+			F.company_gstin.set_value(p_gstin);
+			setTimeout(load_data, 200);
+		} else if (p_co) {
+			// Company GSTIN not in URL — fetch from company master then load
+			frappe.db.get_value("Company", p_co, "gstin", function (r) {
+				if (r && r.gstin) F.company_gstin.set_value(r.gstin);
+				setTimeout(load_data, 100);
+			});
+		}
 	}
 
 	// ----- helpers -----
@@ -220,7 +250,7 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 	function currency(val) {
 		var n = parseFloat(val) || 0;
 		var abs = Math.abs(n);
-		var fmt = "₹ " + abs.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+		var fmt = "₹ " + abs.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		return n < 0 ? "(" + fmt + ")" : fmt;
 	}
 
