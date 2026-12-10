@@ -62,7 +62,10 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		var co = F.company.get_value();
 		if (co && !F.company_gstin.get_value()) {
 			frappe.db.get_value("Company", co, "gstin", function (r) {
-				if (r && r.gstin) F.company_gstin.set_value(r.gstin);
+				if (r && r.gstin) {
+					F.company_gstin.set_value(r.gstin);
+					setTimeout(load_data, 100);
+				}
 			});
 		}
 	}, 200);
