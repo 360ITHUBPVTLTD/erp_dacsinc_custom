@@ -151,7 +151,7 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 	function render(data) {
 		$body.empty();
 
-		if (!data.groups || !data.groups.length) {
+		if ((!data.groups || !data.groups.length) && (!data.excluded_items || !data.excluded_items.length)) {
 			$body.html('<p class="text-muted mt-3">No B2CS data found for the selected period.</p>');
 			return;
 		}
@@ -164,6 +164,12 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		data.groups.forEach(function (g, i) {
 			add_tab($nav, $content, "b2cs-g" + i, g.state_abbr + "-" + g.rate + "%", detail_html(g), false);
 		});
+
+		if (data.excluded_items && data.excluded_items.length) {
+			var excl_invs = {};
+			data.excluded_items.forEach(function (x) { excl_invs[x.invoice_no] = true; });
+			add_tab($nav, $content, "b2cs-excluded", __("Excluded Items ({0})", [Object.keys(excl_invs).length]), excluded_html(data), false);
+		}
 
 		$body.append($nav).append($content);
 
@@ -275,17 +281,33 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		if (recon.length) {
 			var rhdr = [__("Excluded / Reconciliation Category"), __("GSTR-1 Table"), __("Docs"), __("Value / Taxable"), __("Tax")];
 			var rrows = recon.map(function (r) {
+				var cat_html = (data.excluded_items && data.excluded_items.length)
+					? '<a href="#" class="b2cs-jump-tab" data-pane="b2cs-excluded" style="font-weight:600;">' +
+						frappe.utils.escape_html(r.category) + "</a>"
+					: frappe.utils.escape_html(r.category);
 				return tr([
-					frappe.utils.escape_html(r.category),
+					cat_html,
 					frappe.utils.escape_html(r.gstr1_section),
 					r.invoice_count,
 					currency(r.taxable_amount),
 					currency(r.total_tax),
 				], "", [1, 2]);
 			});
-			recon_html = '<div class="mt-4"><h6 style="font-weight:700;color:#1f4e78;margin-bottom:8px;">' +
-				__("Excluded from B2CS (Reconciliation Breakdown)") + "</h6>" +
-				table(rhdr, rrows) + "</div>";
+			var recon_tfoot = [
+				tr([
+					__("Total Excluded"), "",
+					recon.reduce(function (s, r) { return s + (r.invoice_count || 0); }, 0),
+					currency(recon.reduce(function (s, r) { return s + (parseFloat(r.taxable_amount) || 0); }, 0)),
+					currency(recon.reduce(function (s, r) { return s + (parseFloat(r.total_tax) || 0); }, 0)),
+				], "font-weight:700;background:#d6e4f0;", [1, 2])
+			];
+			recon_html = '<div class="mt-4"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">' +
+				'<h6 style="font-weight:700;color:#1f4e78;margin:0;">' + __("Excluded from B2CS (Reconciliation Breakdown)") + "</h6>" +
+				((data.excluded_items && data.excluded_items.length)
+					? '<a href="#" class="b2cs-jump-tab small" data-pane="b2cs-excluded">' + __("View Invoice & Item Breakup →") + "</a>"
+					: "") +
+				"</div>" +
+				table(rhdr, rrows, recon_tfoot) + "</div>";
 		}
 
 		setTimeout(function () {
@@ -350,6 +372,57 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		return table(hdr, rows, tfoot) + note;
 	}
 
+	// Excluded / Non-Taxable tab — every excluded invoice row with exact item details
+	function excluded_html(data) {
+		var items = data.excluded_items || [];
+		var hdr = [
+			"#", __("Category"), __("GSTR-1 Table"), __("Invoice No"), __("Date"),
+			__("Customer"), __("Place of Supply"), __("Item"), __("GST Treatment"),
+			__("Qty"), __("Value / Taxable"), __("Tax")
+		];
+		var inv_set = {};
+		var tot_qty = 0, tot_val = 0, tot_tax = 0;
+		var rows = items.map(function (it, i) {
+			inv_set[it.invoice_no] = true;
+			tot_qty += parseFloat(it.qty) || 0;
+			tot_val += parseFloat(it.taxable_amount) || 0;
+			tot_tax += parseFloat(it.total_tax) || 0;
+			var item_html = "<b>" + frappe.utils.escape_html(it.item_code) + "</b>" +
+				(it.item_name && it.item_name !== it.item_code
+					? '<div class="text-muted" style="font-size:11px;">' + frappe.utils.escape_html(it.item_name) + "</div>"
+					: "");
+			var qty_txt = (Math.round((parseFloat(it.qty) || 0) * 1000) / 1000) + (it.uom ? " " + frappe.utils.escape_html(it.uom) : "");
+			return tr([
+				i + 1,
+				frappe.utils.escape_html(it.category),
+				frappe.utils.escape_html(it.gstr1_section),
+				'<a href="/app/sales-invoice/' + encodeURIComponent(it.invoice_no) + '" target="_blank">' +
+					frappe.utils.escape_html(it.invoice_no) + "</a>",
+				it.posting_date,
+				frappe.utils.escape_html(it.customer_name),
+				frappe.utils.escape_html(it.place_of_supply),
+				item_html,
+				frappe.utils.escape_html(it.gst_treatment),
+				'<span style="white-space:nowrap;">' + qty_txt + "</span>",
+				currency(it.taxable_amount),
+				currency(it.total_tax),
+			], "", [0, 2, 8], [9]);
+		});
+		var inv_cnt = Object.keys(inv_set).length;
+		var tfoot = [
+			tr([
+				"", __("Total"), "", __("{0} invoice(s) · {1} items", [inv_cnt, items.length]), "",
+				"", "", "", "",
+				Math.round(tot_qty * 1000) / 1000,
+				currency(tot_val),
+				currency(tot_tax),
+			], "font-weight:700;background:#d6e4f0;", [0, 2, 8], [9])
+		];
+		return '<div class="text-muted small mb-2">' +
+			__("Invoices and exact line items excluded from B2CS (e.g. Nil-Rated / Exempted items, B2C Large > ₹1L, or CDNR-UNREG).") +
+			"</div>" + table(hdr, rows, tfoot);
+	}
+
 	function stat_card(label, value, sub, bg, border, color) {
 		return '<div style="flex:1 1 210px;background:' + bg + ";border:1px solid " + border +
 			';border-radius:8px;padding:10px 14px;">' +
@@ -365,13 +438,14 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 			"<thead><tr>" + th + "</tr></thead><tbody>" + body_rows.join("") + "</tbody>" + tf + "</table>";
 	}
 
-	function tr(cells, style, center_cols) {
+	function tr(cells, style, center_cols, right_cols) {
 		center_cols = center_cols || [];
+		right_cols = right_cols || [];
 		var tds = cells.map(function (c, i) {
 			var align = "";
 			if (center_cols.indexOf(i) !== -1) {
 				align = ' style="text-align:center;"';
-			} else if (typeof c === "number" || (typeof c === "string" && (c.indexOf("₹") !== -1))) {
+			} else if (right_cols.indexOf(i) !== -1 || typeof c === "number" || (typeof c === "string" && (c.indexOf("₹") !== -1))) {
 				align = ' style="text-align:right;white-space:nowrap;"';
 			}
 			return "<td" + align + ">" + c + "</td>";

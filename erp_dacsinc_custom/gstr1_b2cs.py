@@ -85,9 +85,11 @@ def _merge_bucket(dst, src):
 
 def _build_full_payload(company_gstin, from_date, to_date, company=None):
     rows = _fetch_rows(company_gstin, from_date, to_date, company=company)
-    groups, reconciliation = _build_groups(rows, company_gstin)
-    other_excl = _fetch_other_excluded(company_gstin, from_date, to_date, company=company)
-    reconciliation.extend(other_excl)
+    groups, reconciliation, excluded_items = _build_groups(rows, company_gstin)
+    other_recon, other_items = _fetch_other_excluded(company_gstin, from_date, to_date, company=company)
+    reconciliation.extend(other_recon)
+    excluded_items.extend(other_items)
+    excluded_items.sort(key=lambda x: (x["category"], str(x["posting_date"]), x["invoice_no"], x["item_code"]))
 
     result_groups = []
     grand_sales = _empty_bucket()
@@ -186,6 +188,7 @@ def _build_full_payload(company_gstin, from_date, to_date, company=None):
             "tax_diff_vs_rate": round(grand_totals["total_tax"] - grand_rate_tax, 2),
         },
         "reconciliation": reconciliation,
+        "excluded_items": excluded_items,
     }
 
 
@@ -242,6 +245,10 @@ def _fetch_rows(company_gstin, from_date, to_date, company=None):
                 LIMIT 1
             ) AS return_against_invoice_total,
             IFNULL(sii.gst_treatment, '') AS gst_treatment,
+            sii.item_code,
+            sii.item_name,
+            sii.qty,
+            sii.uom,
             sii.taxable_value,
             (sii.igst_rate + sii.cgst_rate + sii.sgst_rate) AS gst_rate,
             sii.igst_amount,
@@ -278,9 +285,17 @@ def _fetch_other_excluded(company_gstin, from_date, to_date, company=None):
                 WHEN LEFT(IFNULL(si.place_of_supply, ''), 2) = '96' THEN 'Exports / 96-Other Countries (Table 6A)'
                 ELSE 'Other GST Category without GSTIN'
             END AS category,
-            COUNT(DISTINCT si.name) AS invoice_count,
-            IFNULL(SUM(sii.taxable_value), 0) AS taxable_amount,
-            IFNULL(SUM(sii.cgst_amount + sii.sgst_amount + sii.igst_amount), 0) AS total_tax
+            si.name            AS invoice_no,
+            si.posting_date,
+            si.customer_name,
+            si.place_of_supply,
+            sii.item_code,
+            sii.item_name,
+            IFNULL(sii.gst_treatment, '') AS gst_treatment,
+            sii.qty,
+            sii.uom,
+            IFNULL(sii.taxable_value, 0) AS taxable_value,
+            IFNULL(sii.cgst_amount + sii.sgst_amount + sii.igst_amount, 0) AS total_tax
         FROM `tabSales Invoice` si
         JOIN `tabSales Invoice Item` sii
           ON sii.parent = si.name AND sii.parenttype = 'Sales Invoice'
@@ -294,8 +309,7 @@ def _fetch_other_excluded(company_gstin, from_date, to_date, company=None):
               AND LEFT(IFNULL(si.place_of_supply, ''), 2) != '96'
           )
           {company_clause}
-        GROUP BY category
-        HAVING invoice_count > 0
+        ORDER BY category, si.posting_date, si.name, sii.idx
     """, {
         "from_date": from_date,
         "to_date": to_date,
@@ -303,13 +317,45 @@ def _fetch_other_excluded(company_gstin, from_date, to_date, company=None):
         "company": company,
     }, as_dict=True)
 
-    return [{
-        "category": r.category,
-        "gstr1_section": "Excluded / Export",
-        "invoice_count": int(r.invoice_count),
-        "taxable_amount": round(float(r.taxable_amount or 0), 2),
-        "total_tax": round(float(r.total_tax or 0), 2),
-    } for r in rows]
+    buckets = {}
+    items = []
+    for r in rows:
+        val_r = round(float(r.taxable_value or 0), 2)
+        tax_r = round(float(r.total_tax or 0), 2)
+        b = buckets.setdefault(r.category, {
+            "category": r.category,
+            "gstr1_section": "Excluded / Export",
+            "invoices": set(),
+            "taxable_amount": 0.0,
+            "total_tax": 0.0,
+        })
+        b["invoices"].add(r.invoice_no)
+        b["taxable_amount"] = round(b["taxable_amount"] + val_r, 2)
+        b["total_tax"] = round(b["total_tax"] + tax_r, 2)
+        items.append({
+            "category": r.category,
+            "gstr1_section": "Excluded / Export",
+            "invoice_no": r.invoice_no,
+            "posting_date": str(r.posting_date),
+            "customer_name": r.customer_name,
+            "place_of_supply": r.place_of_supply or "",
+            "item_code": r.item_code or "",
+            "item_name": r.item_name or "",
+            "gst_treatment": r.gst_treatment or "Unset",
+            "qty": round(float(r.qty or 0), 3),
+            "uom": r.uom or "",
+            "taxable_amount": val_r,
+            "total_tax": tax_r,
+        })
+
+    recon = [{
+        "category": v["category"],
+        "gstr1_section": v["gstr1_section"],
+        "invoice_count": len(v["invoices"]),
+        "taxable_amount": v["taxable_amount"],
+        "total_tax": v["total_tax"],
+    } for v in buckets.values()]
+    return recon, items
 
 
 def _b2c_exclusion_reason(row, company_gstin):
@@ -329,11 +375,14 @@ def _b2c_exclusion_reason(row, company_gstin):
 
 
 def _build_groups(rows, company_gstin):
-    """Return (sorted_groups, reconciliation_list)."""
+    """Return (sorted_groups, reconciliation_list, excluded_items_list)."""
     groups = defaultdict(dict)
     excl = {}
+    excluded_items = []
 
-    def _add_excl(key, section, inv_no, taxable, tax):
+    def _add_excl(key, section, row, taxable, tax):
+        val_r = round(float(taxable or 0), 2)
+        tax_r = round(float(tax or 0), 2)
         b = excl.setdefault(key, {
             "category": key,
             "gstr1_section": section,
@@ -341,23 +390,38 @@ def _build_groups(rows, company_gstin):
             "taxable_amount": 0.0,
             "total_tax": 0.0,
         })
-        b["invoices"].add(inv_no)
-        b["taxable_amount"] += float(taxable or 0)
-        b["total_tax"] += float(tax or 0)
+        b["invoices"].add(row.invoice_no)
+        b["taxable_amount"] = round(b["taxable_amount"] + val_r, 2)
+        b["total_tax"] = round(b["total_tax"] + tax_r, 2)
+        excluded_items.append({
+            "category": key,
+            "gstr1_section": section,
+            "invoice_no": row.invoice_no,
+            "posting_date": str(row.posting_date),
+            "customer_name": row.customer_name,
+            "place_of_supply": row.place_of_supply or "",
+            "item_code": row.item_code or "",
+            "item_name": row.item_name or "",
+            "gst_treatment": row.gst_treatment or "Unset",
+            "qty": round(float(row.qty or 0), 3),
+            "uom": row.uom or "",
+            "taxable_amount": val_r,
+            "total_tax": tax_r,
+        })
 
     for r in rows:
         reason = _b2c_exclusion_reason(r, company_gstin)
         item_tax = float(r.cgst_amount or 0) + float(r.sgst_amount or 0) + float(r.igst_amount or 0)
         if reason:
             section = "CDNR-UNREG" if reason.startswith("CDNR-UNREG") else "B2C Large"
-            _add_excl(reason, section, r.invoice_no, r.taxable_value, item_tax)
+            _add_excl(reason, section, r, r.taxable_value, item_tax)
             continue
 
         if r.gst_treatment not in ("Taxable", "Zero-Rated"):
             _add_excl(
                 f"Non-Taxable Items ({r.gst_treatment or 'Unset'})",
                 "Table 8 (Nil/Exempt)",
-                r.invoice_no,
+                r,
                 r.taxable_value,
                 item_tax,
             )
@@ -393,7 +457,7 @@ def _build_groups(rows, company_gstin):
         "taxable_amount": round(v["taxable_amount"], 2),
         "total_tax": round(v["total_tax"], 2),
     } for v in excl.values()]
-    return sorted_groups, reconciliation
+    return sorted_groups, reconciliation, excluded_items
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +511,8 @@ def _build_workbook(payload, company_gstin, from_date, to_date):
     _build_summary(wb, payload, company_gstin, from_date, to_date)
     for g in payload["groups"]:
         _build_detail(wb, g)
+    if payload.get("excluded_items"):
+        _build_excluded_items_sheet(wb, payload["excluded_items"])
 
     return wb
 
@@ -674,3 +740,61 @@ def _build_detail(wb, g):
         _cel(ws, r_g1, 8, "", fill=_ALT_FILL)
         _cel(ws, r_g1, 9, "", fill=_ALT_FILL)
         _cel(ws, r_g1, 10, g1["rate_tax"], fill=_ALT_FILL, align="right", fmt=_INR)
+
+
+def _build_excluded_items_sheet(wb, excluded_items):
+    ws = wb.create_sheet("Excluded Items")
+    _protect(ws)
+
+    col_w = [5, 28, 18, 20, 12, 28, 20, 22, 28, 14, 10, 8, 16, 14]
+    for ci, w in enumerate(col_w, 1):
+        ws.column_dimensions[get_column_letter(ci)].width = w
+
+    ws.merge_cells("A1:N1")
+    ws["A1"] = "Excluded / Non-Taxable Invoices & Items (Reconciliation Detail)"
+    ws["A1"].font = Font(bold=True, size=12, color="1F4E78")
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws["A1"].fill = _TITLE_FILL
+    ws.row_dimensions[1].height = 24
+    ws.row_dimensions[2].height = 8
+
+    headers = [
+        "#", "Category", "GSTR-1 Table", "Invoice No", "Date", "Customer",
+        "Place of Supply", "Item Code", "Item Name", "GST Treatment",
+        "Qty", "UOM", "Value / Taxable", "Tax",
+    ]
+    for ci, h in enumerate(headers, 1):
+        _hdr(ws, 3, ci, h, fill=_SUB_FILL)
+    ws.row_dimensions[3].height = 22
+
+    for ri, it in enumerate(excluded_items, 1):
+        r = ri + 3
+        fill = _ALT_FILL if ri % 2 == 0 else None
+        _cel(ws, r, 1, ri, align="center", fill=fill)
+        _cel(ws, r, 2, it["category"], fill=fill)
+        _cel(ws, r, 3, it["gstr1_section"], align="center", fill=fill)
+        _cel(ws, r, 4, it["invoice_no"], fill=fill)
+        _cel(ws, r, 5, it["posting_date"], fill=fill)
+        _cel(ws, r, 6, it["customer_name"], fill=fill)
+        _cel(ws, r, 7, it["place_of_supply"], fill=fill)
+        _cel(ws, r, 8, it["item_code"], fill=fill)
+        _cel(ws, r, 9, it["item_name"], fill=fill)
+        _cel(ws, r, 10, it["gst_treatment"], align="center", fill=fill)
+        _cel(ws, r, 11, it["qty"], align="right", fill=fill)
+        _cel(ws, r, 12, it["uom"], align="center", fill=fill)
+        _cel(ws, r, 13, it["taxable_amount"], align="right", fill=fill, fmt=_INR)
+        _cel(ws, r, 14, it["total_tax"], align="right", fill=fill, fmt=_INR)
+
+    last_row = len(excluded_items) + 3
+    tr = last_row + 1
+    distinct_invs = len({x["invoice_no"] for x in excluded_items})
+    ws.merge_cells(f"A{tr}:J{tr}")
+    c = ws.cell(row=tr, column=1, value=f"TOTAL ({distinct_invs} invoices · {len(excluded_items)} item rows)")
+    c.font = Font(bold=True, size=10, color="1F4E78")
+    c.alignment = Alignment(horizontal="right", vertical="center")
+    c.fill = _TOT_FILL
+    c.border = _BD
+    _cel(ws, tr, 11, f"=SUM(K4:K{last_row})" if excluded_items else 0, bold=True, fill=_TOT_FILL, align="right")
+    _cel(ws, tr, 12, "", fill=_TOT_FILL)
+    _cel(ws, tr, 13, f"=SUM(M4:M{last_row})" if excluded_items else 0, bold=True, fill=_TOT_FILL, align="right", fmt=_INR)
+    _cel(ws, tr, 14, f"=SUM(N4:N{last_row})" if excluded_items else 0, bold=True, fill=_TOT_FILL, align="right", fmt=_INR)
