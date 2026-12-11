@@ -72,3 +72,5 @@ erp_dacsinc_custom.patches.address_fields
 erp_dacsinc_custom.patches.print_contact_mobile_label
 
 erp_dacsinc_custom.patches.stock_entry_source
+erp_dacsinc_custom.patches.sales_team_allow_on_submit #2026-12-11 commission_rate allow_on_submit + submitted-write DocPerm for all roles
+erp_dacsinc_custom.patches.sales_team_approved_state_edit #2026-12-11 Approved workflow state: PM + SOFA in allow_edit so grid is editable
