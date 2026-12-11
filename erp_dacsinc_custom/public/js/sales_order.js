@@ -26,6 +26,17 @@ function so_stage_alert_html(st, frm) {
             `<i class="fa fa-times-circle"></i> <b>${__('Rejected')}</b> ${who}<br>`
             + `${__('Reason')}: ${r.reason ? esc(r.reason) : `<i>${__('not given')}</i>`}`);
     }
+    // Bulk / make-to-stock order: the sales Order Stage (Draft Pick List, etc.) is meaningless here — show a
+    // production-oriented line instead. The precise per-item production status is in the Item Plan below.
+    if (frm.doc.custom_is_bulk_order) {
+        const mode = frm.doc.custom_bulk_produce_mode === 'Only Shortfall' ? __('Only Shortfall') : __('Full Production');
+        const msg = frm.doc.docstatus === 0 ? __('Bulk / Make-to-Stock Order — awaiting approval')
+            : (['Closed', 'Completed'].includes(frm.doc.status) ? __('Bulk Production — produced into stock')
+                : __('Bulk / Make-to-Stock Order — in production'));
+        return box('#eef6ff', '#b6daff', '#1a4a6e',
+            `<i class="fa fa-industry"></i> <b>${esc(msg)}</b> · ${esc(mode)}`
+            + ` <span class="text-muted">— ${__('see the Item Stock & Action Plan below')}</span>`);
+    }
     if (frm.doc.docstatus === 0 || !st.custom_order_stage) return '';
     const detail = st.custom_stage_detail && st.custom_stage_detail !== st.custom_order_stage
         ? ` <span class="text-muted">— ${esc(st.custom_stage_detail)}</span>` : '';
@@ -39,7 +50,57 @@ function so_stage_alert_html(st, frm) {
 }
 
 frappe.ui.form.on('Sales Order', {
+    // Bulk / make-to-stock order: confirm "Bulk Approve" with a clear item breakdown — which items are produced
+    // from a BOM (subcontract / in-house) and which are bought (Purchase Order). Returns a Promise; rejecting it
+    // aborts the workflow transition. Only fires for the Bulk Approve action on a bulk order.
+    before_workflow_action: function (frm) {
+        if (frm.selected_workflow_action !== 'Bulk Approve' || !frm.doc.custom_is_bulk_order) return;
+        return new Promise((resolve, reject) => {
+            const items = frm.doc.items || [];
+            const bom_n = items.filter(i => i.bom_no).length;
+            const buy_n = items.length - bom_n;
+            const rows = items.map((it, i) => `<tr>
+                <td class="text-center">${i + 1}</td>
+                <td style="text-align:left;">${esc(it.item_name || it.item_code)}<div class="so-micro">${esc(it.item_code)}</div></td>
+                <td style="text-align:right;">${flt(it.qty)} <span class="so-micro">${esc(it.uom || it.stock_uom || '')}</span></td>
+                <td style="text-align:left;">${it.bom_no
+                    ? `<span class="so-chip so-chip--bom"><i class="fa fa-sitemap"></i> BOM</span> ${__('Produce — Subcontract / In-house')}`
+                    : `<span class="text-muted"><i class="fa fa-shopping-cart"></i> ${__('Buy — Purchase Order')}</span>`}</td>
+            </tr>`).join('');
+            let settled = false;
+            const d = new frappe.ui.Dialog({
+                title: __('Approve Bulk Production Order — {0}', [frm.doc.name]), size: 'large',
+                fields: [{
+                    fieldtype: 'HTML', fieldname: 'b', options:
+                        `<div class="text-muted" style="font-size:12px;margin-bottom:8px;">${__('Make-to-stock order — produced into stock, no delivery or invoice. Approving starts production for these items:')}</div>
+                     <div style="margin-bottom:8px;font-size:13px;"><b>${items.length}</b> ${__('item(s)')} &middot; <b>${bom_n}</b> ${__('produced from a BOM')} &middot; <b>${buy_n}</b> ${__('bought (no BOM)')}.</div>
+                     <table class="table table-bordered" style="font-size:12px;"><thead><tr>
+                        <th class="text-center" style="width:36px;">#</th><th style="text-align:left;">${__('Item')}</th>
+                        <th style="text-align:right;">${__('Qty')}</th><th style="text-align:left;">${__('Production Route')}</th></tr></thead>
+                        <tbody>${rows || `<tr><td colspan="4" class="text-muted text-center">${__('No items.')}</td></tr>`}</tbody></table>`
+                }],
+                primary_action_label: __('Approve & Start Production'),
+                primary_action: () => { settled = true; resolve(); d.hide(); },
+            });
+            d.set_secondary_action_label(__('Cancel'));
+            d.set_secondary_action(() => d.hide());
+            d.onhide = () => { if (!settled) reject(); };
+            d.show();
+        });
+    },
     refresh: function (frm) {
+        // On submitted SOs only the sales_team child table should be editable.
+        // Every other ERPNext field that carries allow_on_submit=1 is locked back
+        // for all roles so the workflow-state edit access doesn't bleed through.
+        if (frm.doc.docstatus === 1) {
+            [
+                'title', 'delivery_date', 'po_no', 'po_date',
+                'address_display', 'shipping_address', 'dispatch_address_name', 'dispatch_address',
+                'amount_eligible_for_commission', 'letter_head', 'group_same_items',
+                'select_print_heading', 'from_date', 'to_date',
+            ].forEach(f => frm.set_df_property(f, 'allow_on_submit', 0));
+        }
+
         // --- Show Who Needs to Approve (Workflow Approver Indicator) ---
         if (!frm.is_new()) {
             frappe.call({
@@ -101,7 +162,16 @@ frappe.ui.form.on('Sales Order', {
             'Sales Invoice']);
 
         // --- Custom "Create Purchase Order" button (submitted docs only) ---
-        if (frm.doc.docstatus === 1) {
+        // A bulk / make-to-stock order has no standard "Create" actions — production is raised from the Item
+        // Stock & Action Plan below (Subcontract PO / Purchase Order / Raw Material MR). Hide the Create group.
+        if (frm.doc.custom_is_bulk_order) {
+            const hide_create = () => {
+                if (frm.page && frm.page.inner_toolbar) {
+                    frm.page.inner_toolbar.find('.inner-group-button[data-label="Create"]').hide();
+                }
+            };
+            [0, 300, 800, 1500, 2500].forEach(d => setTimeout(hide_create, d));
+        } else if (frm.doc.docstatus === 1) {
             frm.add_custom_button(__('Create Purchase Order'), function () {
                 frappe.new_doc('Purchase Order', {});
             }, __('Create'));
@@ -188,567 +258,26 @@ frappe.ui.form.on('Sales Order Item', {
 // ================================================================
 
 function inject_so_styles() {
-    if (document.getElementById('so-design-system')) return;
-
-    const style = document.createElement('style');
-    style.id = 'so-design-system';
-    style.textContent = `
-        .so-card, .so-modal {
-            --so-blue:   #3498DB;   /* headers, primary action */
-            --so-blue-d: #2980b9;
-            --so-info:   #007bff;   /* picked / delivered */
-            --so-green:  #28a745;   /* available, covered */
-            --so-teal:   #17a2b8;   /* completed */
-            --so-orange: #fd7e14;   /* partial, held by others */
-            --so-amber:  #ff9800;   /* awaiting stock */
-            --so-red:    #dc3545;   /* shortfall, conflict */
-            --so-purple: #6f42c1;   /* planned, subcontract */
-            --so-gray:   #6c757d;   /* draft */
-        }
-
-        /* ── Card ────────────────────────────────────────────────── */
-        .so-card {
-            background: var(--card-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 8px;
-            margin-bottom: 18px;
-            overflow: hidden;
-        }
-        .so-card__head {
-            display: flex; align-items: center; justify-content: space-between;
-            gap: 12px; flex-wrap: wrap; padding: 12px 14px;
-            border-bottom: 1px solid var(--border-color);
-        }
-        .so-card__title { margin: 0; font-size: 14px; font-weight: 600; color: var(--heading-color); }
-        .so-card__sub { display: block; font-size: 11px; color: var(--text-muted); margin-top: 2px; font-weight: 400; }
-        /* Wraps at ANY width, not only on a narrow screen: this header can
-           hold a search box plus Refresh, Pick Lists, Create Pick List and two
-           Material Request buttons, and without wrapping the last of them was
-           simply cut off at the card edge. */
-        .so-card__actions {
-            display: flex; align-items: center; gap: 8px;
-            flex-wrap: wrap; row-gap: 8px; justify-content: flex-end;
-        }
-        /* The bulk-action holder is one flex ITEM in the row above, so its own
-           buttons need to wrap inside it too — otherwise the group overflows
-           as a single unrelenting block. */
-        #bulk-pick-action-btn {
-            display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
-        }
-        /* margin-left on the individual buttons fought the flex gap once they
-           started wrapping, leaving ragged first-in-row indents. */
-        #bulk-pick-action-btn > .so-btn { margin-left: 0 !important; }
-        .so-scroll { overflow-x: auto; }
-        /* Card that holds stat tiles + sections rather than a single full-bleed table */
-        .so-card--padded { padding: 12px; }
-        .so-card--padded .so-modal__section { margin-top: 16px; }
-        .so-card--padded .so-modal__section:first-of-type { margin-top: 0; }
-
-        .so-section { margin-top: 18px; }
-        .so-section__title {
-            display: flex; align-items: center; gap: 7px;
-            font-size: 13px; font-weight: 600; color: var(--heading-color); margin: 0 0 8px 0;
-        }
-
-        /* ── Buttons ─────────────────────────────────────────────── */
-        .so-btn {
-            display: inline-flex; align-items: center; gap: 5px;
-            font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap;
-            padding: 6px 10px; border-radius: 4px; cursor: pointer;
-            border: 1px solid var(--border-color);
-            background: var(--control-bg); color: var(--text-color);
-        }
-        .so-btn:hover:not(:disabled) { background: var(--fg-hover-color, var(--subtle-fg)); color: var(--text-color); }
-        .so-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .so-btn--primary { background: var(--so-blue); border-color: var(--so-blue-d); color: #fff; }
-        .so-btn--primary:hover:not(:disabled) { background: var(--so-blue-d); color: #fff; }
-        /* Sourcing actions (raise a request for what is short) — deliberately
-           distinct from the blue "move it forward" actions. */
-        .so-btn--warning { background: var(--so-orange); border-color: var(--so-orange); color: #fff; }
-        /* Every coloured .so-btn modifier hover MUST restate its background,
-           not just its colour. .so-btn:hover above has the same specificity
-           and supplies a LIGHT background, so a modifier setting only
-           color:#fff inherits that light background and its label turns
-           white-on-white — invisible on hover. A brightness() filter did not
-           save it either, since the background being dimmed was already the
-           light one. (No backticks in this comment: the whole stylesheet is a
-           JS template literal.) */
-        .so-btn--warning:hover:not(:disabled) {
-            background: #e8590c; border-color: #e8590c; color: #fff;
-        }
-        /* Used by "Create DN" but never defined, so it rendered as a plain
-           button and its hover fell through to the light base style. */
-        .so-btn--success { background: var(--so-green); border-color: var(--so-green); color: #fff; }
-        .so-btn--success:hover:not(:disabled) {
-            background: #1e7e34; border-color: #1e7e34; color: #fff;
-        }
-        /* Small "View" button — one control for every detail popup. */
-        .so-btn--view {
-            padding: 3px 9px; font-size: 11px; color: var(--so-info);
-            border-color: var(--border-color); background: var(--card-bg);
-        }
-        .so-btn--view:hover:not(:disabled) { background: var(--so-blue); border-color: var(--so-blue-d); color: #fff; }
-
-        /* ── Table: full grid, centred columns; only the first column is left-aligned ── */
-        .so-table { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--text-color); margin-top: 5px; }
-        .so-table th {
-            background: var(--so-blue); color: #fff;
-            font-size: 11px; font-weight: 600;
-            padding: 8px 10px; text-align: center;
-            border: 1px solid #2980b9;
-        }
-        .so-table td {
-            padding: 6px 8px; text-align: center; vertical-align: middle;
-            border: 1px solid #d1d8dd;
-        }
-        [data-theme="dark"] .so-table td {
-            border: 1px solid #434c56;
-        }
-        .so-table th:first-child, .so-table td:first-child { text-align: left; }
-        .so-table tbody tr:hover td { background: var(--subtle-fg); }
-        .so-table tfoot td { background: var(--subtle-fg); font-weight: 600; font-size: 11px; }
-        /* The item a details modal was opened for, singled out in a list of
-           its Pick List siblings so it never reads as just another row. */
-        .so-table tr.is-highlighted td { background: rgba(52, 152, 219, 0.12); }
-        .so-table .so-num { text-align: right; }   /* totals rows only */
-
-        /* ── "About to create" preview table (so_show_mapped_doc_preview) ──
-           Deliberately independent of --so-blue etc. above: those are scoped
-           to .so-card/.so-modal, but this table renders inside a plain
-           frappe.ui.Dialog with neither class, so the variables (and the
-           header background/border built from them) silently resolved to
-           nothing there — a blue-bordered box with invisible white-on-
-           nothing header text. Literal colours for the header accent side-
-           step that entirely; everything else still follows the active
-           theme via Frappe's own global tokens. */
-        .doc-preview-wrap {
-            border: 1px solid #b9c1c8; border-radius: 8px;
-            overflow: hidden; max-height: 320px; overflow-y: auto;
-        }
-        [data-theme="dark"] .doc-preview-wrap { border-color: #4a5560; }
-        .doc-preview-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-        .doc-preview-table thead th {
-            position: sticky; top: 0;
-            background: #3498db; color: #fff;
-            font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em;
-            text-align: left; padding: 9px 12px; white-space: nowrap;
-        }
-        .doc-preview-table thead th.text-right { text-align: right; }
-        .doc-preview-table tbody td {
-            padding: 9px 12px; border-top: 1px solid #d1d8dd;
-            color: var(--text-color); vertical-align: middle;
-            /* Some uses of this table set table-layout:fixed, where content
-               that cannot wrap is clipped rather than widening its column. */
-            word-break: break-word; overflow-wrap: anywhere;
-        }
-        .doc-preview-table thead th { word-break: break-word; }
-        /* Compact label/value breakdown inside a cell — replaces a nested
-           <table>, which fought the outer column widths. */
-        .doc-preview-calc { font-size: 11px; line-height: 1.6; }
-        .doc-preview-calc div { display: flex; justify-content: space-between; gap: 8px; }
-        .doc-preview-calc .is-total {
-            border-top: 1px solid var(--border-color); margin-top: 3px; padding-top: 3px;
-            font-weight: 700;
-        }
-        [data-theme="dark"] .doc-preview-table tbody td { border-top: 1px solid #434c56; }
-        .doc-preview-table tbody tr:first-child td { border-top: none; }
-        .doc-preview-table tbody tr:hover td { background: var(--subtle-fg); }
-        .doc-preview-table tbody td.text-right { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-        .doc-preview-item-name { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-        .doc-preview-hint { font-size: 12px; color: var(--text-muted); margin: 10px 2px 0; }
-        .doc-preview-src__meta {
-            font-size: 11px; color: var(--text-muted); margin-top: 2px; line-height: 1.5;
-        }
-        .doc-preview-src__lines { margin-top: 5px; }
-        .doc-preview-src__lines:empty { display: none; }
-        .doc-preview-src__line {
-            font-size: 11px; line-height: 1.6; padding-left: 8px;
-            border-left: 2px solid var(--border-color);
-        }
-        .doc-preview-src__item { font-weight: 600; }
-        .doc-preview-src__qty { font-weight: 700; margin-left: 6px; font-variant-numeric: tabular-nums; }
-        .doc-preview-src__from { color: var(--text-muted); margin-left: 6px; }
-        /* frappe.format() wraps a Currency value in its own right-aligned
-           block — inside this one-line caption that broke the amount onto a
-           line of its own, right-aligned, stranding the separator before it
-           at the end of the previous line. Force anything it returns inline. */
-        .doc-preview-src__meta > * {
-            display: inline !important; text-align: inherit !important; margin: 0 !important;
-        }
-        .doc-preview-src__sep { opacity: .5; padding: 0 2px; }
-        .doc-preview-cust__name { font-weight: 600; margin-bottom: 1px; }
-
-        /* ── Source picker ───────────────────────────────────────── */
-        /* Deliberately minimal: the picker reuses .doc-preview-table (bordered,
-           blue header) so it matches every other dialog here, and native
-           checkboxes so the tick can never disagree with the selection. Only
-           the toolbar above it needs styling of its own. */
-        .so-pick-toolbar {
-            display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-            margin: 0 2px 8px;
-        }
-        .so-pick-toolbar__count {
-            margin-left: auto; font-size: 12px; color: var(--text-muted);
-        }
-        .doc-preview-note {
-            margin: 10px 0 0; padding: 8px 10px; border-radius: 6px;
-            background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3;
-            font-size: 12px; line-height: 1.5;
-        }
-        .doc-preview-note:empty { display: none; }
-        /* An open RM detail row belongs to the row above — drop the divider between
-           them. A collapsed row keeps its border so the grid stays intact. */
-        .so-table--rows tbody tr.so-row-main.is-open td { border-bottom-color: transparent; }
-
-        /* ── Expand / collapse ───────────────────────────────────── */
-        .so-row-main.is-toggleable { cursor: pointer; }
-        .so-row-main.is-toggleable:hover td { background: var(--subtle-fg); }
-        .so-caret {
-            color: var(--text-light); font-size: 12px; margin-right: 4px;
-            transition: transform 0.15s ease; display: inline-block;
-        }
-        .so-row-main.is-open .so-caret { transform: rotate(90deg); color: var(--so-blue); }
-
-        /* ── Search ──────────────────────────────────────────────── */
-        .so-search {
-            display: inline-flex; align-items: center; gap: 6px;
-            border: 1px solid var(--border-color); border-radius: 4px;
-            background: var(--card-bg); padding: 0 8px; height: 28px;
-        }
-        .so-search:focus-within { border-color: var(--so-blue); box-shadow: 0 0 0 2px rgba(52,152,219,0.18); }
-        .so-search .fa { color: var(--text-light); font-size: 11px; }
-        .so-search input {
-            border: none; outline: none; background: none; color: var(--text-color);
-            font-size: 12px; width: 190px; height: 100%; padding: 0;
-        }
-        .so-search input::placeholder { color: var(--text-light); }
-
-        /* ── Numbers ─────────────────────────────────────────────── */
-        .so-val { font-size: 13px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
-        .so-val--lg   { font-size: 15px; }
-        .so-val--zero { font-weight: 400; color: var(--text-light); }
-        .so-val--pos  { color: var(--so-green); }
-        .so-val--info { color: var(--so-info); }
-        .so-val--warn { color: var(--so-orange); }
-        .so-val--bad  { color: var(--so-red); }
-
-        /* ── Text ────────────────────────────────────────────────── */
-        .so-meta  { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
-        .so-micro { font-size: 11px; color: var(--text-light); line-height: 1.4; }
-        .so-truncate { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 auto; }
-        a.so-truncate { display: inline-block; vertical-align: bottom; max-width: 100%; }
-        td:first-child .so-truncate { margin: 0; }
-        .so-stack > * + * { margin-top: 4px; }
-        .so-link { color: var(--so-info); font-weight: 500; text-decoration: none; }
-        .so-link:hover { color: var(--so-blue-d); text-decoration: underline; }
-        /* #007bff is too dark on the dark theme's near-black surfaces */
-        [data-theme="dark"] .so-card, [data-theme="dark"] .so-modal { --so-info: #5aa9f8; }
-
-        /* ── Chips ───────────────────────────────────────────────── */
-        .so-chip {
-            display: inline-block; font-size: 10px; font-weight: 600; line-height: 1.5;
-            padding: 1px 6px; border-radius: 3px; white-space: nowrap; text-decoration: none;
-            max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
-        }
-        .so-chip + .so-chip { margin-left: 4px; }
-        .so-chip--bom  { background: var(--so-blue) !important; color: #fff !important; }
-        a.so-chip--bom:hover { background: var(--so-blue-d) !important; color: #fff !important; }
-        .so-chip--sc   { background: var(--so-purple) !important; color: #fff !important; }
-        .so-chip--ok   { border: 1px solid var(--so-green);  color: var(--so-green); }
-        .so-chip--warn { border: 1px solid var(--so-orange); color: var(--so-orange); }
-        .so-chip--bad  { border: 1px solid var(--so-red);    color: var(--so-red); }
-
-        /* ── Status pill: solid fill, white text (as before) ─────── */
-        .so-pill {
-            display: inline-block; font-size: 11px; font-weight: 600; line-height: 1.4;
-            padding: 3px 10px; border-radius: 12px; color: #fff;
-            /* Wrap on word boundaries only — never nowrap (cuts off long
-               labels) and never word-break:break-word (splits a single word
-               like "Received" into "Rece"/"ived"). */
-            white-space: normal;
-            max-width: 100%;
-        }
-        /* A pill sitting directly against a following note/chip on the same
-           line (no whitespace in the source) must not read as glued together. */
-        .so-pill + .so-chip, .so-pill + .so-micro { margin-left: 6px; }
-        .so-pill--done    { background: var(--so-teal); }
-        .so-pill--ready   { background: var(--so-green); }
-        .so-pill--dn      { background: var(--so-info); }
-        .so-pill--partial { background: var(--so-orange); }
-        .so-pill--wait    { background: var(--so-amber); }
-        .so-pill--draft   { background: var(--so-gray); }
-        .so-pill--blocked { background: var(--so-red); }
-        .so-pill--planned { background: var(--so-purple); }
-
-        /* ── Next action ─────────────────────────────────────────── */
-        .so-action { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-        .so-action__note { font-size: 11px; color: var(--text-muted); }
-        .so-shortfall { font-size: 12px; font-weight: 700; color: var(--so-red); }
-        /* Labels here carry a qty suffix ("Create Delivery Note (400)") that
-           .so-btn's own base nowrap would otherwise force past the column's
-           width — wrap at word boundaries (never mid-word) instead of
-           letting the button overflow and read as cut off, on any screen
-           size, not just the narrow-viewport case below. */
-        .so-action .so-btn {
-            white-space: normal;
-            height: auto;
-            line-height: 1.3;
-            text-align: center;
-        }
-        /* Only shown when a cell offers 2+ real actions (so_build_action_html) —
-           a lone action never needs "this is the one to pick" or "or" against
-           nothing. Recommended sits directly above the primary button it labels. */
-        .so-action__tag {
-            font-size: 9px; font-weight: 700; color: var(--so-blue);
-            text-transform: uppercase; letter-spacing: .04em; line-height: 1;
-        }
-        .so-action__or {
-            font-size: 9px; font-weight: 700; color: var(--text-light);
-            text-transform: uppercase; letter-spacing: .06em; line-height: 1;
-        }
-        /* The non-recommended actions, side by side on one wrapped row
-           rather than one per line — see so_build_action_html. They are
-           deliberately smaller than the recommended button: at the full
-           .so-btn size two of them ("Open Pick List", "Pick 5 more") do not
-           fit this 200px column and wrap back to one per line, which is the
-           tall stack this exists to avoid. Labels stay — the point is to fit
-           every action in, not to hide any behind an icon or a menu. */
-        .so-action__alts {
-            display: flex; flex-wrap: wrap; gap: 4px; justify-content: center;
-            width: 100%;
-        }
-        .so-action__alts .so-btn {
-            font-size: 10px; padding: 3px 6px; gap: 0;
-        }
-        /* Icons go, labels stay: the icon costs ~12px a button, which is the
-           difference between two secondary actions sharing a line and each
-           taking its own. The recommended button above keeps its icon. */
-        .so-action__alts .so-btn i { display: none; }
-
-        /* ── Cell breakdown (POs / EWOs) ─────────────────────────── */
-        .so-brk { font-size: 11px; line-height: 1.5; }
-        .so-brk__label { font-weight: 600; color: var(--text-color); }
-        .so-brk__sub { color: var(--text-muted); }
-        .so-brk + .so-brk { margin-top: 6px; }
-
-        /* ── Nested RM pipeline: fills the row, marked by a left accent ── */
-        .so-rm-row > td { padding: 0 !important; }
-        .so-rm { border-left: 3px solid var(--so-blue); }
-        .so-rm__head {
-            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-            padding: 8px 12px; background: var(--subtle-fg);
-        }
-        .so-rm__title { font-size: 12px; font-weight: 600; color: var(--so-blue); }
-        .so-rm__spacer { flex: 1 1 auto; }
-        .so-rm__note { font-size: 11px; color: var(--text-muted); }
-        .so-rm__head .so-chip { max-width: 240px; }
-        /* A visible frame around the whole table — border-collapse merges
-           into it cleanly, so the RM card never looks like it bleeds
-           straight into the page at its own right/bottom edge. */
-        .so-rm table {
-            width: 100%; border-collapse: collapse; font-size: 12px;
-            border: 1px solid var(--border-color);
-            /* Six columns. With table-layout:fixed at width:100% the
-               table can never exceed its container, so on a narrow screen it
-               silently squeezed every column instead of scrolling — which is
-               what made the Status pill and the calc line run out of room in
-               the first place, and left the "scroll sideways" hint above it
-               with nothing to scroll. A floor means the .so-scroll wrapper
-               actually scrolls when there isn't room, and the percentage
-               widths apply as intended when there is. */
-            min-width: 820px;
-        }
-        /* Grey header, not a second blue bar — one blue header per card. */
-        .so-rm th {
-            background: var(--subtle-fg); color: var(--text-muted);
-            font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em;
-            padding: 10px 12px; text-align: center;
-            border: 1px solid var(--border-color);
-        }
-        .so-rm td {
-            padding: 12px 10px; text-align: center; vertical-align: middle;
-            border: 1px solid var(--border-color); line-height: 1.5;
-            /* table-layout is fixed, so anything that cannot wrap gets
-               visually cut off instead of widening its column. break-word
-               (not anywhere) so wrapping prefers spaces and only splits
-               inside a word when a single word genuinely cannot fit —
-               "anywhere" was chopping document ids like PUR-ORD-2026-00109
-               mid-token even when there was a space to break at. The
-               value+uom pairs that must stay on one line opt out with their
-               own nowrap span. */
-            overflow-wrap: break-word; white-space: normal;
-        }
-        .so-rm th { overflow-wrap: break-word; }
-        /* A status pill must WRAP rather than clip — "In Process at Jobber"
-           does not fit one line in this column at any sensible width, and
-           nowrap made it lose its last characters. It wraps as a block with
-           its own line-height so it still reads as one pill. */
-        .so-rm td .so-pill {
-            display: inline-block; max-width: 100%;
-            white-space: normal; line-height: 1.35; text-align: center;
-        }
-        .so-rm th:first-child, .so-rm td:first-child { text-align: left; }
-        /* Consistent vertical rhythm for a cell stacking several pieces
-           (a calc line, a value, a uom, a hint, a button) — one rule here
-           instead of an inline margin-top on every individual piece. */
-        .so-rm td > * + * { margin-top: 6px; }
-        .so-rm tbody tr:nth-child(even) td { background: var(--subtle-fg); }
-        .so-rm tbody tr:hover td { background: rgba(52, 152, 219, 0.07); }
-        /* "Why is none of it usable here?" — the claim ledger behind the
-           Usable Here figure. It is real detail people occasionally need,
-           but printing all of it on every row is what made this table
-           unreadable: each cell became five stacked numbers with no
-           hierarchy. Closed by default — the cell states the answer and one
-           plain-language reason; the arithmetic is one click away. */
-        .so-rm__why { margin-top: 4px; }
-        .so-rm__why > summary {
-            cursor: pointer; font-size: 11px; color: var(--so-blue);
-            list-style: none; display: inline-block;
-        }
-        .so-rm__why > summary::-webkit-details-marker { display: none; }
-        .so-rm__why > summary:hover { text-decoration: underline; }
-        .so-rm__ledger { margin-top: 4px; font-size: 11px; line-height: 1.7; text-align: left; }
-        .so-rm__ledger > div { display: flex; justify-content: space-between; gap: 10px; }
-        .so-rm__ledger > div.is-total {
-            border-top: 1px solid var(--border-color);
-            margin-top: 3px; padding-top: 3px; font-weight: 600;
-        }
-
-        /* ── Modal ───────────────────────────────────────────────── */
-        .so-modal { font-size: 13px; color: var(--text-color); }
-        .so-modal__lead { font-size: 12px; color: var(--text-muted); margin: 0 0 14px 0; }
-        .so-stats {
-            display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-            border: 1px solid var(--border-color); border-radius: 6px;
-            overflow: hidden; margin-bottom: 16px;
-        }
-        .so-stat { padding: 10px 12px; border-right: 1px solid var(--border-color); }
-        .so-stat:last-child { border-right: none; }
-        .so-stat__label { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
-        .so-stat__value { font-size: 18px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-        .so-stat__unit { font-size: 11px; font-weight: 400; color: var(--text-muted); margin-left: 3px; }
-        .so-modal__section { margin-top: 18px; }
-        .so-modal__section:first-child { margin-top: 0; }
-        .so-modal__h {
-            font-size: 12px; font-weight: 600; color: var(--heading-color); margin-bottom: 8px;
-        }
-        .so-modal__h small { font-weight: 400; color: var(--text-muted); font-size: 11px; margin-left: 6px; }
-        .so-modal .so-table { border: 1px solid var(--border-color); }
-        .so-hint { font-size: 11px; color: var(--text-muted); margin: 12px 0 0 0; }
-
-        /* ── Alert callout ───────────────────────────────────────────
-           A proper card (icon badge + title + body + optional action
-           row), not just a tinted line of text — used wherever a dialog
-           needs to actually stop the reader (an existing draft, a
-           partial/excluded-lines note) rather than just footnote it. */
-        .so-alert {
-            display: flex; gap: 10px; align-items: flex-start;
-            padding: 12px 14px; border-radius: 8px; margin: 0 0 14px 0;
-            font-size: 12px; line-height: 1.5;
-        }
-        .so-alert__icon {
-            flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%;
-            display: flex; align-items: center; justify-content: center;
-            font-size: 12px; color: #fff;
-        }
-        .so-alert__body { flex: 1 1 auto; min-width: 0; }
-        .so-alert__title { font-weight: 700; font-size: 12.5px; color: var(--heading-color); margin-bottom: 3px; }
-        .so-alert__text { color: var(--text-color); }
-        .so-alert__text b { font-weight: 700; }
-        .so-alert__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-
-        .so-alert--warning { background: rgba(253, 126, 20, 0.10); border: 1px solid rgba(253, 126, 20, 0.35); }
-        .so-alert--warning .so-alert__icon { background: var(--so-orange); }
-
-        .so-alert--info { background: rgba(52, 152, 219, 0.08); border: 1px solid rgba(52, 152, 219, 0.25); }
-        .so-alert--info .so-alert__icon { background: var(--so-blue); }
-
-        .so-alert--muted { background: var(--subtle-fg); border: 1px solid var(--border-color); }
-        .so-alert--muted .so-alert__icon { background: var(--so-gray); }
-
-        .so-draft-link {
-            display: inline-flex; align-items: center; gap: 6px;
-            padding: 6px 11px; border-radius: 6px;
-            background: var(--card-bg); border: 1px solid var(--so-orange);
-            color: var(--so-orange) !important; font-weight: 600; font-size: 12px;
-            text-decoration: none !important; transition: background .12s, color .12s;
-        }
-        .so-draft-link:hover { background: var(--so-orange); color: #fff !important; }
-        /* Editable quantity on a draft Pick List row */
-        .so-qty-in {
-            width: 80px; padding: 4px 6px; text-align: right;
-            font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
-            border: 1px solid var(--so-blue); border-radius: 4px;
-            background: var(--card-bg); color: var(--text-color);
-        }
-        .so-qty-in:focus { outline: none; box-shadow: 0 0 0 2px rgba(52,152,219,0.25); }
-
-        /* ── Empty states ────────────────────────────────────────── */
-        .so-empty { padding: 24px 16px; text-align: center; color: var(--text-muted); font-size: 12px; }
-        .so-empty--sm { padding: 12px 0; text-align: left; }
-
-        /* This table genuinely scrolls sideways on a narrow screen (see the
-           768px media query below), but a phone hides its scrollbar until you
-           touch it — with nothing else on screen, a table cut off at the edge
-           just looks broken. This line says outright that there's more to see
-           and which way to find it. Hidden on desktop, where it already fits. */
-        .so-scroll-hint { display: none; }
-
-        /* ── Responsive: tablet ──────────────────────────────────── */
-        @media (max-width: 768px) {
-            /* The header row (title + search/refresh/bulk-pick actions) already
-               wraps as two flex items via .so-card__head's flex-wrap; let the
-               actions themselves wrap too instead of overflowing the card. */
-            .so-card__actions { flex-wrap: wrap; row-gap: 8px; }
-            .so-search input { width: 130px; }
-
-            /* A long Next-Action label ("Create Sales Invoice", "Subcontract PO")
-               inside a table cell should wrap onto a second line rather than
-               force the column — and the table's own .so-scroll — wider than
-               it needs to be. */
-            .so-table td .so-btn {
-                white-space: normal;
-                height: auto;
-                line-height: 1.3;
-                word-break: break-word;
-            }
-
-            .so-scroll-hint {
-                display: flex;
-                align-items: center;
-                gap: 4px;
-                font-size: 10px;
-                font-weight: 700;
-                color: var(--so-blue);
-                padding: 6px 16px;
-                border-bottom: 1px solid var(--border-color);
-                background: var(--subtle-fg);
-            }
-        }
-
-        /* ── Responsive: phone ───────────────────────────────────── */
-        @media (max-width: 480px) {
-            .so-card__actions {
-                flex-direction: column;
-                align-items: stretch;
-                width: 100%;
-            }
-            .so-search { width: 100%; box-sizing: border-box; }
-            .so-search input { width: 100%; }
-
-            /* Chips are normally short enough to stay on one line, but a
-               longer label must still be able to wrap instead of forcing an
-               even wider horizontal scroll on its table. */
-            .so-chip { white-space: normal; font-size: 9px; }
-        }
-    `;
-    document.head.appendChild(style);
+    // No-op. The so-* design system now ships globally via app_include_css
+    // (public/css/so_design_system.css) so BOTH the Sales Order form and the Order Flow
+    // dashboard's Bulk Production expand render the identical so-* markup. Kept as a
+    // harmless no-op for its many existing callers; edit the rules in the .css file.
 }
 
 
 // ================================================================
 //  SECTION 3: STOCK OVERVIEW TABLE
 // ================================================================
+
+// Shield bulk-production action buttons from the Order Flow dashboard's view-only button-stripper. That stripper
+// deletes every .so-btn EXCEPT .so-btn--view (and the refresh button), so tag each action button with
+// .so-btn--view (+ .so-keep, which restores the normal look via CSS). Idempotent; harmless on the form (no
+// stripper there). Called after every render stage so async buttons are protected before the stripper runs.
+function so_bulk_shield(container) {
+    try {
+        container.find('.so-btn:not(.so-btn--view):not(#btn-refresh-stock-table)').addClass('so-btn--view so-keep');
+    } catch (e) { /* no-op */ }
+}
 
 function generate_stock_overview_table(frm, callback) {
     // Called from async command callbacks too, by which time the user may have
@@ -766,6 +295,14 @@ function generate_stock_overview_table(frm, callback) {
     // row. Scraping the DOM at render time would lose the set whenever two
     // renders overlap, which is exactly when it matters.
     frm._so_open_rows = frm._so_open_rows || [];
+
+    // Bulk / make-to-stock order (bulk_order.py): the SAME widget, but production-only — the Pick List /
+    // Delivery / Invoice side is hidden and each row produces the full Required (Full) or just the shortfall
+    // vs current stock (Only Shortfall). An ordinary Sales Order has the flag 0 and is byte-identical below.
+    const IS_BULK = !!frm.doc.custom_is_bulk_order;
+    // The produce mode is stored on the order (custom_bulk_produce_mode: "Full" / "Only Shortfall") so it is
+    // stable across reloads and the Subcontract PO / MR quantities are computed off the same basis every time.
+    const bulk_mode = (IS_BULK && frm.doc.custom_bulk_produce_mode === 'Only Shortfall') ? 'shortfall' : 'full';
 
     inject_so_styles();
 
@@ -807,6 +344,14 @@ function generate_stock_overview_table(frm, callback) {
                             title="Where is every item of this order right now — from not started to delivered">
                         <i class="fa fa-map-signs"></i> Order Status
                     </button>
+                    ${IS_BULK ? `
+                        <span class="so-bulk-mode" title="${esc(__('Full: produce the whole required quantity. Only Shortfall: produce only what you are short of current stock.'))}">
+                            <button class="so-bulk-mode-btn${bulk_mode === 'full' ? ' is-on' : ''}" data-mode="full">
+                                <i class="fa fa-industry"></i> ${__('Full Production')}</button>
+                            <button class="so-bulk-mode-btn${bulk_mode === 'shortfall' ? ' is-on' : ''}" data-mode="shortfall">
+                                <i class="fa fa-balance-scale"></i> ${__('Only Shortfall')}</button>
+                        </span>
+                    ` : ''}
                     <span id="bulk-pick-action-btn"></span>
                 </div>
             </div>
@@ -814,23 +359,24 @@ function generate_stock_overview_table(frm, callback) {
             <div id="so-route-banner"></div>
             <div class="so-scroll-hint"><i class="fa fa-arrows-h"></i> ${__('Scroll sideways to see every column')}</div>
             <div class="so-scroll">
-                <table class="so-table so-table--rows">
+                <table class="so-table so-table--rows${IS_BULK ? ' so-table--bulk' : ''}">
                     <thead>
                         <tr>
                             <th style="width:4%;" title="Serial number">Sl No</th>
                             <th style="width:18%; min-width:190px;">Item</th>
                             <th style="width:7%;">Required</th>
-                            <th style="width:7%;">Delivered</th>
-                            <th style="width:11%;" title="Stock of this row's own item (the finished good being sold) — not its raw material. A BOM item can show 0 here while its raw material is ready for a Subcontract PO; see the RM Ready indicator on the Sales Tracker.">Available Stock (FG)</th>
+                            <th class="so-col-delivered" style="width:7%;">Delivered</th>
+                            <th style="width:11%;" title="${IS_BULK ? esc(__('Free unreserved stock of this item available in the main warehouse')) : esc('Stock of this row\'s own item (the finished good being sold) — not its raw material. A BOM item can show 0 here while its raw material is ready for a Subcontract PO; see the RM Ready indicator on the Sales Tracker.')}">${IS_BULK ? __('Free Stock (FG)') : 'Available Stock (FG)'}</th>
                             <th style="width:13%;" title="Pending Purchase Orders, Embroidery Work Orders and Material Requests">Incoming</th>
-                            <th style="width:9%;">Picked (This SO)</th>
-                            <th style="width:11%;">Picked (Others)</th>
+                            ${IS_BULK ? `<th style="width:9%;" title="Produced stock moved out to stores / warehouses (Material Transfers)">${__('Transferred')}</th>` : ''}
+                            <th class="so-col-pick" style="width:9%;">Picked (This SO)</th>
+                            <th class="so-col-pick" style="width:11%;">Picked (Others)</th>
                             <th style="width:9%;">Status</th>
                             <th style="width:17%; min-width:225px;">Next Action</th>
                         </tr>
                     </thead>
                     <tbody id="stock-tbody">
-                        <tr><td colspan="10" class="so-empty">
+                        <tr><td colspan="${IS_BULK ? 11 : 10}" class="so-empty">
                             <i class="fa fa-spinner fa-spin"></i> Loading Stock Data…
                         </td></tr>
                     </tbody>
@@ -842,11 +388,32 @@ function generate_stock_overview_table(frm, callback) {
     // Wire up refresh button
     container.find('#btn-refresh-stock-table').on('click', () => generate_stock_overview_table(frm));
 
+    // Shield the skeleton's bulk buttons (Order Status, Full/Shortfall) from the dashboard stripper BEFORE it can
+    // run (it runs right after this function returns). The async buttons are shielded again as they render below.
+    if (IS_BULK) so_bulk_shield(container);
+
+    // Bulk produce-mode toggle (Full / Only Shortfall) — persist on the order, then re-render on the new basis.
+    // Locked once production has started (see the post-render lock below).
+    if (IS_BULK) {
+        container.find('.so-bulk-mode-btn').on('click', (e) => {
+            const mode = $(e.currentTarget).data('mode');
+            if (mode === bulk_mode) return;
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.set_produce_mode',
+                args: { sales_order: frm.doc.name, mode: mode }, freeze: true,
+                callback: () => {
+                    frm.doc.custom_bulk_produce_mode = (mode === 'shortfall') ? 'Only Shortfall' : 'Full';
+                    generate_stock_overview_table(frm);
+                }
+            });
+        });
+    }
+
     const items = (frm.doc.items || []).filter(i => i.item_code);
     const tbody = container.find('#stock-tbody');
 
     if (!items.length) {
-        tbody.html('<tr><td colspan="10" class="text-center text-muted" style="padding:20px;">Add Items to See Their Stock Status.</td></tr>');
+        tbody.html(`<tr><td colspan="${IS_BULK ? 11 : 10}" class="text-center text-muted" style="padding:20px;">Add Items to See Their Stock Status.</td></tr>`);
         return;
     }
 
@@ -864,7 +431,7 @@ function generate_stock_overview_table(frm, callback) {
         },
         callback: (r) => {
             if (!r.message) {
-                tbody.html('<tr><td colspan="10" class="text-center text-danger" style="padding:20px;">Error Loading Stock Details.</td></tr>');
+                tbody.html(`<tr><td colspan="${IS_BULK ? 11 : 10}" class="text-center text-danger" style="padding:20px;">Error Loading Stock Details.</td></tr>`);
                 return;
             }
 
@@ -1081,371 +648,442 @@ function generate_stock_overview_table(frm, callback) {
                 let status_html = '';
                 let action_parts = [];
 
-                // A Delivery Note raised straight off the Sales Order does not close the
-                // Pick List, so the line can be delivered while a pick is still open.
-                const stale_qty = flt(d.stale_pick_qty || 0);
-                const stale_pl = ((d.stale_pick_lists || [])[0] || {}).pick_list_name || '';
-                // Stock held by a Pick List belonging to an order that is already
-                // delivered — ERPNext keeps it reserved, so picking here will fail.
-                const stale_blocked = flt(d.stale_blocked_qty || 0);
-
-                if (delivered >= required && required > 0) {
-                    const is_fully_billed = flt(item.billed_amt) >= flt(item.amount) - 0.01;
-                    if (is_fully_billed) {
-                        // Fully delivered and fully billed — nothing left to do on this line.
-                        status_html = so_pill('done', 'check-circle', 'Completed');
+                if (IS_BULK) {
+                    // Production-only: no pick / deliver / invoice. Status is driven by what has actually been
+                    // PRODUCED (FG received against THIS order's own POs — completed_receipt_docs is SO-scoped),
+                    // never by the sales pipeline. Target = the whole Required (Full) or the gap vs current FG
+                    // stock (Only Shortfall); remaining = target − produced − on-order. The source helpers are
+                    // the SO's own, so Subcontract PO / Request RM / buy behave exactly as on an ordinary order.
+                    const produced = (d.completed_receipt_docs || []).reduce((a, r) => a + flt(r.received_qty), 0);
+                    const on_order = flt(d.total_incoming_qty);
+                    // Full: produce the whole Required, less what is already produced / on order. Only Shortfall:
+                    // the gap vs current stock (total_actual_stock already includes any produced FG that landed
+                    // here, so it is NOT subtracted again), less what is on order.
+                    let target, remaining;
+                    if (bulk_mode === 'shortfall') {
+                        target = Math.max(0, required - truly_available_stock);
+                        remaining = Math.max(0, target - on_order);
                     } else {
-                        // Fully delivered but not fully billed.
-                        status_html = so_pill('wait', 'file-text-o', 'SI Pending');
-                        const dn_subms = (d.row_dns || []).filter(x => x.docstatus === 1);
-                        if (dn_subms.length > 0) {
-                            action_parts.push(so_cmd_btn(`so_make_sales_invoice_from_dn('${js_str(pair_key)}')`, 'file-text-o', 'Create Sales Invoice', true));
-                        } else {
-                            action_parts.push(so_cmd_btn(`so_make_sales_invoice('${so_nm}')`, 'file-text-o', 'Create Sales Invoice', true));
-                        }
+                        target = required;
+                        remaining = Math.max(0, required - produced - on_order);
                     }
-                    if (stale_qty > 0 && stale_pl) {
-                        status_html += `<div class="so-micro" style="margin-top:4px;color:var(--so-orange);">
-                            Pick List still open (${stale_qty})</div>`;
-                        action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(stale_pl)}')`, 'external-link', 'Close Pick List', true));
-                    }
+                    const mode_lbl = (bulk_mode === 'shortfall') ? __('Only shortfall') : __('Full production');
 
-                } else if (picked_submitted_undeliv >= (required - delivered)) {
-                    // Fully picked → the next command is either a Delivery Note or a
-                    // direct Sales Invoice with Update Stock — whichever route this
-                    // Sales Order isn't already locked out of (so_route_lock).
-                    // A draft DN/SI already built for this line: the document
-                    // exists and the only thing left is to submit it and
-                    // dispatch. "Create Delivery Note (5)" here is the same
-                    // wrong prompt the tracker used to show — it invites a
-                    // second document for stock the first one already holds
-                    // (which is exactly how DN-26-00035/36 both happened).
-                    // Same wording the tracker's Action Required and the
-                    // Delivery column use, so all three agree.
-                    const row_draft_dn = (d.row_dns || []).find(x => flt(x.docstatus) === 0);
-                    const row_draft_si = (d.row_sis || []).find(x => flt(x.docstatus) === 0);
-                    const pending_doc = row_draft_dn || row_draft_si;
-                    const pending_doctype = row_draft_dn ? 'Delivery Note' : 'Sales Invoice';
-
-                    status_html = so_pill('dn', 'cube', so_dn_si_status_label(d.so_route_lock));
-                    if (pending_doc) {
-                        status_html += `<div class="so-micro" style="margin-top:4px;color:var(--so-orange);font-weight:600;">
-                            <i class="fa fa-truck"></i> ${__('To Be Dispatched')}</div>`;
-                        action_parts.push(so_cmd_btn(
-                            `so_open_doc('${pending_doctype}','${js_str(pending_doc.parent)}')`,
-                            'truck', __('To Be Dispatched'), true));
-                        if (subm_pl) {
-                            action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(subm_pl)}')`, 'external-link', 'Open Pick List'));
-                        }
-                    } else if (subm_pl) {
-                        action_parts.push(so_cmd_btn(
-                            `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
-                            'truck', so_dn_si_action_label(d.so_route_lock, required - delivered), true));
-                        action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(subm_pl)}')`, 'external-link', 'Open Pick List'));
-                    } else {
-                        action_parts.push(`<span class="so-action__note">Proceed from Pick List</span>`);
-                    }
-
-                } else if (picked_draft_so > 0) {
-                    // Draft pick list exists → submit it.
-                    status_html = so_pill('draft', 'clock-o', 'Awaiting Pick');
-                    if (draft_pl) {
-                        // Every draft of THIS line, not only the first — a line with two drafts (10 + 4)
-                        // submitted only 10 while the cell said 14 In Draft.
-                        const line_drafts = [...new Set(picks.filter(p => flt(p.docstatus) === 0).map(p => p.pick_list_name))];
-                        const line_label = d.line_name ? `${__('Line')} ${item.idx}` : '';
-                        action_parts.push(so_cmd_btn(`so_confirm_submit_pick_list('${js_str(line_drafts.join(','))}','${js_str(line_label)}')`, 'check',
-                            line_drafts.length > 1 ? `Submit ${line_drafts.length} Pick Lists` : 'Submit Pick List', true));
-                        action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(draft_pl)}')`, 'external-link', 'Open Pick List'));
-                    }
-
-                    if (can_fulfill_qty > 0 && needed_stock_qty > 0) {
-                        const line_unpicked = item.qty - (item.delivered_qty || 0);
-                        const line_pick_qty = Math.min(can_fulfill_qty, line_unpicked);
-                        if (line_pick_qty > 0) {
-                            status_html += `<div class="so-micro" style="margin-top:4px;">+${flt(line_pick_qty)} More Available</div>`;
-                            if (submitted) {
-                                const bd = _build_pick_btn_data(item, line_pick_qty, frm, d);
-                                action_parts.push(`<button class="so-btn" onclick="create_pick_list_for_item(${bd})"><i class="fa fa-plus"></i> Pick ${flt(line_pick_qty)} more</button>`);
+                    if (remaining > 0.001) {
+                        const sf = so_shortfall_actions(d, so_nm, ic_arg, pair_key, remaining, submitted, true);
+                        if (d.is_bom_item) {
+                            // A BOM item is MADE via a Subcontract PO, which needs its raw material physically in
+                            // stock first — so its status advances through the RM procurement stages (same as the
+                            // Sales Order's own produce flow), never a flat "To Produce".
+                            if (so_rm_physically_in_stock(d, remaining)) {
+                                status_html = so_pill('ready', 'check', `${__('Ready — Subcontract PO')} (${flt(remaining)})`);
+                            } else if (sf.rm_blocks_this) {
+                                status_html = so_pill('blocked', 'flask', __('RM Needed'));   // short & not requested yet
+                            } else {
+                                status_html = so_pill('wait', 'clock-o', __('RM requested — waiting for stock'));
                             }
+                        } else {
+                            status_html = so_pill('draft', 'clock-o', `${__('To Produce')} (${flt(remaining)})`);
                         }
-                    }
-                    if (needed_stock_qty > 0 && shortage_qty > 0) {
-                        // Submitting the Pick List and sourcing the balance are two
-                        // independent jobs, not alternatives — this line is short
-                        // whether or not that draft gets submitted. Stating the
-                        // shortfall without offering its own next step (Material
-                        // Request / Purchase Order / Order from MR) left the only
-                        // actionable thing here as "Submit Pick List", with no way
-                        // to act on the rest. '' keeps so_build_action_html from
-                        // pairing the two groups as an "or".
-                        const sf = so_shortfall_actions(d, so_nm, ic_arg, pair_key, shortage_qty, submitted, false);
-                        action_parts.push('');
-                        action_parts.push(so_shortfall(shortage_qty, sf.rm_blocks_this ? 0 : d.total_incoming_qty));
                         if (sf.status_note) status_html += sf.status_note;
                         sf.buttons.forEach(b => action_parts.push(b));
-                    }
-                    // A submitted Pick List can cover only PART of what's still
-                    // required (picked_submitted_undeliv not reaching required -
-                    // delivered up in the "fully picked" branch above) — but
-                    // whatever it DOES cover is real, reserved stock sitting
-                    // ready to ship right now. That must never be dropped just
-                    // because the rest of the line still needs picking/sourcing —
-                    // shipping what's ready and covering the remainder are two
-                    // independent actions, not alternatives to choose between
-                    // (the trailing '' entry keeps so_build_action_html from
-                    // pairing this with whatever action follows it as an "or").
-                    if (picked_submitted_undeliv > 0 && subm_pl) {
-                        status_html = `<div class="so-micro" style="margin-bottom:4px;color:var(--so-green);font-weight:600;">
-                            <i class="fa fa-check-circle"></i> ${flt(picked_submitted_undeliv)} Already Picked — Ready to Ship</div>` + status_html;
-                        action_parts.unshift(so_cmd_btn(
-                            `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
-                            'truck', so_dn_si_action_label(d.so_route_lock, picked_submitted_undeliv), true), '');
-                    }
-
-                } else if (needed_stock_qty > 0) {
-                    // Still needs picking
-                    if (truly_available_stock > 0) {
-                        const line_unpicked = item.qty - (item.delivered_qty || 0);
-                        const line_pick_qty = Math.min(can_fulfill_qty, line_unpicked);
-
-                        status_html = (truly_available_stock < needed_stock_qty)
-                            ? so_pill('partial', 'adjust', 'Partial Stock')
-                            : so_pill('ready', 'check', 'Ready to Pick');
-
-                        if (line_pick_qty > 0) {
-                            if (submitted) {
-                                if (stale_blocked > 0) {
-                                    // ERPNext will refuse to allocate: a stale Pick List still
-                                    // reserves this stock. Offer the repair, not a doomed Pick.
-                                    action_parts.push(so_cmd_btn(`so_fix_stale_pick_lists('${ic_arg}')`,
-                                        'wrench', 'Fix Stale Pick Lists', true));
-                                    action_parts.push(`<span class="so-action__note">${flt(stale_blocked)} Held by a Closed Order</span>`);
-                                } else {
-                                    const bd = _build_pick_btn_data(item, line_pick_qty, frm, d);
-                                    action_parts.push(`<button class="so-btn so-btn--primary" onclick="create_pick_list_for_item(${bd})"><i class="fa fa-hand-paper-o"></i> Pick ${flt(line_pick_qty)}</button>`);
-                                }
-                            } else {
-                                action_parts.push(`<span class="so-action__note">Submit the SO to Enable Picking</span>`);
-                            }
-                        } else {
-                            action_parts.push(`<span class="so-action__note">Line Fulfilled / Planned</span>`);
-                        }
-                        if (shortage_qty > 0) {
-                            action_parts.push(so_shortfall(shortage_qty, d.total_incoming_qty));
-                            // Same reasoning as the "no stock at all" branch below: never
-                            // offer to buy qty an existing incoming PO already covers.
-                            const uncovered_by_incoming = Math.max(0, flt(shortage_qty) - flt(d.total_incoming_qty));
-                            if (uncovered_by_incoming > 0.01 && submitted) {
-                                action_parts.push(so_buy_btn(d, so_nm, ic_arg, uncovered_by_incoming, undefined, pair_key));
-                            }
-                        }
-
+                    } else if (on_order > 0.001) {
+                        status_html = so_pill('wait', 'cog', __('In Production'));
+                        action_parts.push(so_cmd_btn(`show_details_modal('${js_str(pair_key)}','incoming_docs')`, 'eye', __('Track Incoming'), true));
+                    } else if (target <= 0.001) {
+                        status_html = so_pill('done', 'check-circle', __('In stock — nothing to produce'));
                     } else {
-                        // No stock at all
-                        if (picked_for_others > 0 || draft_for_others > 0) {
-                            // Name the quantity that is actually stuck. A bare
-                            // "Allocation Conflict" reads as if the whole line
-                            // is blocked, which is confusing on a line that has
-                            // already part-shipped — it sat next to "16
-                            // Delivered — Needs Invoice" and looked like a
-                            // contradiction, when only the REMAINING qty is
-                            // held up. What is blocked is needed_stock_qty, not
-                            // the ordered qty.
-                            // Kept short: this column is narrow and the long
-                            // form wrapped to three lines. "Short" matches the
-                            // Shortfall language used elsewhere on this page;
-                            // the full sentence lives in the tooltip.
-                            status_html = so_pill('blocked', 'lock',
-                                `${flt(needed_stock_qty)} Short (Reserved)`,
-                                'This line still needs ' + flt(needed_stock_qty) + ', but every unit on the shelf is '
-                                + 'already picked or reserved for other Sales Orders. Anything already delivered or '
-                                + 'picked for this order is unaffected — only the remaining quantity is waiting.');
-                            action_parts.push(so_cmd_btn(`show_picked_others_details_modal('${js_str(pair_key)}')`, 'eye', 'View', true));
-                            if (submitted) action_parts.push(so_buy_btn(d, so_nm, ic_arg, needed_stock_qty, undefined, pair_key));
+                        status_html = so_pill('done', 'check-circle', __('Produced'));
+                    }
+                    // Placeholder filled from get_transfer_status (only what was PRODUCED for this order and not yet
+                    // transferred — never general available stock).
+                    if (submitted) {
+                        const init_btn = (produced > 0.001 && truly_available_stock > 0.001)
+                            ? so_cmd_btn(`so_bulk_transfer_item('${so_nm}','${ic_arg}')`, 'exchange', __('Transfer Produced'), true)
+                            : '';
+                        action_parts.push(`<div class="so-bulk-row-tx" data-item="${esc(item.item_code)}">${init_btn}</div>`);
+                    }
+                    status_html += `<div class="so-micro" style="margin-top:4px;color:var(--so-info);">${mode_lbl}`
+                        + `${produced > 0.001 ? ` · ${__('produced')} ${flt(produced)}` : (remaining > 0.001 ? ` · ${__('produce')} ${flt(remaining)}` : '')}</div>`;
+                } else {
+
+                    // A Delivery Note raised straight off the Sales Order does not close the
+                    // Pick List, so the line can be delivered while a pick is still open.
+                    const stale_qty = flt(d.stale_pick_qty || 0);
+                    const stale_pl = ((d.stale_pick_lists || [])[0] || {}).pick_list_name || '';
+                    // Stock held by a Pick List belonging to an order that is already
+                    // delivered — ERPNext keeps it reserved, so picking here will fail.
+                    const stale_blocked = flt(d.stale_blocked_qty || 0);
+
+                    if (delivered >= required && required > 0) {
+                        const is_fully_billed = flt(item.billed_amt) >= flt(item.amount) - 0.01;
+                        if (is_fully_billed) {
+                            // Fully delivered and fully billed — nothing left to do on this line.
+                            status_html = so_pill('done', 'check-circle', 'Completed');
                         } else {
-                            const has_incoming = (flt(d.total_incoming_qty) > 0
-                                || flt(d.total_incoming_po_count) > 0
-                                || flt(d.total_incoming_ewo_count) > 0);
-                            const mr_open = flt(d.total_mr_pending_qty || 0);
+                            // Fully delivered but not fully billed.
+                            status_html = so_pill('wait', 'file-text-o', 'SI Pending');
+                            const dn_subms = (d.row_dns || []).filter(x => x.docstatus === 1);
+                            if (dn_subms.length > 0) {
+                                action_parts.push(so_cmd_btn(`so_make_sales_invoice_from_dn('${js_str(pair_key)}')`, 'file-text-o', 'Create Sales Invoice', true));
+                            } else {
+                                action_parts.push(so_cmd_btn(`so_make_sales_invoice('${so_nm}')`, 'file-text-o', 'Create Sales Invoice', true));
+                            }
+                        }
+                        if (stale_qty > 0 && stale_pl) {
+                            status_html += `<div class="so-micro" style="margin-top:4px;color:var(--so-orange);">
+                            Pick List still open (${stale_qty})</div>`;
+                            action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(stale_pl)}')`, 'external-link', 'Close Pick List', true));
+                        }
 
-                            // Driven by the server's own rm_shortfall_exists (which already
-                            // nets out RM still outstanding at a jobber, not just physical
-                            // Bin stock) rather than has_incoming — "Incoming" can come from
-                            // something entirely unrelated to this FG's own raw material need
-                            // (an Embroidery Work Order, a different batch already in transit,
-                            // or — the case that prompted this — stock that WAS fully received
-                            // for this order and has since been used/diverted elsewhere), so a
-                            // real RM shortfall for whatever THIS shortfall still needs to
-                            // produce must keep showing, and driving the pill/action shown,
-                            // even while something unrelated happens to be en route too.
-                            const rm_shortfall_exists = !!(d.rm_procurement_status && d.rm_procurement_status.rm_shortfall_exists);
-                            const rm_blocks_this = d.is_bom_item && rm_shortfall_exists;
+                    } else if (picked_submitted_undeliv >= (required - delivered)) {
+                        // Fully picked → the next command is either a Delivery Note or a
+                        // direct Sales Invoice with Update Stock — whichever route this
+                        // Sales Order isn't already locked out of (so_route_lock).
+                        // A draft DN/SI already built for this line: the document
+                        // exists and the only thing left is to submit it and
+                        // dispatch. "Create Delivery Note (5)" here is the same
+                        // wrong prompt the tracker used to show — it invites a
+                        // second document for stock the first one already holds
+                        // (which is exactly how DN-26-00035/36 both happened).
+                        // Same wording the tracker's Action Required and the
+                        // Delivery column use, so all three agree.
+                        const row_draft_dn = (d.row_dns || []).find(x => flt(x.docstatus) === 0);
+                        const row_draft_si = (d.row_sis || []).find(x => flt(x.docstatus) === 0);
+                        const pending_doc = row_draft_dn || row_draft_si;
+                        const pending_doctype = row_draft_dn ? 'Delivery Note' : 'Sales Invoice';
 
-                            status_html = (has_incoming && !rm_blocks_this)
-                                ? so_pill('wait', 'truck', 'Awaiting Stock')
-                                : rm_blocks_this
-                                    ? so_pill('blocked', 'flask', 'RM Needed')
-                                    : (mr_open > 0
-                                        ? so_pill('planned', 'file-text-o', 'Requested')
-                                        : so_pill('blocked', 'exclamation-triangle', 'Out of Stock'));
-                            // The RM block itself is surfaced here through
-                            // so_shortfall_actions' own status_note (appended below), which
-                            // names the short materials — the same note the draft-Pick-List
-                            // branch shows, so "why is there no PO button" reads identically
-                            // whichever branch a line happens to be in.
-                            // Incoming is only a real answer to THIS shortfall for a plain
-                            // (non-BOM) item — for an RM-blocked BOM item, whatever's
-                            // "Incoming" is unrelated (an EWO, a different batch), so it must
-                            // never read as if it already covers this shortfall.
-                            action_parts.push(so_shortfall(needed_stock_qty, rm_blocks_this ? 0 : d.total_incoming_qty));
+                        status_html = so_pill('dn', 'cube', so_dn_si_status_label(d.so_route_lock));
+                        if (pending_doc) {
+                            status_html += `<div class="so-micro" style="margin-top:4px;color:var(--so-orange);font-weight:600;">
+                            <i class="fa fa-truck"></i> ${__('To Be Dispatched')}</div>`;
+                            action_parts.push(so_cmd_btn(
+                                `so_open_doc('${pending_doctype}','${js_str(pending_doc.parent)}')`,
+                                'truck', __('To Be Dispatched'), true));
+                            if (subm_pl) {
+                                action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(subm_pl)}')`, 'external-link', 'Open Pick List'));
+                            }
+                        } else if (subm_pl) {
+                            action_parts.push(so_cmd_btn(
+                                `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
+                                'truck', so_dn_si_action_label(d.so_route_lock, required - delivered), true));
+                            action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(subm_pl)}')`, 'external-link', 'Open Pick List'));
+                        } else {
+                            action_parts.push(`<span class="so-action__note">Proceed from Pick List</span>`);
+                        }
 
-                            // Which next step this shortfall actually calls for —
-                            // RM pipeline / track incoming / order against an existing
-                            // MR / buy it — lives in so_shortfall_actions, shared with
-                            // the draft-Pick-List branch above so the two can never
-                            // again offer different actions for the same situation.
-                            const sf = so_shortfall_actions(d, so_nm, ic_arg, pair_key, needed_stock_qty, submitted, true);
+                    } else if (picked_draft_so > 0) {
+                        // Draft pick list exists → submit it.
+                        status_html = so_pill('draft', 'clock-o', 'Awaiting Pick');
+                        if (draft_pl) {
+                            // Every draft of THIS line, not only the first — a line with two drafts (10 + 4)
+                            // submitted only 10 while the cell said 14 In Draft.
+                            const line_drafts = [...new Set(picks.filter(p => flt(p.docstatus) === 0).map(p => p.pick_list_name))];
+                            const line_label = d.line_name ? `${__('Line')} ${item.idx}` : '';
+                            action_parts.push(so_cmd_btn(`so_confirm_submit_pick_list('${js_str(line_drafts.join(','))}','${js_str(line_label)}')`, 'check',
+                                line_drafts.length > 1 ? `Submit ${line_drafts.length} Pick Lists` : 'Submit Pick List', true));
+                            action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(draft_pl)}')`, 'external-link', 'Open Pick List'));
+                        }
+
+                        if (can_fulfill_qty > 0 && needed_stock_qty > 0) {
+                            const line_unpicked = item.qty - (item.delivered_qty || 0);
+                            const line_pick_qty = Math.min(can_fulfill_qty, line_unpicked);
+                            if (line_pick_qty > 0) {
+                                status_html += `<div class="so-micro" style="margin-top:4px;">+${flt(line_pick_qty)} More Available</div>`;
+                                if (submitted) {
+                                    const bd = _build_pick_btn_data(item, line_pick_qty, frm, d);
+                                    action_parts.push(`<button class="so-btn" onclick="create_pick_list_for_item(${bd})"><i class="fa fa-plus"></i> Pick ${flt(line_pick_qty)} more</button>`);
+                                }
+                            }
+                        }
+                        if (needed_stock_qty > 0 && shortage_qty > 0) {
+                            // Submitting the Pick List and sourcing the balance are two
+                            // independent jobs, not alternatives — this line is short
+                            // whether or not that draft gets submitted. Stating the
+                            // shortfall without offering its own next step (Material
+                            // Request / Purchase Order / Order from MR) left the only
+                            // actionable thing here as "Submit Pick List", with no way
+                            // to act on the rest. '' keeps so_build_action_html from
+                            // pairing the two groups as an "or".
+                            const sf = so_shortfall_actions(d, so_nm, ic_arg, pair_key, shortage_qty, submitted, false);
+                            action_parts.push('');
+                            action_parts.push(so_shortfall(shortage_qty, sf.rm_blocks_this ? 0 : d.total_incoming_qty));
                             if (sf.status_note) status_html += sf.status_note;
                             sf.buttons.forEach(b => action_parts.push(b));
                         }
-                    }
-
-                    // A submitted Pick List can cover only PART of what's still
-                    // required — picked_submitted_undeliv not reaching required -
-                    // delivered up in the "fully picked" branch above falls
-                    // through to here instead, but whatever it DOES cover is
-                    // real, reserved stock sitting ready to ship right now. That
-                    // must never be dropped just because the REST of the line
-                    // still shows "Out of Stock"/needs procuring — shipping
-                    // what's ready and sourcing the remainder are independent
-                    // actions, not alternatives (the trailing '' keeps
-                    // so_build_action_html from pairing this with the shortfall's
-                    // own action as an "or").
-                    if (picked_submitted_undeliv > 0 && subm_pl) {
-                        status_html = `<div class="so-micro" style="margin-bottom:4px;color:var(--so-green);font-weight:600;">
+                        // A submitted Pick List can cover only PART of what's still
+                        // required (picked_submitted_undeliv not reaching required -
+                        // delivered up in the "fully picked" branch above) — but
+                        // whatever it DOES cover is real, reserved stock sitting
+                        // ready to ship right now. That must never be dropped just
+                        // because the rest of the line still needs picking/sourcing —
+                        // shipping what's ready and covering the remainder are two
+                        // independent actions, not alternatives to choose between
+                        // (the trailing '' entry keeps so_build_action_html from
+                        // pairing this with whatever action follows it as an "or").
+                        if (picked_submitted_undeliv > 0 && subm_pl) {
+                            status_html = `<div class="so-micro" style="margin-bottom:4px;color:var(--so-green);font-weight:600;">
                             <i class="fa fa-check-circle"></i> ${flt(picked_submitted_undeliv)} Already Picked — Ready to Ship</div>` + status_html;
-                        action_parts.unshift(so_cmd_btn(
-                            `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
-                            'truck', so_dn_si_action_label(d.so_route_lock, picked_submitted_undeliv), true), '');
-                    }
-
-                } else {
-                    // Fully planned → open the pick list that covers it.
-                    status_html = so_pill('planned', 'star', 'Fully Planned');
-                    const pl = subm_pl || draft_pl;
-                    const emb_ewo = (d.incoming_stock || []).find(x => x.is_so_direct);
-                    if (!pl && at_embroidery > 0 && emb_ewo) {
-                        // Covered only because the rest is out being
-                        // embroidered — there is no Pick List to open yet.
-                        status_html = so_pill('wait', 'magic', 'At Embroidery');
-                        action_parts.push(so_cmd_btn(`so_show_embroidery_history('${so_nm}','${ic_arg}')`,
-                            'external-link', 'Track Embroidery', true));
-                    } else if (pl) {
-                        action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(pl)}')`, 'external-link', 'Open Pick List', true));
-                        if (subm_pl) {
-                            action_parts.push(so_cmd_btn(
+                            action_parts.unshift(so_cmd_btn(
                                 `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
-                                'truck', so_dn_si_action_label(d.so_route_lock, picked_submitted_undeliv)));
+                                'truck', so_dn_si_action_label(d.so_route_lock, picked_submitted_undeliv), true), '');
                         }
+
+                    } else if (needed_stock_qty > 0) {
+                        // Still needs picking
+                        if (truly_available_stock > 0) {
+                            const line_unpicked = item.qty - (item.delivered_qty || 0);
+                            const line_pick_qty = Math.min(can_fulfill_qty, line_unpicked);
+
+                            status_html = (truly_available_stock < needed_stock_qty)
+                                ? so_pill('partial', 'adjust', 'Partial Stock')
+                                : so_pill('ready', 'check', 'Ready to Pick');
+
+                            if (line_pick_qty > 0) {
+                                if (submitted) {
+                                    if (stale_blocked > 0) {
+                                        // ERPNext will refuse to allocate: a stale Pick List still
+                                        // reserves this stock. Offer the repair, not a doomed Pick.
+                                        action_parts.push(so_cmd_btn(`so_fix_stale_pick_lists('${ic_arg}')`,
+                                            'wrench', 'Fix Stale Pick Lists', true));
+                                        action_parts.push(`<span class="so-action__note">${flt(stale_blocked)} Held by a Closed Order</span>`);
+                                    } else {
+                                        const bd = _build_pick_btn_data(item, line_pick_qty, frm, d);
+                                        action_parts.push(`<button class="so-btn so-btn--primary" onclick="create_pick_list_for_item(${bd})"><i class="fa fa-hand-paper-o"></i> Pick ${flt(line_pick_qty)}</button>`);
+                                    }
+                                } else {
+                                    action_parts.push(`<span class="so-action__note">Submit the SO to Enable Picking</span>`);
+                                }
+                            } else {
+                                action_parts.push(`<span class="so-action__note">Line Fulfilled / Planned</span>`);
+                            }
+                            if (shortage_qty > 0) {
+                                action_parts.push(so_shortfall(shortage_qty, d.total_incoming_qty));
+                                // Same reasoning as the "no stock at all" branch below: never
+                                // offer to buy qty an existing incoming PO already covers.
+                                const uncovered_by_incoming = Math.max(0, flt(shortage_qty) - flt(d.total_incoming_qty));
+                                if (uncovered_by_incoming > 0.01 && submitted) {
+                                    action_parts.push(so_buy_btn(d, so_nm, ic_arg, uncovered_by_incoming, undefined, pair_key));
+                                }
+                            }
+
+                        } else {
+                            // No stock at all
+                            if (picked_for_others > 0 || draft_for_others > 0) {
+                                // Name the quantity that is actually stuck. A bare
+                                // "Allocation Conflict" reads as if the whole line
+                                // is blocked, which is confusing on a line that has
+                                // already part-shipped — it sat next to "16
+                                // Delivered — Needs Invoice" and looked like a
+                                // contradiction, when only the REMAINING qty is
+                                // held up. What is blocked is needed_stock_qty, not
+                                // the ordered qty.
+                                // Kept short: this column is narrow and the long
+                                // form wrapped to three lines. "Short" matches the
+                                // Shortfall language used elsewhere on this page;
+                                // the full sentence lives in the tooltip.
+                                status_html = so_pill('blocked', 'lock',
+                                    `${flt(needed_stock_qty)} Short (Reserved)`,
+                                    'This line still needs ' + flt(needed_stock_qty) + ', but every unit on the shelf is '
+                                    + 'already picked or reserved for other Sales Orders. Anything already delivered or '
+                                    + 'picked for this order is unaffected — only the remaining quantity is waiting.');
+                                action_parts.push(so_cmd_btn(`show_picked_others_details_modal('${js_str(pair_key)}')`, 'eye', 'View', true));
+                                if (submitted) action_parts.push(so_buy_btn(d, so_nm, ic_arg, needed_stock_qty, undefined, pair_key));
+                            } else {
+                                const has_incoming = (flt(d.total_incoming_qty) > 0
+                                    || flt(d.total_incoming_po_count) > 0
+                                    || flt(d.total_incoming_ewo_count) > 0);
+                                const mr_open = flt(d.total_mr_pending_qty || 0);
+
+                                // Driven by the server's own rm_shortfall_exists (which already
+                                // nets out RM still outstanding at a jobber, not just physical
+                                // Bin stock) rather than has_incoming — "Incoming" can come from
+                                // something entirely unrelated to this FG's own raw material need
+                                // (an Embroidery Work Order, a different batch already in transit,
+                                // or — the case that prompted this — stock that WAS fully received
+                                // for this order and has since been used/diverted elsewhere), so a
+                                // real RM shortfall for whatever THIS shortfall still needs to
+                                // produce must keep showing, and driving the pill/action shown,
+                                // even while something unrelated happens to be en route too.
+                                const rm_shortfall_exists = !!(d.rm_procurement_status && d.rm_procurement_status.rm_shortfall_exists);
+                                const rm_blocks_this = d.is_bom_item && rm_shortfall_exists;
+
+                                status_html = (has_incoming && !rm_blocks_this)
+                                    ? so_pill('wait', 'truck', 'Awaiting Stock')
+                                    : rm_blocks_this
+                                        ? so_pill('blocked', 'flask', 'RM Needed')
+                                        : (mr_open > 0
+                                            ? so_pill('planned', 'file-text-o', 'Requested')
+                                            : so_pill('blocked', 'exclamation-triangle', 'Out of Stock'));
+                                // The RM block itself is surfaced here through
+                                // so_shortfall_actions' own status_note (appended below), which
+                                // names the short materials — the same note the draft-Pick-List
+                                // branch shows, so "why is there no PO button" reads identically
+                                // whichever branch a line happens to be in.
+                                // Incoming is only a real answer to THIS shortfall for a plain
+                                // (non-BOM) item — for an RM-blocked BOM item, whatever's
+                                // "Incoming" is unrelated (an EWO, a different batch), so it must
+                                // never read as if it already covers this shortfall.
+                                action_parts.push(so_shortfall(needed_stock_qty, rm_blocks_this ? 0 : d.total_incoming_qty));
+
+                                // Which next step this shortfall actually calls for —
+                                // RM pipeline / track incoming / order against an existing
+                                // MR / buy it — lives in so_shortfall_actions, shared with
+                                // the draft-Pick-List branch above so the two can never
+                                // again offer different actions for the same situation.
+                                const sf = so_shortfall_actions(d, so_nm, ic_arg, pair_key, needed_stock_qty, submitted, true);
+                                if (sf.status_note) status_html += sf.status_note;
+                                sf.buttons.forEach(b => action_parts.push(b));
+                            }
+                        }
+
+                        // A submitted Pick List can cover only PART of what's still
+                        // required — picked_submitted_undeliv not reaching required -
+                        // delivered up in the "fully picked" branch above falls
+                        // through to here instead, but whatever it DOES cover is
+                        // real, reserved stock sitting ready to ship right now. That
+                        // must never be dropped just because the REST of the line
+                        // still shows "Out of Stock"/needs procuring — shipping
+                        // what's ready and sourcing the remainder are independent
+                        // actions, not alternatives (the trailing '' keeps
+                        // so_build_action_html from pairing this with the shortfall's
+                        // own action as an "or").
+                        if (picked_submitted_undeliv > 0 && subm_pl) {
+                            status_html = `<div class="so-micro" style="margin-bottom:4px;color:var(--so-green);font-weight:600;">
+                            <i class="fa fa-check-circle"></i> ${flt(picked_submitted_undeliv)} Already Picked — Ready to Ship</div>` + status_html;
+                            action_parts.unshift(so_cmd_btn(
+                                `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
+                                'truck', so_dn_si_action_label(d.so_route_lock, picked_submitted_undeliv), true), '');
+                        }
+
                     } else {
-                        action_parts.push(`<span class="so-action__note">Proceed from Pick List</span>`);
+                        // Fully planned → open the pick list that covers it.
+                        status_html = so_pill('planned', 'star', 'Fully Planned');
+                        const pl = subm_pl || draft_pl;
+                        const emb_ewo = (d.incoming_stock || []).find(x => x.is_so_direct);
+                        if (!pl && at_embroidery > 0 && emb_ewo) {
+                            // Covered only because the rest is out being
+                            // embroidered — there is no Pick List to open yet.
+                            status_html = so_pill('wait', 'magic', 'At Embroidery');
+                            action_parts.push(so_cmd_btn(`so_show_embroidery_history('${so_nm}','${ic_arg}')`,
+                                'external-link', 'Track Embroidery', true));
+                        } else if (pl) {
+                            action_parts.push(so_cmd_btn(`so_open_doc('Pick List','${js_str(pl)}')`, 'external-link', 'Open Pick List', true));
+                            if (subm_pl) {
+                                action_parts.push(so_cmd_btn(
+                                    `so_prompt_dn_or_si('${so_nm}','${js_str(item.name)}','${ic_arg}','${js_str(subm_pl)}',${flt(picked_submitted_undeliv)},'${d.so_route_lock || ''}','${js_str(pair_key)}')`,
+                                    'truck', so_dn_si_action_label(d.so_route_lock, picked_submitted_undeliv)));
+                            }
+                        } else {
+                            action_parts.push(`<span class="so-action__note">Proceed from Pick List</span>`);
+                        }
                     }
-                }
 
-                // A line delivered in more than one batch bills in more than
-                // one batch too — the branch above only owns billing once
-                // the WHOLE line has shipped (delivered >= required), with
-                // its own more precise DN-linked check. Every other branch
-                // above decides what to do with the REMAINING qty only, with
-                // no idea whether whatever's ALREADY out the door has been
-                // invoiced yet. A line 100-of-500 delivered must show "needs
-                // invoicing" for that 100 right now, not wait for the other
-                // 400 to ship first — so this runs independently of
-                // whichever branch fired, and is skipped entirely once the
-                // line is fully delivered (that case owns itself above).
-                if (delivered > 0 && delivered < required && flt(item.rate) > 0) {
-                    const unbilled_delivered_qty = Math.max(0, flt(delivered) - (flt(item.billed_amt) / flt(item.rate)));
-                    if (unbilled_delivered_qty > 0.01) {
-                        status_html = `<div class="so-micro" style="margin-bottom:4px;color:var(--so-info);font-weight:600;">
+                    // A line delivered in more than one batch bills in more than
+                    // one batch too — the branch above only owns billing once
+                    // the WHOLE line has shipped (delivered >= required), with
+                    // its own more precise DN-linked check. Every other branch
+                    // above decides what to do with the REMAINING qty only, with
+                    // no idea whether whatever's ALREADY out the door has been
+                    // invoiced yet. A line 100-of-500 delivered must show "needs
+                    // invoicing" for that 100 right now, not wait for the other
+                    // 400 to ship first — so this runs independently of
+                    // whichever branch fired, and is skipped entirely once the
+                    // line is fully delivered (that case owns itself above).
+                    if (delivered > 0 && delivered < required && flt(item.rate) > 0) {
+                        const unbilled_delivered_qty = Math.max(0, flt(delivered) - (flt(item.billed_amt) / flt(item.rate)));
+                        if (unbilled_delivered_qty > 0.01) {
+                            status_html = `<div class="so-micro" style="margin-bottom:4px;color:var(--so-info);font-weight:600;">
                             <i class="fa fa-file-text-o"></i> ${flt(unbilled_delivered_qty)} Delivered — Needs Invoice</div>` + status_html;
-                        const dn_subms = (d.row_dns || []).filter(x => x.docstatus === 1);
-                        action_parts.unshift(dn_subms.length
-                            ? so_cmd_btn(`so_make_sales_invoice_from_dn('${js_str(pair_key)}')`, 'file-text-o', `Create Sales Invoice (${flt(unbilled_delivered_qty)})`, true)
-                            : so_cmd_btn(`so_make_sales_invoice('${so_nm}')`, 'file-text-o', `Create Sales Invoice (${flt(unbilled_delivered_qty)})`, true), '');
+                            const dn_subms = (d.row_dns || []).filter(x => x.docstatus === 1);
+                            action_parts.unshift(dn_subms.length
+                                ? so_cmd_btn(`so_make_sales_invoice_from_dn('${js_str(pair_key)}')`, 'file-text-o', `Create Sales Invoice (${flt(unbilled_delivered_qty)})`, true)
+                                : so_cmd_btn(`so_make_sales_invoice('${so_nm}')`, 'file-text-o', `Create Sales Invoice (${flt(unbilled_delivered_qty)})`, true), '');
+                        }
                     }
-                }
 
-                // Embroidery trips of this item — shown while out AND after
-                // they come back; click for the history and the Receive action.
-                const emb_hist = d.embroidery_history || [];
-                if (emb_hist.length) {
-                    const sent = emb_hist.reduce((a, t) => a + flt(t.sent), 0);
-                    const back = emb_hist.reduce((a, t) => a + flt(t.received), 0);
-                    const out = Math.max(0, sent - back);
-                    status_html += `<div style="margin-top:4px;">
+                    // Embroidery trips of this item — shown while out AND after
+                    // they come back; click for the history and the Receive action.
+                    const emb_hist = d.embroidery_history || [];
+                    if (emb_hist.length) {
+                        const sent = emb_hist.reduce((a, t) => a + flt(t.sent), 0);
+                        const back = emb_hist.reduce((a, t) => a + flt(t.received), 0);
+                        const out = Math.max(0, sent - back);
+                        status_html += `<div style="margin-top:4px;">
                         <a href="#" onclick="so_show_embroidery_history('${so_nm}','${ic_arg}'); return false;"
                            class="so-chip" style="background:${out > 0.001 ? '#f3e8ff' : '#dcfce7'}; color:${out > 0.001 ? '#6b21a8' : '#166534'}; font-weight:600; text-decoration:none; white-space:normal; max-width:none; overflow:visible; text-overflow:clip; line-height:1.3; display:inline-block;"
                            title="${esc(__('Embroidery history — click to see every trip and receive what is still out'))}">
                            <i class="fa fa-${out > 0.001 ? 'magic' : 'check'}"></i>
                            ${out > 0.001 ? `${__('Embroidery')}: ${flt(out)} ${__('at jobber')}` : `${__('Embroidery')}: ${flt(sent)} ${__('sent · all back')}`}
                         </a></div>`;
-                }
+                    }
 
-                // Returned goods — a plain count shown in the Next Action cell (not an action): this
-                // item was delivered and then came back on a Sales Return / Credit Note, so there is
-                // nothing to do, but the row is clearly flagged as the returned one with its qty and the
-                // Sales Return document (user, 04-12-2026).
-                if (flt(d.returned_qty) > 0.001) {
-                    const rdocs = (d.return_docs || []).map(n => `<a href="/app/delivery-note/${encodeURIComponent(n)}" target="_blank" title="Sales Return: ${esc(n)}"><b>${esc(n.substring(n.lastIndexOf('-') + 1))}</b></a>`).join(', ');
-                    action_parts.push(`<div class="so-micro" style="color:var(--so-orange);font-weight:600;" title="Delivered then returned by the customer (Sales Return / Credit Note) — no action needed"><i class="fa fa-undo"></i> ${flt(d.returned_qty)} returned${rdocs ? ` · SR ${rdocs}` : ''}</div>`);
-                }
+                    // Returned goods — a plain count shown in the Next Action cell (not an action): this
+                    // item was delivered and then came back on a Sales Return / Credit Note, so there is
+                    // nothing to do, but the row is clearly flagged as the returned one with its qty and the
+                    // Sales Return document (user, 04-12-2026).
+                    if (flt(d.returned_qty) > 0.001) {
+                        const rdocs = (d.return_docs || []).map(n => `<a href="/app/delivery-note/${encodeURIComponent(n)}" target="_blank" title="Sales Return: ${esc(n)}"><b>${esc(n.substring(n.lastIndexOf('-') + 1))}</b></a>`).join(', ');
+                        action_parts.push(`<div class="so-micro" style="color:var(--so-orange);font-weight:600;" title="Delivered then returned by the customer (Sales Return / Credit Note) — no action needed"><i class="fa fa-undo"></i> ${flt(d.returned_qty)} returned${rdocs ? ` · SR ${rdocs}` : ''}</div>`);
+                    }
+
+                }   // end non-bulk status / action chain (IS_BULK handled above)
 
                 const action_html = so_build_action_html(action_parts);
 
                 // ── Incoming PO cell ──────────────────────────────────
                 const incoming_html = _build_incoming_html(item, d, pair_key);
 
-                // ── Available stock cell ──────────────────────────────
+                // ── Available / Free stock cell ───────────────────────
                 const is_subcon_rcpt = (d.completed_receipt_docs || []).some(doc => flt(doc.is_subcontracted) === 1);
-                let avail_html = `<div class="so-stack">`
-                    + so_qty(total_actual_stock, total_actual_stock > 0 ? 'pos' : null, 'lg');
-
-                if ((d.received_for_so_qty || 0) > 0) {
-                    avail_html += `<div class="so-micro">
-                        ${flt(d.received_for_so_qty)} For This SO
-                        ${is_subcon_rcpt ? `<span class="so-chip so-chip--sc" title="Includes subcontracted receipts">SC</span>` : ''}
-                        · ${flt(d.general_stock_qty || 0)} General
-                    </div>`;
-                }
-                // Name the warehouse holding the biggest chunk so the number has context.
-                const top_wh = (d.warehouse_stock || [])[0];
-                if (top_wh && top_wh.warehouse) {
-                    const extra_wh = (d.warehouse_stock || []).length - 1;
-                    avail_html += `<div class="so-micro" title="Largest stocking warehouse">
-                        ${esc(top_wh.warehouse)}${extra_wh > 0 ? ` +${extra_wh}` : ''}
-                    </div>`;
-                }
-                if (embroidery_held > 0) {
-                    avail_html += `<div class="so-micro" style="color:var(--so-purple, #805ad5);"
-                        title="${esc(__('Still counted in stock, but out at a Full Piece embroidery jobber on a Sales Order\'s Embroidery Work Order — not available to pick'))}">
-                        ${flt(embroidery_held)} ${__('out at Embroidery')}</div>`;
-                }
-                // Finished embroidery stays visible on the row: what came back, from which EWO(s).
-                const emb_done = (d.embroidery_history || []).filter(t => flt(t.received) > 0.001);
-                if (emb_done.length) {
-                    const back_qty = emb_done.reduce((a, t) => a + flt(t.received), 0);
-                    avail_html += `<div class="so-micro" style="color:#166534; font-weight:600; white-space:normal;">
-                        <a href="#" style="color:#166534;" onclick="so_show_embroidery_history('${so_nm}','${ic_arg}'); return false;"
-                           title="${esc(__('Embroidery history — every trip, sent and received'))}">
-                           <i class="fa fa-check"></i> ${flt(back_qty)} ${__('embroidered · back')}</a>
-                        <span style="font-weight:400;">(${emb_done.map(t => esc(t.ewo)).join(', ')})</span></div>`;
-                }
-                // Show View button ONLY if there are multiple warehouses or receipts history to explore in modal
-                const has_extra_wh_details = (d.warehouse_stock || []).length > 1;
                 const has_rcvd_history = (d.completed_receipt_docs || []).filter(r => flt(r.received_qty) > 0).length > 0;
-                if (has_extra_wh_details || has_rcvd_history) {
-                    avail_html += `<button class="so-btn so-btn--view" onclick="show_details_modal('${js_str(pair_key)}','stock_details')"><i class="fa fa-eye"></i> View</button>`;
+                let avail_html = `<div class="so-stack">`;
+                if (IS_BULK) {
+                    const free_fg = flt(truly_available_stock);
+                    const bulk_wh = item.warehouse || frm.doc.set_warehouse || 'VV Puram - IND';
+                    avail_html += so_qty(free_fg, free_fg > 0 ? 'pos' : null, 'lg')
+                        + `<div class="so-micro">${esc(bulk_wh)}</div>`;
+                    if (has_rcvd_history) {
+                        avail_html += `<button class="so-btn so-btn--view" onclick="show_details_modal('${js_str(pair_key)}','stock_details')"><i class="fa fa-eye"></i> View</button>`;
+                    }
+                } else {
+                    avail_html += so_qty(total_actual_stock, total_actual_stock > 0 ? 'pos' : null, 'lg');
+
+                    if ((d.received_for_so_qty || 0) > 0) {
+                        avail_html += `<div class="so-micro">
+                            ${flt(d.received_for_so_qty)} For This SO
+                            ${is_subcon_rcpt ? `<span class="so-chip so-chip--sc" title="Includes subcontracted receipts">SC</span>` : ''}
+                            · ${flt(d.general_stock_qty || 0)} General
+                        </div>`;
+                    }
+                    // Name the warehouse holding the biggest chunk so the number has context.
+                    const top_wh = (d.warehouse_stock || [])[0];
+                    if (top_wh && top_wh.warehouse) {
+                        const extra_wh = (d.warehouse_stock || []).length - 1;
+                        avail_html += `<div class="so-micro" title="Largest stocking warehouse">
+                            ${esc(top_wh.warehouse)}${extra_wh > 0 ? ` +${extra_wh}` : ''}
+                        </div>`;
+                    }
+                    if (embroidery_held > 0) {
+                        avail_html += `<div class="so-micro" style="color:var(--so-purple, #805ad5);"
+                            title="${esc(__('Still counted in stock, but out at a Full Piece embroidery jobber on a Sales Order\'s Embroidery Work Order — not available to pick'))}">
+                            ${flt(embroidery_held)} ${__('out at Embroidery')}</div>`;
+                    }
+                    // Finished embroidery stays visible on the row: what came back, from which EWO(s).
+                    const emb_done = (d.embroidery_history || []).filter(t => flt(t.received) > 0.001);
+                    if (emb_done.length) {
+                        const back_qty = emb_done.reduce((a, t) => a + flt(t.received), 0);
+                        avail_html += `<div class="so-micro" style="color:#166534; font-weight:600; white-space:normal;">
+                            <a href="#" style="color:#166534;" onclick="so_show_embroidery_history('${so_nm}','${ic_arg}'); return false;"
+                               title="${esc(__('Embroidery history — every trip, sent and received'))}">
+                               <i class="fa fa-check"></i> ${flt(back_qty)} ${__('embroidered · back')}</a>
+                            <span style="font-weight:400;">(${emb_done.map(t => esc(t.ewo)).join(', ')})</span></div>`;
+                    }
+                    // Show View button ONLY if there are multiple warehouses or receipts history to explore in modal
+                    const has_extra_wh_details = (d.warehouse_stock || []).length > 1;
+                    if (has_extra_wh_details || has_rcvd_history) {
+                        avail_html += `<button class="so-btn so-btn--view" onclick="show_details_modal('${js_str(pair_key)}','stock_details')"><i class="fa fa-eye"></i> View</button>`;
+                    }
                 }
                 avail_html += `</div>`;
 
@@ -1497,11 +1135,10 @@ function generate_stock_overview_table(frm, callback) {
                     picked_others_html += `
                         <div class="so-micro" style="color:var(--so-purple, #805ad5); font-weight:600;"
                              title="${esc('Bought as raw material for a BOM' + (rm_orders.length
-                                    ? ' — ' + rm_orders.map(so => `${so} (${flt((d.rm_earmarked_by || {})[so], 2)})`).join(', ')
-                                    : '') + '. It is on the shelf, but a Subcontract PO needs it, so it is not available to pick for a direct sale of this same item.')}">
+                        ? ' — ' + rm_orders.map(so => `${so} (${flt((d.rm_earmarked_by || {})[so], 2)})`).join(', ')
+                        : '') + '. It is on the shelf, but a Subcontract PO needs it, so it is not available to pick for a direct sale of this same item.')}">
                             <span class="so-chip" style="background:var(--so-purple, #805ad5); color:#fff;">RM</span>
-                            ${flt(rm_earmarked)} ${__('reserved as raw material')}${
-                                mine > 0 && mine < flt(rm_earmarked) ? ` (${flt(mine)} ${__('for this order')})` : ''}
+                            ${flt(rm_earmarked)} ${__('reserved as raw material')}${mine > 0 && mine < flt(rm_earmarked) ? ` (${flt(mine)} ${__('for this order')})` : ''}
                         </div>`;
                 }
                 if (Array.isArray(d.conflict_details) && d.conflict_details.length > 0) {
@@ -1547,7 +1184,7 @@ function generate_stock_overview_table(frm, callback) {
                             ${so_qty(item.qty || 0)}
                             <div class="so-micro">${esc(item.uom || item.stock_uom || '')}</div>
                         </td>
-                        <td>
+                        <td class="so-col-delivered">
                             <div class="so-stack">
                                 ${so_qty(item.delivered_qty || 0, flt(item.delivered_qty) > 0 ? 'info' : null)}
                                 ${_build_dn_si_row_links(d)}
@@ -1555,8 +1192,9 @@ function generate_stock_overview_table(frm, callback) {
                         </td>
                         <td>${avail_html}</td>
                         <td>${incoming_html}</td>
-                        <td>${picked_html}</td>
-                        <td>${picked_others_html}</td>
+                        ${IS_BULK ? `<td class="so-bulk-tf" data-item="${esc(item.item_code)}"><span class="so-micro text-muted">—</span></td>` : ''}
+                        <td class="so-col-pick">${picked_html}</td>
+                        <td class="so-col-pick">${picked_others_html}</td>
                         <td>${status_html}</td>
                         <td>${action_html}</td>
                     </tr>`;
@@ -1564,7 +1202,49 @@ function generate_stock_overview_table(frm, callback) {
                 return main_row + rm_row_html;
             }).join('');
 
-            tbody.html(rows_html || '<tr><td colspan="10" class="so-empty">No Valid Items Found.</td></tr>');
+            tbody.html(rows_html || `<tr><td colspan="${IS_BULK ? 11 : 10}" class="so-empty">No Valid Items Found.</td></tr>`);
+
+            // The dashboard renders this exact widget but then runs a view-only "strip" that deletes .so-btn
+            // actions (Order Status etc.) for merchandiser-type roles. This callback runs AFTER that strip, so
+            // re-add the Order Status button here if it was removed — reliably, from the widget itself, so the
+            // dashboard matches the form regardless of the dashboard page's JS version. The form never strips →
+            // the button is already present → this is a harmless no-op there.
+            if (IS_BULK && container.find('[onclick*="so_show_order_status"]').length === 0) {
+                const $refresh = container.find('#btn-refresh-stock-table');
+                if ($refresh.length) $refresh.after(
+                    `<button class="so-btn so-btn--primary" onclick="so_show_order_status('${js_str(frm.doc.name)}')"
+                             title="${esc(__('Where is every item of this order right now'))}">
+                        <i class="fa fa-map-signs"></i> ${__('Order Status')}</button>`);
+            }
+            // Shield the per-item Transfer buttons + the re-added Order Status. Repeat shortly after, to catch the
+            // toolbar buttons render_btn_row adds asynchronously and the dashboard stripper whenever it runs.
+            if (IS_BULK) {
+                so_bulk_shield(container);
+                setTimeout(() => so_bulk_shield(container), 150);
+                setTimeout(() => so_bulk_shield(container), 800);
+            }
+
+            // Bulk transfer status: fetched below so both the Transferred column and Transfer Produced buttons
+            // reflect ONLY stock produced for this order and not yet transferred.
+            let bulk_transfer_items = null;
+
+            // Bulk order: once ANY production has started (something received, on order, or an MR raised) the
+            // Full / Only-Shortfall choice is locked — switching the basis mid-production is what the user flagged
+            // as confusing. Before anything is raised it stays switchable.
+            if (IS_BULK) {
+                const started = Object.values(dataMap || {}).some(x => x && (
+                    (x.completed_receipt_docs || []).length > 0
+                    || flt(x.total_incoming_qty) > 0
+                    || (x.material_requests || []).length > 0));
+                if (started) {
+                    const $m = container.find('.so-bulk-mode');
+                    $m.find('.so-bulk-mode-btn').prop('disabled', true).css('cursor', 'not-allowed').css('opacity', '0.75');
+                    $m.attr('title', __('Production has started — the produce mode is locked for this order.'));
+                    if (!$m.find('.so-bulk-lock').length) {
+                        $m.append(`<span class="so-bulk-lock so-micro" style="padding:6px;color:var(--text-muted);" title="${esc(__('Locked — production has started'))}"><i class="fa fa-lock"></i></span>`);
+                    }
+                }
+            }
 
             // Total row (item count + Required / Delivered totals) — display only, no flow change.
             const _tot_items = items.filter(it => dataMap[so_stock_pair_key(frm, it)]);
@@ -1573,8 +1253,8 @@ function generate_stock_overview_table(frm, callback) {
                     <td></td>
                     <td class="text-right">${__('Total')} · ${_tot_items.length} ${__('items')}</td>
                     <td>${so_qty(_tot_items.reduce((s, it) => s + flt(it.qty), 0))}</td>
-                    <td>${so_qty(_tot_items.reduce((s, it) => s + flt(it.delivered_qty), 0))}</td>
-                    <td colspan="6"></td>
+                    <td class="so-col-delivered">${so_qty(_tot_items.reduce((s, it) => s + flt(it.delivered_qty), 0))}</td>
+                    <td colspan="${IS_BULK ? 7 : 6}"></td>
                 </tr>`);
             }
 
@@ -1633,6 +1313,42 @@ function generate_stock_overview_table(frm, callback) {
                 const dn_names = so_get_all_submitted_dn_names(frm);
                 const pending_rm_count = submitted ? so_collect_pending_rm(frm).length : 0;
                 const pending_fg_count = submitted ? so_collect_pending_fg(frm).length : 0;
+                // Bulk / make-to-stock: the bought (non-BOM) finished goods still TO PRODUCE, for the global
+                // "Finished Item PO" button. Uses the bulk produce target (Full / Only Shortfall) — the sales
+                // shortfall math (so_collect_pending_fg) reads 0 when stock is high, which is why the ordinary
+                // Finished Item MR button is hidden on a bulk order even though there is production to raise.
+                const bulk_fg_codes = (IS_BULK && submitted) ? [...new Set((frm.doc.items || []).filter(it => {
+                    const d = frm.custom_stock_data[so_stock_pair_key(frm, it)];
+                    if (!d || d.is_bom_item) return false;
+                    const produced = (d.completed_receipt_docs || []).reduce((a, r) => a + flt(r.received_qty), 0);
+                    const on_order = flt(d.total_incoming_qty);
+                    const fg_free = d.rm_procurement_status && d.rm_procurement_status.fg_free_stock != null
+                        ? flt(d.rm_procurement_status.fg_free_stock) : flt(d.total_available_stock);
+                    const remaining = (bulk_mode === 'shortfall')
+                        ? Math.max(0, flt(d.required_qty) - fg_free - on_order)
+                        : Math.max(0, flt(d.required_qty) - produced - on_order);
+                    return remaining > 0.001;
+                }).map(it => it.item_code))] : [];
+                // Only produced stock for this order that is not yet transferred and free on the shelf.
+                const q2_btn = (v) => { const n = flt(v); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
+                let bulk_transfer_count = 0, bulk_transfer_qty = 0;
+                if (IS_BULK && submitted) {
+                    if (bulk_transfer_items !== null) {
+                        const ready = bulk_transfer_items.filter(x => flt(x.max_transferable) > 0.001);
+                        bulk_transfer_count = ready.length;
+                        bulk_transfer_qty = ready.reduce((a, x) => a + flt(x.max_transferable), 0);
+                    } else {
+                        const ready_rows = (frm.doc.items || []).filter(it => {
+                            const d = frm.custom_stock_data[so_stock_pair_key(frm, it)];
+                            if (!d) return false;
+                            const prod = (d.completed_receipt_docs || []).reduce((a, r) => a + flt(r.received_qty), 0);
+                            const fg_free = d.rm_procurement_status && d.rm_procurement_status.fg_free_stock != null
+                                ? flt(d.rm_procurement_status.fg_free_stock) : flt(d.total_available_stock);
+                            return prod > 0.001 && fg_free > 0.001;
+                        });
+                        bulk_transfer_count = [...new Set(ready_rows.map(it => it.item_code))].length;
+                    }
+                }
                 // Counted on ready_qty, not the all-or-nothing `ready` flag:
                 // a line with material for 5 of its 10 outstanding units can
                 // have a real Subcontract PO raised today (see
@@ -1674,7 +1390,7 @@ function generate_stock_overview_table(frm, callback) {
                 const show_dn_btn = eligible_pls.length > 0 && so_route_lock !== 'si';
 
                 $bulk_btn.html(`
-                    ${pls.length > 0 ? `
+                    ${IS_BULK ? '' : pls.length > 0 ? `
                         <button class="so-btn so-btn--primary" id="btn-view-picklists">
                             <i class="fa fa-clipboard"></i> Pick Lists (${pls.length})
                             ${draft_count ? `<span class="so-chip">${draft_count} draft</span>` : ''}
@@ -1691,7 +1407,7 @@ function generate_stock_overview_table(frm, callback) {
                             <i class="fa fa-clipboard"></i> Create Pick List${total_bulk_qty > 0 ? ` · ${Math.floor(total_bulk_qty)}` : ''}
                         </button>
                     `}
-                    ${show_dn_btn ? `
+                    ${(!IS_BULK && show_dn_btn) ? `
                         <button class="so-btn so-btn--success" id="btn-bulk-create-dn" style="margin-left:6px;"
                                 title="DN from Pick Lists">
                             <i class="fa fa-truck"></i> Create DN
@@ -1704,7 +1420,19 @@ function generate_stock_overview_table(frm, callback) {
                             <i class="fa fa-cogs"></i> Subcontract PO · ${spo_ready.length}
                         </button>
                     ` : ''}
-                    ${fp_sendable.length > 0 ? `
+                    ${(IS_BULK && bulk_fg_codes.length > 0) ? `
+                        <button class="so-btn so-btn--primary" id="btn-bulk-fg-po" style="margin-left:6px;"
+                                title="Raise one Purchase Order to buy every finished (non-BOM) item still to produce on this order">
+                            <i class="fa fa-shopping-cart"></i> Finished Item PO · ${bulk_fg_codes.length}
+                        </button>
+                    ` : ''}
+                    ${(IS_BULK && bulk_transfer_count > 0) ? `
+                        <button class="so-btn" id="btn-bulk-transfer-all" style="margin-left:6px;"
+                                title="${esc(__('Transfer only stock produced for this order (never general available stock)'))}">
+                            <i class="fa fa-exchange"></i> ${__('Transfer Produced')} · ${bulk_transfer_count}${bulk_transfer_qty > 0.001 ? ` (${q2_btn(bulk_transfer_qty)})` : ''}
+                        </button>
+                    ` : ''}
+                    ${(!IS_BULK && fp_sendable.length > 0) ? `
                         <button class="so-btn so-btn--primary" id="btn-send-fp-embroidery" style="margin-left:6px;"
                                 title="Send items in stock to a Full Piece embroidery jobber and track them back">
                             <i class="fa fa-magic"></i> Send to Embroidery · ${fp_sendable.length}
@@ -1722,13 +1450,15 @@ function generate_stock_overview_table(frm, callback) {
                             <i class="fa fa-cube"></i> Finished Item MR · ${pending_fg_count}
                         </button>
                     ` : ''}
-                    ${(dn_names.length > 0 && flt(frm.doc.per_billed) < 99.99) ? `
+                    ${(!IS_BULK && dn_names.length > 0 && flt(frm.doc.per_billed) < 99.99) ? `
                         <button class="so-btn so-btn--primary" id="btn-create-si-all-dns" style="margin-left:6px;"
                                 title="One SI from all submitted DNs">
                             <i class="fa fa-file-text-o"></i> Create SI (All DNs)
                         </button>
                     ` : ''}
                 `);
+                // Shield these just-injected toolbar buttons from the dashboard stripper immediately.
+                if (IS_BULK) so_bulk_shield(container);
 
                 if (pls.length > 0) {
                     $bulk_btn.find('#btn-view-picklists').on('click', () => show_so_picklists_modal(frm, pls));
@@ -1765,6 +1495,24 @@ function generate_stock_overview_table(frm, callback) {
                         window.so_show_spo_multi_prompt(frm.doc.name, spo_items);
                     });
                 }
+                if (IS_BULK && bulk_fg_codes.length > 0) {
+                    // One Purchase Order for every finished (non-BOM) item still to produce — opens the draft.
+                    $bulk_btn.find('#btn-bulk-fg-po').on('click', () => {
+                        frappe.call({
+                            method: 'erpnext.selling.doctype.sales_order.sales_order.make_purchase_order',
+                            args: { source_name: frm.doc.name, selected_items: JSON.stringify(bulk_fg_codes.map(c => ({ item_code: c }))) },
+                            freeze: true, freeze_message: __('Building the Purchase Order…'),
+                            callback: (r) => {
+                                if (!r.message) { frappe.msgprint(__('Could not build a Purchase Order for the finished items.')); return; }
+                                const doc = frappe.model.sync(r.message)[0];
+                                so_show_mapped_doc_preview(doc, { preview_title: __('Review Purchase Order'), confirm_label: __('Create Purchase Order') });
+                            }
+                        });
+                    });
+                }
+                if (IS_BULK && bulk_transfer_count > 0) {
+                    $bulk_btn.find('#btn-bulk-transfer-all').on('click', () => so_bulk_transfer_item(frm.doc.name, null));
+                }
                 if (fp_sendable.length > 0) {
                     $bulk_btn.find('#btn-send-fp-embroidery').on('click', () => {
                         window.so_show_fp_embroidery_prompt(frm.doc.name, fp_emb.items,
@@ -1794,6 +1542,48 @@ function generate_stock_overview_table(frm, callback) {
             // competing line (see _rm_ready_for_sco). Re-renders the button
             // row on arrival; a failure just leaves that one button off
             // rather than blocking the rest of the widget.
+            if (IS_BULK) {
+                const q2_row = (v) => { const n = flt(v); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.get_transfer_status',
+                    args: { sales_order: frm.doc.name },
+                    callback: (r) => {
+                        const list = (r.message || {}).items || [];
+                        const by = {};
+                        list.forEach(it => { by[it.item_code] = it; });
+                        tbody.find('.so-bulk-tf').each(function () {
+                            const ic = $(this).data('item'), t = by[ic];
+                            if (t && flt(t.transfer_count) > 0) {
+                                $(this).html(`<div class="so-val so-val--info">${flt(t.transferred)}</div>
+                                    <div class="so-micro text-muted">${__('{0} transfer(s)', [t.transfer_count])}</div>
+                                    <button class="so-btn so-btn--view" style="margin-top:4px;" onclick="so_show_bulk_transfers('${js_str(frm.doc.name)}','${js_str(ic)}')"><i class="fa fa-eye"></i> ${__('View')}</button>`);
+                            } else {
+                                $(this).html('<span class="so-micro text-muted">—</span>');
+                            }
+                        });
+                        tbody.find('.so-bulk-row-tx').each(function () {
+                            const ic = $(this).data('item'), t = by[ic];
+                            if (t && flt(t.max_transferable) > 0.001) {
+                                $(this).html(
+                                    so_cmd_btn(`so_bulk_transfer_item('${js_str(frm.doc.name)}','${js_str(ic)}')`, 'exchange',
+                                        __('Transfer Produced ({0})', [q2_row(t.max_transferable)]), true)
+                                    + `<div class="so-micro text-muted">${__('of {0} produced', [q2_row(t.produced)])}${flt(t.transferred) > 0.001 ? ` · ${__('moved')} ${q2_row(t.transferred)}` : ''}</div>`
+                                );
+                            } else if (t && flt(t.transferred) > 0.001 && flt(t.remaining) <= 0.001) {
+                                $(this).html(`<div class="so-micro" style="color:var(--so-green);font-weight:600;"><i class="fa fa-check"></i> ${__('Produced qty transferred ({0})', [q2_row(t.transferred)])}</div>`);
+                            } else if ($(this).siblings().length === 0) {
+                                $(this).html('<span class="so-action__note">—</span>');
+                            } else {
+                                $(this).empty();
+                            }
+                        });
+                        bulk_transfer_items = list;
+                        render_btn_row();
+                        so_bulk_shield(container);
+                    }
+                });
+            }
+
             if (frm.doc.docstatus === 1) {
                 frappe.call({
                     method: 'erp_dacsinc_custom.order_flow_api.get_so_bom_items_for_spo',
@@ -1975,7 +1765,7 @@ function _wire_row_toggle_and_search(container, tbody, frm) {
         $count.text(term ? `${shown} of ${$rows.length}` : '');
         tbody.find('tr.so-no-match').remove();
         if (term && shown === 0) {
-            tbody.append(`<tr class="so-no-match"><td colspan="10" class="so-empty">No Items Match “${esc(term)}”.</td></tr>`);
+            tbody.append(`<tr class="so-no-match"><td colspan="${frm.doc.custom_is_bulk_order ? 11 : 10}" class="so-empty">No Items Match “${esc(term)}”.</td></tr>`);
         }
     };
 
@@ -2390,17 +2180,17 @@ function get_rm_breakdown_html(data, so_name, docstatus, pair_key) {
                     ${reserved > 0.005 && v !== 'none' ? `<div class="so-micro" style="color:var(--text-muted);"><i class="fa fa-info-circle"></i> ${q(reserved)}${u} on the shelf for ${holders.length === 1 ? esc(so_short(holders[0])) : `${holders.length || 'other'} other orders`} — stays with them</div>` : ''}
                     ${picked > 0.005 && v !== 'none' ? `<div class="so-micro" style="color:var(--text-muted);"><i class="fa fa-info-circle"></i> ${q(picked)}${u} picked for a delivery — stays with it</div>` : ''}
                     ${used_earlier > 0.005 || reserved > 0.005 || picked > 0.005
-                        ? `<a class="so-micro" style="cursor:pointer;" onclick="event.stopPropagation(); so_rm_stock_popup('${js_str(so_rm_detail_key(so_name, pair_key, item))}')"><i class="fa fa-list"></i> Stock details</a>` : ''}
+                ? `<a class="so-micro" style="cursor:pointer;" onclick="event.stopPropagation(); so_rm_stock_popup('${js_str(so_rm_detail_key(so_name, pair_key, item))}')"><i class="fa fa-list"></i> Stock details</a>` : ''}
                 </td>
                 <td>
                     ${on_way > 0.005
-                        ? `<span class="so-val" style="color:var(--so-blue); font-weight:600;">${q(on_way)}</span>${u}${doc_parts.join('')}`
-                        : `<span class="so-val so-val--zero">0</span>`}
+                ? `<span class="so-val" style="color:var(--so-blue); font-weight:600;">${q(on_way)}</span>${u}${doc_parts.join('')}`
+                : `<span class="so-val so-val--zero">0</span>`}
                 </td>
                 <td>
                     ${short > 0.005
-                        ? `<span class="so-val so-val--bad" style="font-weight:700;">${q(short)}</span>${u}`
-                        : `<span class="so-val" style="color:var(--so-green); font-weight:600;">0</span>`}
+                ? `<span class="so-val so-val--bad" style="font-weight:700;">${q(short)}</span>${u}`
+                : `<span class="so-val" style="color:var(--so-green); font-weight:600;">0</span>`}
                 </td>
                 <td>${status}</td>
             </tr>`;
@@ -2413,8 +2203,8 @@ function get_rm_breakdown_html(data, so_name, docstatus, pair_key) {
     const all_none = views.length > 0 && views.every(v => v === 'none');
     const header = n_red ? so_pill('blocked', 'times', `${n_red} RM short — Request RM before the Subcontract PO`)
         : any_req ? so_pill('dn', 'clock-o', 'RM requested — waiting')
-        : all_none ? so_pill('ready', 'check', 'No raw material needed — finished stock covers it')
-        : so_pill('ready', 'check', 'All RM in stock — ready for Subcontract PO');
+            : all_none ? so_pill('ready', 'check', 'No raw material needed — finished stock covers it')
+                : so_pill('ready', 'check', 'All RM in stock — ready for Subcontract PO');
 
     const fg_uom = esc(data.stock_uom || 'Pcs');
     const fg_shortfall = flt(rm.fg_shortfall || 0);
@@ -2887,7 +2677,7 @@ function so_open_mapped_doc(opts) {
         },
         freeze: true,
         freeze_message: opts.freeze_message || __("Mapping Document..."),
-        callback: function(r) {
+        callback: function (r) {
             if (r.exc || !r.message) return;
             // frappe.model.sync returns an ARRAY of every doc it synced into
             // the client-side cache (the mapped doc plus any children) — the
@@ -3076,15 +2866,13 @@ function so_show_mapped_doc_preview_now(doc, opts) {
         <div class="doc-preview-wrap"><table class="doc-preview-table">
             <thead><tr>
                 ${selectable ? `<th class="dp-chk"><input type="checkbox" class="dp-all" title="${__('Select all')}"></th>` : ''}
-                <th>${__('Item')}</th><th class="text-right">${__('Qty')}</th>${
-                    source_field ? `<th>${__(source_doctype)}</th>` : ''}${
-                    show_customer ? `<th>${__('Customer')}</th>` : ''}
+                <th>${__('Item')}</th><th class="text-right">${__('Qty')}</th>${source_field ? `<th>${__(source_doctype)}</th>` : ''}${show_customer ? `<th>${__('Customer')}</th>` : ''}
             </tr></thead>
             <tbody>${rows}</tbody>
+            <tfoot class="dp-tfoot"></tfoot>
         </table></div>
         ${source_names.length ? `<div id="so-preview-source-note" class="doc-preview-note"></div>` : ''}
-        <p class="doc-preview-hint">${
-            __('This opens as a draft, not yet saved — you can still review or edit it before submitting.')
+        <p class="doc-preview-hint">${__('This opens as a draft, not yet saved — you can still review or edit it before submitting.')
         }</p>`);
     dialog.show();
 
@@ -3111,9 +2899,16 @@ function so_show_mapped_doc_preview_now(doc, opts) {
         const sos = new Set(sel.map(so_of).filter(Boolean));
         $w.find('.dp-sel-count').html(sel.length
             ? __('Selected: <b>{0}</b> of {1} lines', [sel.length, items.length])
-                + (sos.size ? ` · <b>${sos.size}</b> ${sos.size === 1 ? __('Sales Order') : __('Sales Orders')}` : '')
-                + ` · <b>${qty_text(sel)}</b>`
+            + (sos.size ? ` · <b>${sos.size}</b> ${sos.size === 1 ? __('Sales Order') : __('Sales Orders')}` : '')
+            + ` · <b>${qty_text(sel)}</b>`
             : `<span style="color:var(--red-600,#dc2626)">${__('Nothing selected')}</span>`);
+        $w.find('.dp-tfoot').html(`<tr>
+            ${selectable ? '<td></td>' : ''}
+            <td>${__('Total')} · ${sel.length} ${sel.length === 1 ? __('line') : __('lines')}</td>
+            <td class="text-right">${sel.length ? qty_text(sel) : '0'}</td>
+            ${source_field ? '<td></td>' : ''}
+            ${show_customer ? '<td></td>' : ''}
+        </tr>`);
         dialog.set_primary_action(selectable && sel.length < items.length
             ? `${confirm_label} (${sel.length} ${sel.length === 1 ? __('line') : __('lines')})` : confirm_label);
         dialog.get_primary_btn().prop('disabled', !sel.length);
@@ -3239,8 +3034,7 @@ function so_render_preview_customers(dialog, so_names) {
                          target="_blank">${esc(x.customer_name || x.customer)}</a>`);
             // When the order is due helps decide which lines to order first.
             const late = x.delivery_date && x.delivery_date < frappe.datetime.get_today() && flt(x.per_delivered) < 100;
-            const due = x.delivery_date ? `<span style="color:${late ? 'var(--red-600,#dc2626)' : 'var(--text-muted)'}">${
-                __('Due {0}', [moment(x.delivery_date).format('DD-MMM')])}${late ? ' · ' + __('overdue') : ''}</span>` : '';
+            const due = x.delivery_date ? `<span style="color:${late ? 'var(--red-600,#dc2626)' : 'var(--text-muted)'}">${__('Due {0}', [moment(x.delivery_date).format('DD-MMM')])}${late ? ' · ' + __('overdue') : ''}</span>` : '';
             $wrap.find('.doc-preview-cust').filter((idx, el) => $(el).data('so') === nm).find('.doc-preview-cust__due').html(due);
             $wrap.find('.dp-grp-cust').filter((idx, el) => $(el).data('so') === nm)
                 .html(`· ${esc(x.customer_name || x.customer)}${due ? ' · ' + due : ''}`);
@@ -3302,9 +3096,8 @@ function so_pick_source_docs(opts) {
                 <div class="doc-preview-src__meta" data-src-meta="${esc(nm)}"><i class="fa fa-spinner fa-spin"></i></div>
                 <div class="doc-preview-src__lines" data-src-lines="${esc(nm)}"></div>
             </td>
-            ${has_pending_col ? `<td class="text-right" style="font-weight:700; white-space:nowrap;">${
-                q != null ? `${q} <small style="font-weight:400;color:var(--text-muted);">${esc(opts.qty_label || __('pending'))}</small>` : ''
-            }</td>` : ''}
+            ${has_pending_col ? `<td class="text-right" style="font-weight:700; white-space:nowrap;">${q != null ? `${q} <small style="font-weight:400;color:var(--text-muted);">${esc(opts.qty_label || __('pending'))}</small>` : ''
+                }</td>` : ''}
         </tr>`;
     }).join('');
 
@@ -3341,6 +3134,7 @@ function so_pick_source_docs(opts) {
                 ${has_pending_col ? `<th class="text-right">${opts.qty_col_label || __('Pending')}</th>` : ''}
             </tr></thead>
             <tbody>${rows_html}</tbody>
+            <tfoot class="so-src-tfoot"></tfoot>
         </table></div>`);
     dialog.show();
 
@@ -3360,6 +3154,11 @@ function so_pick_source_docs(opts) {
             parts.push(`<b>${flt(total, 2)} ${esc(opts.qty_label || __('pending'))}</b>`);
         }
         $wrap.find('#so-pick-count').html(parts.join(' · '));
+        $wrap.find('.so-src-tfoot').html(`<tr>
+            <td></td>
+            <td>${__('Total')} · ${$on.length} ${__('selected')}</td>
+            ${has_pending_col ? `<td class="text-right">${counted ? `${flt(total, 2)}${opts.qty_label ? ` ${esc(opts.qty_label)}` : ''}` : '0'}</td>` : ''}
+        </tr>`);
         dialog.get_primary_btn().prop('disabled', !$on.length);
     };
     $wrap.on('change', '.so-src-pick', update_count);
@@ -3520,7 +3319,7 @@ function so_create_dn_from_pick_lists(so_name, selected, all_pending) {
                 frappe.show_alert({
                     message: __('{0} still outstanding on {1} — create another Delivery Note for {2} when ready.',
                         [flt(left_qty, 2), left.length === 1 ? left[0].name : __('{0} Pick Lists', [left.length]),
-                         left.map(p => p.name).join(', ')]),
+                        left.map(p => p.name).join(', ')]),
                     indicator: 'orange'
                 }, 10);
             }
@@ -3680,6 +3479,13 @@ function so_make_material_request(so_name) {
         // same formula _compute_stage_info-adjacent code uses: required -
         // delivered - picked (submitted, undelivered) - picked (draft).
         after_map: (doc) => {
+            // Bulk / make-to-stock order: a BOM item is MADE (Subcontract PO) — a Material Request covers its
+            // RAW MATERIAL, not the finished item itself. Drop the made items so the MR only ever asks to buy
+            // the non-BOM finished goods. Normal Sales Orders are untouched.
+            if (cur_frm && cur_frm.doc && cur_frm.doc.custom_is_bulk_order) {
+                const made = new Set((cur_frm.doc.items || []).filter(i => i.bom_no).map(i => i.item_code));
+                doc.items = (doc.items || []).filter(row => !made.has(row.item_code));
+            }
             (doc.items || []).forEach(row => {
                 // A line of an item that is on several lines has its own entry (so_stock_pair_key).
                 const cached = (row.sales_order_item && (cur_frm && cur_frm.custom_stock_data || {})[`${row.item_code}||no_bom||${row.sales_order_item}`])
@@ -4022,7 +3828,7 @@ function so_make_fg_material_request_all(frm) {
                 <tr>
                     <td>
                         <b>${esc(r.item_code)}</b>${r.item_name && r.item_name !== r.item_code
-                            ? `<div class="doc-preview-item-name">${esc(r.item_name)}</div>` : ''}
+            ? `<div class="doc-preview-item-name">${esc(r.item_name)}</div>` : ''}
                         <div class="doc-preview-item-name">${esc(r.warehouse || '—')}</div>
                     </td>
                     <td>
@@ -4043,6 +3849,11 @@ function so_make_fg_material_request_all(frm) {
                         <div class="doc-preview-item-name">${esc(r.uom)}</div>
                     </td>
                 </tr>`).join('')}</tbody>
+            <tfoot><tr>
+                <td>${__('Total')} · ${rows.length} ${rows.length === 1 ? __('item') : __('items')}</td>
+                <td></td>
+                <td class="text-right"><span class="fg-req-total">${flt(rows.reduce((s, r) => s + flt(r.qty), 0), 2)}</span></td>
+            </tr></tfoot>
         </table></div>
         <p class="doc-preview-hint" style="margin:10px 2px 0;">
             ${__('Request less than the full shortfall to take only part of it now — set a line to 0 to leave it out.')}
@@ -4111,6 +3922,11 @@ function so_make_fg_material_request_all(frm) {
         secondary_action: () => dialog.hide()
     });
     dialog.fields_dict.preview.$wrapper.html(body);
+    dialog.$wrapper.on('input change', '.fg-req-qty', () => {
+        let tot = 0;
+        dialog.$wrapper.find('.fg-req-qty').each(function () { tot += flt($(this).val()); });
+        dialog.$wrapper.find('.fg-req-total').text(flt(tot, 2));
+    });
     dialog.show();
 }
 
@@ -4146,7 +3962,7 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
                 <tr>
                     <td>
                         <b>${esc(r.item_code)}</b>${r.item_name && r.item_name !== r.item_code
-                            ? `<div class="doc-preview-item-name">${esc(r.item_name)}</div>` : ''}
+            ? `<div class="doc-preview-item-name">${esc(r.item_name)}</div>` : ''}
                         <div class="doc-preview-item-name">${esc(r.warehouse || '—')}</div>
                     </td>
                     <td>
@@ -4180,6 +3996,11 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
                         <div class="doc-preview-item-name rm-req-err" style="color:#dc2626; display:none;"></div>
                     </td>
                 </tr>`).join('')}</tbody>
+            <tfoot><tr>
+                <td>${__('Total')} · ${rows.length} ${rows.length === 1 ? __('item') : __('items')}</td>
+                <td colspan="2"></td>
+                <td class="text-right"><span class="rm-req-total">${flt(rows.reduce((s, r) => s + flt(r.qty), 0), 2)}</span></td>
+            </tr></tfoot>
         </table></div>
         <p class="doc-preview-hint" style="margin:10px 2px 0;">
             ${__('Request less than the full shortfall if you only want part of it now — set a line to 0 to leave it out entirely; the rest stays short and can be requested later.')}
@@ -4252,7 +4073,7 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
                     frappe.show_alert({
                         message: left > 0
                             ? __('Material Request {0} created for {1} of {2} raw material(s) — the other {3} is still short.',
-                                 [r.message, chosen.length, total_lines, left])
+                                [r.message, chosen.length, total_lines, left])
                             : __('Material Request {0} created for {1} raw material(s).', [r.message, chosen.length]),
                         indicator: 'green'
                     }, 8);
@@ -4264,6 +4085,11 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
         secondary_action: () => dialog.hide()
     });
     dialog.fields_dict.preview.$wrapper.html(body);
+    dialog.$wrapper.on('input change', '.rm-req-qty', () => {
+        let tot = 0;
+        dialog.$wrapper.find('.rm-req-qty').each(function () { tot += flt($(this).val()); });
+        dialog.$wrapper.find('.rm-req-total').text(flt(tot, 2));
+    });
     dialog.show();
 }
 
@@ -4277,8 +4103,10 @@ function so_make_rm_material_request(so_name, item_code, qty, uom, warehouse) {
                     // Stated, not inferred: this is always a BOM raw material,
                     // and it's what marks the row for the RM coverage and the
                     // guard_mr_rm_not_over_so_shortfall cap.
-                    items: [{ item_code: item_code, qty: qty, uom: uom, warehouse: warehouse || undefined,
-                              custom_procurement_purpose: 'Raw Material' }],
+                    items: [{
+                        item_code: item_code, qty: qty, uom: uom, warehouse: warehouse || undefined,
+                        custom_procurement_purpose: 'Raw Material'
+                    }],
                     company: cur_frm.doc.company,
                     sales_order_name: so_name
                 },
@@ -4371,8 +4199,7 @@ window.so_show_spo_multi_prompt = function (sales_order, items, on_done) {
                 <span class="spo-rm-num ${short ? 'spo-bad' : 'spo-ok'}">
                     ${__('you may use')} ${fmt(r.available)}</span>
                 ${short ? `<span class="spo-rm-num spo-bad"><b>${__('short')} ${fmt(r.short)}</b></span>` : ''}
-                ${short && held.length ? `<span class="spo-rm-num" style="color:var(--text-muted);"><i class="fa fa-info-circle"></i> ${__('on the shelf, bought for')} ${
-                    held.map(so => `${esc(so)} (${fmt(r.held_by[so])})`).join(', ')} — ${__('stays with them')}</span>` : ''}
+                ${short && held.length ? `<span class="spo-rm-num" style="color:var(--text-muted);"><i class="fa fa-info-circle"></i> ${__('on the shelf, bought for')} ${held.map(so => `${esc(so)} (${fmt(r.held_by[so])})`).join(', ')} — ${__('stays with them')}</span>` : ''}
             </div>`;
         }).join('');
 
@@ -4382,13 +4209,13 @@ window.so_show_spo_multi_prompt = function (sales_order, items, on_done) {
             <div class="spo-blocked">
                 <i class="fa fa-ban"></i>
                 ${__('No raw material available yet')}${(it.blocked_on || []).length
-                    ? ' — ' + (it.blocked_on || []).map(esc).join(', ') : ''}
+                ? ' — ' + (it.blocked_on || []).map(esc).join(', ') : ''}
             </div>` : (partial ? `
             <div class="spo-blocked" style="color:var(--so-orange);">
                 <i class="fa fa-exclamation-triangle"></i>
                 ${__('Material on hand covers {0} of {1} — the rest stays claimable later',
-                     [fmt(cap), fmt(it.qty)])}${(it.blocked_on || []).length
-                    ? ' · ' + (it.blocked_on || []).map(esc).join(', ') : ''}
+                    [fmt(cap), fmt(it.qty)])}${(it.blocked_on || []).length
+                        ? ' · ' + (it.blocked_on || []).map(esc).join(', ') : ''}
             </div>` : '');
 
         return `
@@ -4400,7 +4227,7 @@ window.so_show_spo_multi_prompt = function (sales_order, items, on_done) {
             <td>
                 <div class="spo-item">${esc(it.item_code)}</div>
                 ${it.item_name && it.item_name !== it.item_code
-                    ? `<div class="spo-sub">${esc(it.item_name)}</div>` : ''}
+                ? `<div class="spo-sub">${esc(it.item_name)}</div>` : ''}
                 ${meta ? `<div class="spo-sub">${meta}</div>` : ''}
                 ${blocked_note}
                 ${rm ? `
@@ -4448,25 +4275,25 @@ window.so_show_spo_multi_prompt = function (sales_order, items, on_done) {
                 return;
             }
             const create = () => {
-            dialog.hide();
-            frappe.call({
-                method: 'erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk',
-                args: { sales_order: sales_order, items: chosen },
-                freeze: true,
-                freeze_message: __('Building Subcontract PO…'),
-                callback: (r) => {
-                    if (!r.message) return;   // server threw; Frappe has shown the reason
-                    frappe.model.sync(r.message);
-                    // Unsaved draft — a new tab has no access to this tab's
-                    // client-side cache and would render blank.
-                    frappe.set_route('Form', r.message.doctype, r.message.name);
-                    frappe.show_alert({
-                        message: __('Pick the supplier, check the rates, then save.'),
-                        indicator: 'blue'
-                    }, 7);
-                    if (on_done) on_done(r.message);
-                }
-            });
+                dialog.hide();
+                frappe.call({
+                    method: 'erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk',
+                    args: { sales_order: sales_order, items: chosen },
+                    freeze: true,
+                    freeze_message: __('Building Subcontract PO…'),
+                    callback: (r) => {
+                        if (!r.message) return;   // server threw; Frappe has shown the reason
+                        frappe.model.sync(r.message);
+                        // Unsaved draft — a new tab has no access to this tab's
+                        // client-side cache and would render blank.
+                        frappe.set_route('Form', r.message.doctype, r.message.name);
+                        frappe.show_alert({
+                            message: __('Pick the supplier, check the rates, then save.'),
+                            indicator: 'blue'
+                        }, 7);
+                        if (on_done) on_done(r.message);
+                    }
+                });
             };
             create();
         },
@@ -4562,6 +4389,13 @@ window.so_show_spo_multi_prompt = function (sales_order, items, on_done) {
                         <th>${__('Warehouse')}</th>
                     </tr></thead>
                     <tbody>${items.map(row_html).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--bg-light-gray,#f4f5f6);">
+                        <td></td>
+                        <td>${__('Total')} · <span class="spo-tfoot-cnt"></span></td>
+                        <td class="spo-r">${fmt(items.reduce((s, it) => s + cap_of(it), 0))}</td>
+                        <td class="spo-r"><span class="spo-tfoot-qty"></span></td>
+                        <td></td>
+                    </tr></tfoot>
                 </table>
             </div>
             <div class="spo-foot">
@@ -4596,6 +4430,8 @@ window.so_show_spo_multi_prompt = function (sales_order, items, on_done) {
         $w.find('.spo-summary').html(n
             ? __('{0} item(s) · total qty <b>{1}</b>', [n, fmt(total)])
             : __('Nothing selected'));
+        $w.find('.spo-tfoot-cnt').text(__('{0} item(s)', [n]));
+        $w.find('.spo-tfoot-qty').text(fmt(total));
         dialog.get_primary_btn().prop('disabled', bad || n === 0);
     };
 
@@ -4954,26 +4790,35 @@ function show_details_modal(pair_key, type, extra) {
             </tr>`;
         }).join('');
 
-        body_html = so_stats([
+        const is_bulk_ctx = !!(window.cur_frm && cur_frm.doc && cur_frm.doc.custom_is_bulk_order);
+        const free_fg = d.rm_procurement_status && d.rm_procurement_status.fg_free_stock != null
+            ? flt(d.rm_procurement_status.fg_free_stock) : flt(d.total_available_stock);
+        const stats_list = is_bulk_ctx ? [
+            { label: 'Free stock', value: free_fg, unit: d.stock_uom, tone: 'pos' },
+        ] : [
             { label: 'Total available', value: flt(d.total_available_stock), unit: d.stock_uom },
             { label: 'For this SO', value: flt(d.received_for_so_qty || 0), tone: 'pos' },
             { label: 'General stock', value: flt(d.general_stock_qty || 0), tone: 'info' },
             { label: 'Reserved by others', value: flt(d.picked_for_others_qty || 0) + flt(d.draft_qty_for_others || 0) + flt(d.picked_submitted_other_rows || 0) + flt(d.picked_draft_other_rows || 0), tone: 'warn' }
-        ])
-            + so_section('Warehouse stock', `
+        ];
+        body_html = so_stats(stats_list)
+            + (is_bulk_ctx ? '' : so_section('Warehouse stock', `
             <table class="so-table">
                 <thead><tr><th>Warehouse</th><th>Qty</th></tr></thead>
                 <tbody>${wh_rows}</tbody>
-            </table>`, wh_rows)
+                ${wh_rows ? `<tfoot><tr><td class="so-num">Total · ${(d.warehouse_stock || []).length} warehouse(s)</td><td>${so_qty((d.warehouse_stock || []).reduce((s, w) => s + flt(w.actual_qty), 0))}</td></tr></tfoot>` : ''}
+            </table>`, wh_rows))
             + so_section('Completed receipts against this SO', `
             <table class="so-table">
                 <thead><tr><th>Receipt</th><th>Date</th><th>Supplier</th><th>Against PO</th><th>Warehouse</th><th>Qty</th><th>Type</th></tr></thead>
                 <tbody>${rcpt_rows}</tbody>
+                ${rcpt_rows ? `<tfoot><tr><td colspan="5" class="so-num">Total · ${(d.completed_receipt_docs || []).length} receipt(s)</td><td>${so_qty((d.completed_receipt_docs || []).reduce((s, r) => s + flt(r.received_qty), 0))}</td><td></td></tr></tfoot>` : ''}
             </table>`, rcpt_rows)
             + so_section('Draft receipts — not yet posted', `
             <table class="so-table">
                 <thead><tr><th>Receipt</th><th>Date</th><th>Supplier</th><th>Against PO</th><th>Qty</th><th>Status</th></tr></thead>
                 <tbody>${draft_rcpt_rows}</tbody>
+                ${draft_rcpt_rows ? `<tfoot><tr><td colspan="4" class="so-num">Total · ${(d.draft_receipt_docs || []).length} draft(s)</td><td>${so_qty((d.draft_receipt_docs || []).reduce((s, r) => s + flt(r.qty), 0))}</td><td></td></tr></tfoot>` : ''}
             </table>`, draft_rcpt_rows, 'Goods may physically be on the dock — not counted in the stock above')
             + so_embroidery_trips_section(d, item_code);
 
@@ -5149,8 +4994,8 @@ function show_details_modal(pair_key, type, extra) {
                </div>`
             : `<div style="background:#e7f6ec;color:#166534;border-radius:6px;padding:8px 10px;font-weight:700;">
                  <i class="fa fa-check-circle"></i> ${net > 0
-                    ? __('Covered — {0} left over after every open order', [`${flt(net)}${uom}`])
-                    : __('Exactly covered — nothing left over')}
+                ? __('Covered — {0} left over after every open order', [`${flt(net)}${uom}`])
+                : __('Exactly covered — nothing left over')}
                  <div class="so-micro" style="font-weight:400;color:inherit;">${__('No more production needed for the open orders')}</div>
                </div>`;
         const plan_box = `<div class="so-modal__section">
@@ -5188,26 +5033,38 @@ function show_details_modal(pair_key, type, extra) {
             <table class="so-table">
                 <thead><tr><th>Material Request</th><th>Type</th><th>Requested</th><th>Ordered</th><th>Not yet ordered</th><th>Needed by</th><th>Status</th></tr></thead>
                 <tbody>${mr_rows}</tbody>
+                ${mr_rows ? (() => {
+                    const open_mrs = (d.material_requests || []).filter(m => flt(m.pending_qty) > 0.001);
+                    const draft_mrs = d.draft_material_requests || [];
+                    const req_sum = open_mrs.reduce((s, m) => s + flt(m.qty), 0) + draft_mrs.reduce((s, m) => s + flt(m.qty), 0);
+                    const ord_sum = open_mrs.reduce((s, m) => s + flt(m.ordered_qty), 0);
+                    const pen_sum = open_mrs.reduce((s, m) => s + flt(m.pending_qty), 0) + draft_mrs.reduce((s, m) => s + flt(m.qty), 0);
+                    return `<tfoot><tr><td colspan="2" class="so-num">Total · ${open_mrs.length + draft_mrs.length} MR(s)</td><td>${so_qty(req_sum)}</td><td>${so_qty(ord_sum)}</td><td>${so_qty(pen_sum)}</td><td colspan="2"></td></tr></tfoot>`;
+                })() : ''}
             </table>`, mr_rows, 'Requested but not yet on a Purchase Order')
             + so_section('Pending for this Sales Order', `
             <table class="so-table">
                 <thead><tr><th>Type</th><th>Document</th><th>Supplier / Jobber</th><th>Pending</th><th>Expected</th><th>Warehouse</th><th>Status</th></tr></thead>
                 <tbody>${doc_rows || '<tr><td colspan="7" class="so-empty">Nothing on order for this Sales Order.</td></tr>'}</tbody>
+                ${(docs.length + (d.draft_purchase_orders || []).length) ? `<tfoot><tr><td colspan="3" class="so-num">Total · ${docs.length + (d.draft_purchase_orders || []).length} document(s)</td><td>${so_qty(docs.reduce((s, x) => s + flt(x.pending_qty), 0) + (d.draft_purchase_orders || []).reduce((s, x) => s + flt(x.qty), 0))}</td><td colspan="3"></td></tr></tfoot>` : ''}
             </table>`, true)
             + so_section('Other &amp; general Purchase Orders', `
             <table class="so-table">
                 <thead><tr><th>Purchase Order</th><th>Supplier</th><th>Reserved for</th><th>Pending</th><th>Expected</th><th>Status</th></tr></thead>
                 <tbody>${other_rows}</tbody>
+                ${other_rows ? `<tfoot><tr><td colspan="3" class="so-num">Total · ${(d.other_po_list || []).length} PO(s)</td><td>${so_qty((d.other_po_list || []).reduce((s, x) => s + flt(x.pending_qty), 0))}</td><td colspan="2"></td></tr></tfoot>` : ''}
             </table>`, other_rows, 'Not reserved for this order')
             + so_section('Other orders waiting for this item', plan_note + `
             <table class="so-table">
                 <thead><tr><th>Sales Order</th><th>Delivery by</th><th>Ordered</th><th>Delivered</th><th>On Pick List</th><th>Still to pick</th><th>Status</th></tr></thead>
                 <tbody>${demand_rows}</tbody>
+                ${demand_rows ? `<tfoot><tr><td colspan="2" class="so-num">Total · ${demand.length} order(s)</td><td>${so_qty(demand.reduce((s, r) => s + flt(r.ordered), 0))}</td><td>${so_qty(demand.reduce((s, r) => s + flt(r.delivered), 0))}</td><td>${so_qty(dem_picked)}</td><td>${so_qty(dem_to_pick)}</td><td></td></tr></tfoot>` : ''}
             </table>`, demand_rows, 'Other open Sales Orders with this item — for planning production')
             + so_section('Already received against this SO', `
             <table class="so-table">
                 <thead><tr><th>Receipt</th><th>Supplier</th><th>Against PO</th><th>Qty</th><th>Date</th></tr></thead>
                 <tbody>${rcpt_rows}</tbody>
+                ${rcpt_rows ? `<tfoot><tr><td colspan="3" class="so-num">Total · ${(d.completed_receipt_docs || []).length} receipt(s)</td><td>${so_qty((d.completed_receipt_docs || []).reduce((s, r) => s + flt(r.received_qty), 0))}</td><td></td></tr></tfoot>` : ''}
             </table>`, rcpt_rows)
             + so_embroidery_trips_section(d, item_code)
             + so_section('Draft receipts — not yet posted', `
@@ -5222,6 +5079,7 @@ function show_details_modal(pair_key, type, extra) {
                         <td class="so-meta">${fmt_date(r.posting_date)}</td>
                         <td>${so_doc_status('Draft')}</td>
                     </tr>`).join('')}</tbody>
+                ${(d.draft_receipt_docs || []).length ? `<tfoot><tr><td colspan="3" class="so-num">Total · ${(d.draft_receipt_docs || []).length} draft(s)</td><td>${so_qty((d.draft_receipt_docs || []).reduce((s, r) => s + flt(r.qty), 0))}</td><td colspan="2"></td></tr></tfoot>` : ''}
             </table>`, (d.draft_receipt_docs || []).length, 'Goods may physically be on the dock — not counted as incoming or received');
 
     } else if (type === 'picked') {
@@ -5477,7 +5335,7 @@ function so_pl_people_html(r, no_merch) {
     // submitted: reducing means Revert to Draft / Cancel (cancel right), deleting means cancel + delete
     const ed_lbl = r.submitted ? __('Can revert & reduce qty') : __('Can reduce qty');
     const who = [ed.length ? `${ed_lbl}: ${ed.map(esc).join(', ')}` : '',
-                 dl.length ? `${__('Can delete')}: ${dl.map(esc).join(', ')}` : ''].filter(Boolean).join(' · ');
+    dl.length ? `${__('Can delete')}: ${dl.map(esc).join(', ')}` : ''].filter(Boolean).join(' · ');
     return `<div class="so-micro" style="margin-top:2px;"><i class="fa fa-user"></i> ${bits.join(' · ')}</div>`
         + (who ? `<div class="so-micro text-muted">${who}</div>` : '');
 }
@@ -5653,8 +5511,10 @@ window.so_print_ewo = function (names) {
 // purchase_order.create_full_piece_receipt (which also releases the Pick
 // List hold), then refreshes the widget.
 window.so_receive_embroidery = function (ewo, ewo_item, max_qty, sales_order) {
-    frappe.prompt({ fieldtype: 'Float', fieldname: 'qty', label: __('Qty received back from the jobber'),
-                    default: flt(max_qty), reqd: 1, description: __('Up to {0} is still at the jobber on {1}.', [flt(max_qty), ewo]) },
+    frappe.prompt({
+        fieldtype: 'Float', fieldname: 'qty', label: __('Qty received back from the jobber'),
+        default: flt(max_qty), reqd: 1, description: __('Up to {0} is still at the jobber on {1}.', [flt(max_qty), ewo])
+    },
         (v) => {
             if (!(flt(v.qty) > 0) || flt(v.qty) > flt(max_qty) + 0.0005) {
                 frappe.msgprint(__('Receive between 0 and {0}.', [flt(max_qty)])); return;
@@ -5689,7 +5549,7 @@ function so_embroidery_trips_section(d, item_code) {
             <td>${flt(t.at_jobber) > 0.001 ? `<b style="color:#6b21a8;">${f(t.at_jobber)}</b>` : so_pill('ready', 'check', 'All back')}</td>
             <td style="white-space:nowrap;">
                 ${flt(t.at_jobber) > 0.001
-                    ? `<button class="so-btn so-btn--primary" onclick="so_receive_embroidery('${js_str(t.ewo)}','${js_str(t.ewo_item || '')}',${flt(t.at_jobber)},'${js_str(t.sales_order || '')}')"><i class="fa fa-download"></i> ${__('Receive')}</button>` : ''}
+            ? `<button class="so-btn so-btn--primary" onclick="so_receive_embroidery('${js_str(t.ewo)}','${js_str(t.ewo_item || '')}',${flt(t.at_jobber)},'${js_str(t.sales_order || '')}')"><i class="fa fa-download"></i> ${__('Receive')}</button>` : ''}
                 <button class="so-btn" onclick="so_print_ewo('${js_str(t.ewo)}')"><i class="fa fa-print"></i> ${__('Print')}</button>
             </td>
         </tr>`).join('');
@@ -5734,11 +5594,11 @@ window.so_show_embroidery_history = function (sales_order, item_code) {
                 <td class="text-right">${f(t.received)}</td>
                 <td class="text-right" style="font-weight:700; color:${flt(t.at_jobber) > 0.001 ? '#6b21a8' : '#166534'};">${f(t.at_jobber)}</td>
                 <td style="width:190px;">${flt(t.at_jobber) > 0.001
-                    ? `<div style="display:flex; gap:4px;">
+                ? `<div style="display:flex; gap:4px;">
                            <input type="number" class="form-control form-control-sm text-right so-emb-recv" data-i="${i}" value="${f(t.at_jobber)}" min="0" max="${flt(t.at_jobber)}" step="any" style="width:80px;">
                            <button class="so-btn so-btn--primary so-emb-recv-btn" data-i="${i}"><i class="fa fa-download"></i> ${__('Receive')}</button>
                        </div>`
-                    : `<span class="so-pill so-pill--ready"><i class="fa fa-check"></i> ${__('Received')}</span>`}
+                : `<span class="so-pill so-pill--ready"><i class="fa fa-check"></i> ${__('Received')}</span>`}
                     <button class="so-btn" style="margin-top:4px;" onclick="so_print_ewo('${js_str(t.ewo)}')"><i class="fa fa-print"></i> ${__('Print')}</button></td>
             </tr>`).join('');
         const sent = hist.reduce((a, t) => a + flt(t.sent), 0);
@@ -5746,7 +5606,8 @@ window.so_show_embroidery_history = function (sales_order, item_code) {
         const d = new frappe.ui.Dialog({
             title: __('Embroidery History — {0} · {1}', [item_code, sales_order]),
             size: 'large',
-            fields: [{ fieldtype: 'HTML', fieldname: 'h', options: hist.length ? `
+            fields: [{
+                fieldtype: 'HTML', fieldname: 'h', options: hist.length ? `
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                     <span class="so-micro">${__('Sent {0} · back {1} · {2} still at the jobber', [f(sent), f(back), f(Math.max(0, sent - back))])}</span>
                     <button class="so-btn" onclick='so_print_ewo(${JSON.stringify(hist.map(t => t.ewo)).replace(/'/g, "&#39;")})'><i class="fa fa-print"></i> ${__('Print All')} (${hist.length})</button>
@@ -5754,7 +5615,16 @@ window.so_show_embroidery_history = function (sales_order, item_code) {
                 <table class="table table-sm table-bordered" style="font-size:12px;">
                     <thead><tr class="bg-light"><th>${__('Embroidery Work Order')}</th><th class="text-right">${__('Sent')}</th>
                         <th class="text-right">${__('Received')}</th><th class="text-right">${__('At Jobber')}</th><th>${__('Next Action')}</th></tr></thead>
-                    <tbody>${rows}</tbody></table>` : `<div class="text-muted">${__('Nothing sent for embroidery for this item yet.')}</div>` }]
+                    <tbody>${rows}</tbody>
+                    <tfoot><tr style="font-weight:700;background:#f5f7fa;">
+                        <td>${__('Total')} · ${hist.length} ${hist.length === 1 ? __('trip') : __('trips')}</td>
+                        <td class="text-right">${f(sent)}</td>
+                        <td class="text-right">${f(back)}</td>
+                        <td class="text-right">${f(Math.max(0, sent - back))}</td>
+                        <td></td>
+                    </tr></tfoot>
+                </table>` : `<div class="text-muted">${__('Nothing sent for embroidery for this item yet.')}</div>`
+            }]
         });
         d.$wrapper.on('click', '.so-emb-recv-btn', function () {
             const i = $(this).data('i'), t = hist[i];
@@ -5816,6 +5686,179 @@ function so_shortfall(qty, incoming_qty) {
 //
 // `allow_primary` is false where the caller already has its own primary
 // action (submitting the Pick List), so the cell never shows two primaries.
+// Bulk / make-to-stock order: move an item's produced (free) stock out of the order's warehouse to another
+// one, as a Material Transfer. Offered as the Next Action once a line is fully produced (bulk_order.transfer_stock
+// clamps to the free stock actually on hand).
+// The "View" button in the Item Plan's Transferred column — opens the full "what was transferred" table for a
+// bulk order (every Material Transfer: Stock Entry, destination, items + quantities, date), optionally focused
+// on one item. Same data on the form and the dashboard.
+window.so_show_bulk_transfers = function (so_name, item_code) {
+    const q2 = (v) => { const n = flt(v); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
+    const d = new frappe.ui.Dialog({
+        title: __('Transferred Stock — {0}', [so_name]), size: 'large',
+        fields: [{ fieldtype: 'HTML', fieldname: 'body', options: `<div class="of-empty"><i class="fa fa-spinner fa-spin"></i> ${__('Loading…')}</div>` }]
+    });
+    d.show();
+    frappe.call({
+        method: 'erp_dacsinc_custom.bulk_order.get_transfers', args: { sales_order: so_name },
+        callback: (r) => {
+            let list = r.message || [];
+            if (item_code) list = list.filter(t => (t.items || []).some(i => i.item_code === item_code));
+            if (!list.length) {
+                d.fields_dict.body.$wrapper.html(`<div class="text-muted" style="padding:12px;">${__('Nothing transferred to a store / warehouse yet.')}</div>`);
+                return;
+            }
+            const total = list.reduce((a, t) => a + flt(t.total_qty), 0);
+            const rows = list.map(t => `<tr>
+                <td style="text-align:left;"><a href="/app/stock-entry/${encodeURIComponent(t.stock_entry)}" target="_blank"><b>${esc(t.stock_entry)}</b></a><div class="text-muted" style="font-size:11px;">${esc(t.posting_date || '')}</div></td>
+                <td style="text-align:left;">${esc(t.to_warehouse || '')}</td>
+                <td style="text-align:left;">${(t.items || []).map(i => `${esc(i.item_name || i.item_code)} <b>${q2(i.qty)}</b>`).join('<br>')}</td>
+                <td style="text-align:right;"><b>${q2(t.total_qty)}</b></td></tr>`).join('');
+            d.fields_dict.body.$wrapper.html(`<div class="bpt-intro">${__('{0} transfer(s) · {1} units moved to stores / warehouses.', [list.length, q2(total)])}${item_code ? ' · ' + __('Item: {0}', [esc(item_code)]) : ''}</div>
+                <table class="bpt-table"><thead><tr>
+                    <th>${__('Transfer (Stock Entry)')}</th><th>${__('To Warehouse')}</th>
+                    <th>${__('Items')}</th><th style="text-align:right;">${__('Qty')}</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td colspan="3">${__('Total')} · ${list.length} ${list.length === 1 ? __('transfer') : __('transfers')}</td>
+                        <td style="text-align:right;">${q2(total)}</td>
+                    </tr></tfoot>
+                </table>`);
+        }
+    });
+};
+
+window.so_bulk_transfer_item = function (so_name, preselect_item) {
+    const q2 = (v) => { const n = flt(v); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); };
+    // Prompt showing every item of the order: transferable items (capped to remaining required & free stock),
+    // items already transferred for this order, and any items not yet transferable with the reason why.
+    const blocked_reason = (it, src) => {
+        const wh = esc(it.warehouse || src || '');
+        if (flt(it.remaining) <= 0.0001) {
+            return __('Not produced for this order (produced {0} / {1})', [q2(it.produced), q2(it.qty)]);
+        }
+        if (flt(it.free) <= 0.0001) {
+            return __('No free stock in {0}', [wh]);
+        }
+        return __('Not transferable right now');
+    };
+    const render = (items, src) => {
+        items = items || [];
+        const max_of = (it) => flt(it.max_transferable !== undefined ? it.max_transferable : it.free);
+        const is_done = (it) => flt(it.remaining) <= 0.0001 && flt(it.transferred) > 0;
+        const movable = items.filter(it => max_of(it) > 0.0001);
+        const done = items.filter(it => max_of(it) <= 0.0001 && is_done(it));
+        const blocked = items.filter(it => max_of(it) <= 0.0001 && !is_done(it));
+        const pre_ok = preselect_item && movable.some(it => it.item_code === preselect_item);
+        const pre_done = preselect_item && !pre_ok && items.some(it => it.item_code === preselect_item && max_of(it) <= 0.0001);
+        const start_on = (it) => pre_ok ? (it.item_code === preselect_item) : true;
+
+        const rows = movable.map((it) => {
+            const max_tx = max_of(it), free = flt(it.free), on = start_on(it);
+            const name = esc(it.item_name || it.item_code);
+            const code = (it.item_code && it.item_code !== it.item_name) ? `<div class="so-micro">${esc(it.item_code)}</div>` : '';
+            return `<tr data-item="${esc(it.item_code)}" data-max="${max_tx}" class="${on ? '' : 'bpt-off'}">
+                <td><input type="checkbox" class="sbt-pick" ${on ? 'checked' : ''}></td>
+                <td><b>${name}</b>${code}<div class="so-micro">${__('req')} ${q2(it.qty)} · ${__('produced')} ${q2(it.produced)}${flt(it.transferred) ? ' · ' + __('moved') + ' ' + q2(it.transferred) : ''}</div></td>
+                <td><b>${q2(free)}</b> <span class="so-micro">${esc(it.uom || '')}</span></td>
+                <td><b style="color:var(--so-green);">${q2(it.remaining)}</b> <span class="so-micro">${esc(it.uom || '')}</span></td>
+                <td><input type="number" class="sbt-qty bpt-qtyin form-control input-sm" min="0" max="${max_tx}" step="any" value="${q2(max_tx)}"></td>
+            </tr>`;
+        }).join('');
+
+        const blocked_html = blocked.length ? `<div class="bpt-done"><div class="bpt-done-title"><i class="fa fa-info-circle"></i> ${__('Not transferable right now')}</div>${blocked.map(it =>
+            `<div class="bpt-done-row"><span>${esc(it.item_name || it.item_code)} <span class="so-micro">(${__('req')} ${q2(it.qty)})</span></span><span class="text-muted">${blocked_reason(it, src)}</span></div>`).join('')}</div>` : '';
+
+        const done_html = done.length ? `<div class="bpt-done"><div class="bpt-done-title"><i class="fa fa-check-circle"></i> ${__('Already transferred')}</div>${done.map(it =>
+            `<div class="bpt-done-row"><span>${esc(it.item_name || it.item_code)}</span><span><b>${q2(it.transferred)}</b> ${__('moved')} · ${__('{0} transfer(s)', [it.transfer_count || 0])}
+                <a href="#" class="sbt-view" data-item="${esc(it.item_code)}">${__('View')}</a></span></div>`).join('')}</div>` : '';
+
+        let intro;
+        if (pre_done) intro = `<i class="fa fa-info-circle"></i> ${__('<b>{0}</b> has nothing left to transfer right now. Pick other items below to send.', [esc(preselect_item)])}`;
+        else if (pre_ok) intro = __('Sending <b>{0}</b> from {1}. Tick more items below to send them together.', [esc(preselect_item), esc(src || '')]);
+        else intro = __('Tick what to send from {0} — only free stock produced for this order can be transferred.', [esc(src || '')]);
+
+        if (!movable.length) {
+            const empty_msg = done.length && !blocked.length
+                ? __('All produced stock for this order has already been transferred — nothing left to send.')
+                : __('No produced stock is ready to transfer right now.');
+            return `<div class="bpt-intro"><i class="fa fa-info-circle" style="color:var(--so-green);"></i> ${empty_msg}</div>${blocked_html}${done_html}`;
+        }
+        return `<div class="bpt-intro">${intro}</div>
+            <table class="bpt-table"><thead><tr>
+                <th><input type="checkbox" class="sbt-all" ${pre_ok ? '' : 'checked'}></th>
+                <th>${__('Item')}</th><th>${__('Free Stock')}</th><th>${__('Produced Left')}</th><th>${__('Transfer Qty')}</th></tr></thead>
+                <tbody>${rows}</tbody>
+                <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                    <td></td>
+                    <td>${__('Total')} · <span class="sbt-tfoot-cnt"></span></td>
+                    <td>${q2(movable.reduce((s, it) => s + flt(it.free), 0))}</td>
+                    <td>${q2(movable.reduce((s, it) => s + flt(it.remaining), 0))}</td>
+                    <td><span class="sbt-tfoot-qty"></span></td>
+                </tr></tfoot>
+            </table>
+            <div class="sbt-summary bpt-summary-bar"></div>${blocked_html}${done_html}`;
+    };
+    const d = new frappe.ui.Dialog({
+        title: __('Transfer Produced Stock — {0}', [so_name]), size: 'large',
+        fields: [
+            { fieldtype: 'HTML', fieldname: 'body' },
+            { fieldtype: 'Link', fieldname: 'to_warehouse', label: __('Transfer To (destination warehouse)'), options: 'Warehouse', reqd: 1 },
+        ],
+        primary_action_label: __('Transfer Selected'),
+        primary_action: (v) => {
+            if (!v.to_warehouse) { frappe.msgprint(__('Pick a destination warehouse.')); return; }
+            const items = [];
+            d.fields_dict.body.$wrapper.find('tbody tr[data-item]').each(function () {
+                const $r = $(this);
+                if (!$r.find('.sbt-pick').prop('checked')) return;
+                const qty = flt($r.find('.sbt-qty').val());
+                if (qty > 0) items.push({ item_code: $r.data('item'), qty: qty });
+            });
+            if (!items.length) { frappe.msgprint(__('Tick at least one item with a quantity to transfer.')); return; }
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.transfer_stock',
+                args: { sales_order: so_name, to_warehouse: v.to_warehouse, items: JSON.stringify(items) }, freeze: true,
+                callback: (r) => {
+                    d.hide();
+                    const n = ((r.message || {}).transferred || []).length;
+                    frappe.show_alert({ message: __('{0} item(s) transferred', [n]), indicator: 'green' }, 5);
+                    if (window.cur_frm) generate_stock_overview_table(window.cur_frm);
+                }
+            });
+        },
+    });
+    const update_summary = () => {
+        let n = 0, total = 0;
+        d.fields_dict.body.$wrapper.find('tbody tr[data-item]').each(function () {
+            const $r = $(this);
+            if ($r.find('.sbt-pick').prop('checked')) { n += 1; total += flt($r.find('.sbt-qty').val()); }
+        });
+        d.fields_dict.body.$wrapper.find('.sbt-summary').toggleClass('is-empty', !n).html(n
+            ? `<i class="fa fa-exchange"></i> ${__('Transferring {0} item(s), {1} units in total.', [n, q2(total)])}`
+            : __('No items selected.'));
+        d.fields_dict.body.$wrapper.find('.sbt-tfoot-cnt').text(__('{0} item(s)', [n]));
+        d.fields_dict.body.$wrapper.find('.sbt-tfoot-qty').text(q2(total));
+    };
+    d.fields_dict.body.$wrapper.on('change', '.sbt-all', function () {
+        d.fields_dict.body.$wrapper.find('.sbt-pick:not(:disabled)').prop('checked', $(this).prop('checked'));
+        update_summary();
+    });
+    d.fields_dict.body.$wrapper.on('change input', '.sbt-pick, .sbt-qty', update_summary);
+    d.fields_dict.body.$wrapper.on('change', '.sbt-qty', function () {
+        const max_tx = flt($(this).closest('tr').data('max'));
+        if (flt($(this).val()) > max_tx) $(this).val(q2(max_tx));
+    });
+    d.fields_dict.body.$wrapper.on('click', '.sbt-view', function (e) {
+        e.preventDefault(); so_show_bulk_transfers(so_name, $(this).data('item'));
+    });
+    d.show();
+    frappe.call({
+        method: 'erp_dacsinc_custom.bulk_order.get_transfer_status', args: { sales_order: so_name },
+        callback: (r) => { const m = r.message || {}; d.fields_dict.body.$wrapper.html(render(m.items, m.source_warehouse)); update_summary(); }
+    });
+};
+
 function so_shortfall_actions(d, so_nm, ic_arg, pair_key, qty, submitted, allow_primary) {
     const primary = (allow_primary !== false);
     const has_incoming = (flt(d.total_incoming_qty) > 0
@@ -6158,7 +6201,7 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
             why = flt(it.remaining) <= 0.0005
                 ? __('Nothing left to send on this line (already sent or delivered)')
                 : (subm.length ? __('Only submitted Pick List qty — revert it to draft to send')
-                               : __('No draft Pick List — create a Pick List first'));
+                    : __('No draft Pick List — create a Pick List first'));
         }
         return `
         <tr data-i="${i}" style="${cap > 0.0005 ? '' : 'opacity:.75;'}">
@@ -6186,7 +6229,8 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
         title: __('Send to Embroidery (Full Piece) — {0}', [sales_order]),
         size: 'large',
         fields: [
-            { fieldtype: 'HTML', fieldname: 'picker', options: `
+            {
+                fieldtype: 'HTML', fieldname: 'picker', options: `
                 <div class="so-micro" style="margin-bottom:8px;">
                     ${__('Only qty on a DRAFT Pick List of this order can be sent. That Pick List is then held — it cannot be submitted or deleted until the goods come back from the jobber. A submitted Pick List can be reverted to draft first; once a Delivery Note is made from it, it cannot be sent. No stock entry is posted.')}
                 </div>
@@ -6209,11 +6253,15 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                     </tr></tfoot>
                 </table></div>` },
             // Only suppliers marked as jobbers (Supplier → Is Jobber).
-            { fieldtype: 'Link', fieldname: 'supplier', label: __('Full Piece Jobber'), options: 'Supplier', reqd: 1,
-              get_query: () => ({ filters: { custom_is_jobber: 1, disabled: 0 } }) },
+            {
+                fieldtype: 'Link', fieldname: 'supplier', label: __('Full Piece Jobber'), options: 'Supplier', reqd: 1,
+                get_query: () => ({ filters: { custom_is_jobber: 1, disabled: 0 } })
+            },
             { fieldtype: 'Small Text', fieldname: 'notes', label: __('Dispatch Notes') },
-            { fieldtype: 'Table', fieldname: 'attachments', label: __('Attachments'),
-              fields: [{ fieldtype: 'Attach', fieldname: 'file', label: __('File'), in_list_view: 1 }] }
+            {
+                fieldtype: 'Table', fieldname: 'attachments', label: __('Attachments'),
+                fields: [{ fieldtype: 'Attach', fieldname: 'file', label: __('File'), in_list_view: 1 }]
+            }
         ],
         primary_action_label: __('Send to Jobber'),
         primary_action: (v) => {
@@ -6538,14 +6586,14 @@ function show_bulk_dn_si_modal(frm, submitted_pls, doctype, already_processed_co
                          title="${esc(__('Already mapped on an existing draft — creating this again would deliver the same stock twice. The server nets this off, and refuses outright when the draft already covers everything.'))}">
                         <i class="fa fa-exclamation-triangle"></i>
                         ${__('{0} already on {1}', [flt(on_draft_by_item[g.item_code].qty),
-                                                    on_draft_by_item[g.item_code].docs.join(', ')])}
+    on_draft_by_item[g.item_code].docs.join(', ')])}
                     </div>` : ''}
             </td>
             <td>${esc(g.warehouse || '—')}</td>
             <td>${so_qty(g.qty)}</td>
             <td class="so-meta">${Array.from(g.pick_lists).map(name =>
-                g.partial_pick_lists.has(name) ? `${esc(name)} <span class="so-chip" style="background:var(--so-orange);">Partial — remaining only</span>` : esc(name)
-            ).join(', ')}</td>
+        g.partial_pick_lists.has(name) ? `${esc(name)} <span class="so-chip" style="background:var(--so-orange);">Partial — remaining only</span>` : esc(name)
+    ).join(', ')}</td>
         </tr>
     `).join('');
 
@@ -6557,7 +6605,7 @@ function show_bulk_dn_si_modal(frm, submitted_pls, doctype, already_processed_co
                     <div class="so-alert__body">
                         <div class="so-alert__title" style="color:var(--so-red);">${__('This would be a duplicate {0}', [doctype])}</div>
                         <div class="so-alert__text">${__('Every item below is already on {0} for this order, for the same quantity. Creating another would deliver the same stock twice — open the existing document and submit it instead.',
-                            [dup_doc_names.map(esc).join(', ') || __('an existing draft')])}</div>
+        [dup_doc_names.map(esc).join(', ') || __('an existing draft')])}</div>
                         <div class="so-alert__actions">
                             ${dup_doc_names.map(name => `
                                 <a class="so-draft-link" href="/app/${route_doctype}/${encodeURIComponent(name)}" target="_blank">
@@ -6587,8 +6635,8 @@ function show_bulk_dn_si_modal(frm, submitted_pls, doctype, already_processed_co
                                     <div style="margin-top:3px;">
                                         <b>${esc(dd.name)}</b>${__(' already has')}:
                                         ${(dd.items || []).map(it =>
-                                            `<span class="so-chip" style="background:var(--so-orange);color:#fff;margin-left:4px;">${esc(it.item_name || it.item_code)} ${flt(it.qty)} ${esc(it.uom || '')}</span>`
-                                        ).join('')}
+            `<span class="so-chip" style="background:var(--so-orange);color:#fff;margin-left:4px;">${esc(it.item_name || it.item_code)} ${flt(it.qty)} ${esc(it.uom || '')}</span>`
+        ).join('')}
                                     </div>`).join('')}
                             </div>` : ''}
                     </div>
@@ -6644,6 +6692,11 @@ function show_bulk_dn_si_modal(frm, submitted_pls, doctype, already_processed_co
                 <tbody>
                     ${rows_html}
                 </tbody>
+                <tfoot><tr>
+                    <td colspan="2" class="so-num">${__('Total')} · ${grouped_rows.length} ${grouped_rows.length === 1 ? __('item') : __('items')}</td>
+                    <td>${so_qty(grouped_rows.reduce((s, g) => s + flt(g.qty), 0))}</td>
+                    <td></td>
+                </tr></tfoot>
             </table>
             </div>
         </div>
@@ -6672,9 +6725,9 @@ function show_bulk_dn_si_modal(frm, submitted_pls, doctype, already_processed_co
             dialog.hide();
             const confirm_msg = existing_drafts.length
                 ? __('A draft <b>{0}</b> ({1}) already exists for this order. Create ANOTHER one for customer <b>{2}</b> anyway?',
-                     [doctype, existing_drafts.map(esc).join(', '), esc(frm.doc.customer_name || frm.doc.customer)])
+                    [doctype, existing_drafts.map(esc).join(', '), esc(frm.doc.customer_name || frm.doc.customer)])
                 : __('Create a draft <b>{0}</b> for customer <b>{1}</b> from these Pick Lists?',
-                     [doctype, esc(frm.doc.customer_name || frm.doc.customer)]);
+                    [doctype, esc(frm.doc.customer_name || frm.doc.customer)]);
             frappe.confirm(
                 confirm_msg,
                 () => {
@@ -6827,7 +6880,8 @@ window.so_show_order_status = function (sales_order) {
         const d = new frappe.ui.Dialog({
             title: __('Order Status — {0}', [st.sales_order]),
             size: 'extra-large',
-            fields: [{ fieldtype: 'HTML', fieldname: 'h', options: `
+            fields: [{
+                fieldtype: 'HTML', fieldname: 'h', options: `
                 <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:center; margin-bottom:12px; font-size:12px;">
                     <div><b>${e(st.customer_name || st.customer)}</b><div class="text-muted">${__('Ordered')} ${e(frappe.datetime.str_to_user(st.transaction_date))}${st.delivery_date ? ' · ' + __('Due') + ' ' + e(frappe.datetime.str_to_user(st.delivery_date)) : ''} · ${e(st.status)}</div></div>
                     <div style="flex:1; min-width:220px;">
@@ -6838,7 +6892,14 @@ window.so_show_order_status = function (sales_order) {
                 <div style="margin-bottom:8px;">${legend}</div>
                 <table class="table table-sm table-bordered" style="font-size:12px;">
                     <thead><tr class="bg-light"><th>${__('Item')}</th><th class="text-right">${__('Ordered')}</th><th>${__('Progress')}</th><th>${__('Where it is now')}</th></tr></thead>
-                    <tbody>${rows}</tbody></table>` }]
+                    <tbody>${rows}</tbody>
+                    <tfoot><tr style="font-weight:700;background:#f5f7fa;">
+                        <td>${__('Total')} · ${st.lines.length} ${st.lines.length === 1 ? __('item') : __('items')}</td>
+                        <td class="text-right">${f(st.totals.ordered)}</td>
+                        <td colspan="2"></td>
+                    </tr></tfoot>
+                </table>`
+            }]
         });
         d.show();
     });
@@ -6855,10 +6916,10 @@ function so_ewo_thumbs(atts, ewo) {
     const more = atts.length - shown.length;
     return `<div class="ewo-thumbs" style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; align-items:center;">
         ${shown.map(a => a.is_image
-            ? `<a href="#" onclick="so_view_attachment('${encodeURI(a.file_url)}', '${e(ewo || '').replace(/'/g, "&#39;")}'); return false;"
+        ? `<a href="#" onclick="so_view_attachment('${encodeURI(a.file_url)}', '${e(ewo || '').replace(/'/g, "&#39;")}'); return false;"
                   title="${e(a.file_name)}" style="display:inline-block; width:32px; height:32px; border:1px solid var(--border-color, #d1d8dd); border-radius:4px; overflow:hidden; background:#fff;">
                    <img src="${encodeURI(a.file_url)}" loading="lazy" style="width:100%; height:100%; object-fit:cover; display:block;"></a>`
-            : `<a href="${encodeURI(a.file_url)}" target="_blank" title="${e(a.file_name)}" style="font-size:11px; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📎 ${e(a.file_name)}</a>`).join('')}
+        : `<a href="${encodeURI(a.file_url)}" target="_blank" title="${e(a.file_name)}" style="font-size:11px; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">📎 ${e(a.file_name)}</a>`).join('')}
         ${more > 0 ? `<a href="#" data-atts="${encodeURIComponent(JSON.stringify(atts))}" onclick="so_ewo_gallery(this, '${e(ewo || '').replace(/'/g, "&#39;")}'); return false;" style="font-size:11px; font-weight:600;" title="${__('See all attachments')}">+${more}</a>` : ''}
     </div>`;
 }
@@ -6866,9 +6927,11 @@ window.so_view_attachment = function (url, ewo) {
     const d = new frappe.ui.Dialog({
         title: ewo ? __('Embroidery — {0}', [ewo]) : __('Attachment'),
         size: 'large',
-        fields: [{ fieldtype: 'HTML', options: `<div style="text-align:center;">
+        fields: [{
+            fieldtype: 'HTML', options: `<div style="text-align:center;">
             <img src="${url}" style="max-width:100%; max-height:70vh; border-radius:4px;">
-            <div style="margin-top:8px;"><a href="${url}" target="_blank"><i class="fa fa-external-link"></i> ${__('Open in new tab')}</a></div></div>` }]
+            <div style="margin-top:8px;"><a href="${url}" target="_blank"><i class="fa fa-external-link"></i> ${__('Open in new tab')}</a></div></div>`
+        }]
     });
     d.show();
 };
@@ -6882,9 +6945,11 @@ window.so_ewo_gallery = function (el, ewo) {
     const d = new frappe.ui.Dialog({
         title: ewo ? __('Embroidery — {0}', [ewo]) : __('Attachments'),
         size: 'large',
-        fields: [{ fieldtype: 'HTML', options: `<div style="display:flex; flex-wrap:wrap; gap:10px;">${atts.map(a => a.is_image
-            ? `<a href="${encodeURI(a.file_url)}" target="_blank" title="${e(a.file_name)}"><img src="${encodeURI(a.file_url)}" style="width:160px; height:160px; object-fit:cover; border:1px solid #d1d8dd; border-radius:6px;"></a>`
-            : `<a href="${encodeURI(a.file_url)}" target="_blank">📎 ${e(a.file_name)}</a>`).join('')}</div>` }]
+        fields: [{
+            fieldtype: 'HTML', options: `<div style="display:flex; flex-wrap:wrap; gap:10px;">${atts.map(a => a.is_image
+                ? `<a href="${encodeURI(a.file_url)}" target="_blank" title="${e(a.file_name)}"><img src="${encodeURI(a.file_url)}" style="width:160px; height:160px; object-fit:cover; border:1px solid #d1d8dd; border-radius:6px;"></a>`
+                : `<a href="${encodeURI(a.file_url)}" target="_blank">📎 ${e(a.file_name)}</a>`).join('')}</div>`
+        }]
     });
     d.show();
 };
@@ -6913,20 +6978,30 @@ window.so_show_so_embroidery = function (sales_order) {
                 <td class="text-right">${f(t.sent)}</td><td class="text-right">${f(t.received)}</td>
                 <td class="text-right" style="font-weight:700; color:${flt(t.at_jobber) > 0.001 ? '#6b21a8' : '#166534'};">${f(t.at_jobber)}</td>
                 <td style="white-space:nowrap;">${flt(t.at_jobber) > 0.001
-                    ? `<button class="so-btn so-btn--primary" onclick="so_receive_embroidery('${js_str(t.ewo)}','${js_str(t.ewo_item || '')}',${flt(t.at_jobber)},'${js_str(sales_order)}')"><i class="fa fa-download"></i> ${__('Receive')}</button>`
-                    : `<span class="so-pill so-pill--ready"><i class="fa fa-check"></i> ${__('All back')}</span>`}
+                ? `<button class="so-btn so-btn--primary" onclick="so_receive_embroidery('${js_str(t.ewo)}','${js_str(t.ewo_item || '')}',${flt(t.at_jobber)},'${js_str(sales_order)}')"><i class="fa fa-download"></i> ${__('Receive')}</button>`
+                : `<span class="so-pill so-pill--ready"><i class="fa fa-check"></i> ${__('All back')}</span>`}
                     <button class="so-btn" onclick="so_print_ewo('${js_str(t.ewo)}')"><i class="fa fa-print"></i></button></td>
             </tr>`).join('');
         const d = new frappe.ui.Dialog({
             title: __('Embroidery — {0}', [sales_order]),
             size: 'extra-large',
-            fields: [{ fieldtype: 'HTML', options: trips.length ? `
+            fields: [{
+                fieldtype: 'HTML', options: trips.length ? `
                 <div style="text-align:right; margin-bottom:6px;">
                     <button class="so-btn" onclick='so_print_ewo(${JSON.stringify([...new Set(trips.map(t => t.ewo))]).replace(/'/g, "&#39;")})'><i class="fa fa-print"></i> ${__('Print All')}</button></div>
                 <table class="table table-sm table-bordered" style="font-size:12px;">
                     <thead><tr class="bg-light"><th>${__('Item')}</th><th>${__('Work Order')}</th><th class="text-right">${__('Sent')}</th>
                         <th class="text-right">${__('Received')}</th><th class="text-right">${__('At Jobber')}</th><th>${__('Action')}</th></tr></thead>
-                    <tbody>${rows}</tbody></table>` : `<div class="text-muted">${__('Nothing sent for embroidery from this order yet.')}</div>` }]
+                    <tbody>${rows}</tbody>
+                    <tfoot><tr style="font-weight:700;background:#f5f7fa;">
+                        <td colspan="2">${__('Total')} · ${trips.length} ${trips.length === 1 ? __('trip') : __('trips')}</td>
+                        <td class="text-right">${f(trips.reduce((a, t) => a + flt(t.sent), 0))}</td>
+                        <td class="text-right">${f(trips.reduce((a, t) => a + flt(t.received), 0))}</td>
+                        <td class="text-right">${f(trips.reduce((a, t) => a + flt(t.at_jobber), 0))}</td>
+                        <td></td>
+                    </tr></tfoot>
+                </table>` : `<div class="text-muted">${__('Nothing sent for embroidery from this order yet.')}</div>`
+            }]
         });
         d.show();
     });
