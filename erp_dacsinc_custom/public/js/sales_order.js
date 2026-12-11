@@ -40,6 +40,15 @@ function so_stage_alert_html(st, frm) {
 
 frappe.ui.form.on('Sales Order', {
     refresh: function (frm) {
+        // On submitted SOs only the sales_team child table should be editable.
+        // Lock every field with allow_on_submit=1 (standard + custom) except sales_team,
+        // so workflow-state edit access doesn't bleed through to unrelated fields.
+        if (frm.doc.docstatus === 1) {
+            frm.meta.fields
+                .filter(df => df.allow_on_submit && df.fieldname !== 'sales_team')
+                .forEach(df => frm.set_df_property(df.fieldname, 'allow_on_submit', 0));
+        }
+
         // --- Show Who Needs to Approve (Workflow Approver Indicator) ---
         if (!frm.is_new()) {
             frappe.call({
