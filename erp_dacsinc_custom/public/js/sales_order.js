@@ -90,15 +90,12 @@ frappe.ui.form.on('Sales Order', {
     },
     refresh: function (frm) {
         // On submitted SOs only the sales_team child table should be editable.
-        // Every other ERPNext field that carries allow_on_submit=1 is locked back
-        // for all roles so the workflow-state edit access doesn't bleed through.
+        // Lock every field that has allow_on_submit=1 (standard + custom) except sales_team,
+        // so that workflow-state edit access doesn't bleed through to unrelated fields.
         if (frm.doc.docstatus === 1) {
-            [
-                'title', 'delivery_date', 'po_no', 'po_date',
-                'address_display', 'shipping_address', 'dispatch_address_name', 'dispatch_address',
-                'amount_eligible_for_commission', 'letter_head', 'group_same_items',
-                'select_print_heading', 'from_date', 'to_date',
-            ].forEach(f => frm.set_df_property(f, 'allow_on_submit', 0));
+            frm.meta.fields
+                .filter(df => df.allow_on_submit && df.fieldname !== 'sales_team')
+                .forEach(df => frm.set_df_property(df.fieldname, 'allow_on_submit', 0));
         }
 
         // --- Show Who Needs to Approve (Workflow Approver Indicator) ---
