@@ -187,33 +187,124 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		$content.append('<div class="tab-pane' + cls + '" id="' + id + '">' + html + "</div>");
 	}
 
-	// Summary tab — one row per (place, rate) group
+	// Summary tab — one row per (place, rate) group + Invoices/CN breakup + GSTR-1 check
 	function summary_html(data) {
-		var hdr = ["#", __("Place of Supply"), __("State"), __("GST Rate"), __("Taxable Value"), __("Invoices"), __("Total Tax")];
+		var st = data.sales_totals || {};
+		var ct = data.cn_totals || {};
+		var gt = data.grand_totals || {};
+
+		var cards = '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;">' +
+			stat_card(__("Sales Invoices ({0})", [st.count || 0]), currency(st.taxable_amount),
+				__("Tax: {0}", [currency(st.total_tax)]), "#f0fdf4", "#bbf7d0", "#166534") +
+			stat_card(__("Less: Credit Notes ({0})", [ct.count || 0]), currency(ct.taxable_amount),
+				__("Tax: {0}", [currency(ct.total_tax)]), "#fef2f2", "#fecaca", "#991b1b") +
+			stat_card(__("Net B2CS Taxable ({0} Docs)", [gt.invoice_count || 0]), currency(gt.taxable_amount),
+				(gt.unique_invoice_count && gt.unique_invoice_count !== gt.invoice_count)
+					? __("{0} unique invoices ({1} rate entries)", [gt.unique_invoice_count, gt.invoice_count])
+					: __("Incl. Tax: {0}", [currency(gt.invoice_total)]), "#eff6ff", "#bfdbfe", "#1e3a8a") +
+			stat_card(__("Total Tax (Books)"), currency(gt.total_tax),
+				__("CGST {0} · SGST {1} · IGST {2}", [currency(gt.cgst), currency(gt.sgst), currency(gt.igst)]) +
+				(Math.abs(gt.tax_diff_vs_rate || 0) >= 0.01
+					? "<br>" + __("GSTR-1 Rate Tax: {0} (Diff: {1})", [currency(gt.gstr1_rate_tax), signed_currency(gt.tax_diff_vs_rate)])
+					: ""),
+				"#f8fafc", "#cbd5e1", "#0f172a") +
+		'</div>';
+
+		var hdr = [
+			"#", __("Place of Supply"), __("State"), __("Rate"),
+			__("Invoices"), __("Invoice Taxable"), __("CN"), __("CN Taxable"),
+			__("Net Taxable"), __("Docs"),
+			__("CGST"), __("SGST"), __("IGST"),
+			__("Books Tax"), __("GSTR-1 Rate Tax"), __("Tax Diff")
+		];
 		var rows = data.groups.map(function (g, i) {
+			var s = g.sales || {};
+			var cn = g.credit_notes || {};
+			var t = g.totals || {};
+			var g1 = g.gstr1_totals || {};
+			var tab_id = "b2cs-g" + i;
+			var place_link = '<a href="#" class="b2cs-jump-tab" data-pane="' + tab_id + '" style="font-weight:600;">' +
+				frappe.utils.escape_html(g.place) + "</a>";
 			return tr([
 				i + 1,
-				g.place,
-				g.state,
+				place_link,
+				frappe.utils.escape_html(g.state),
 				g.rate + "%",
-				currency(g.totals.taxable_amount),
+				s.count || 0,
+				currency(s.taxable_amount),
+				cn.count || 0,
+				currency(cn.taxable_amount),
+				"<b>" + currency(t.taxable_amount) + "</b>",
 				g.invoice_count,
-				currency(g.totals.total_tax),
-			], "");
+				currency(t.cgst),
+				currency(t.sgst),
+				currency(t.igst),
+				"<b>" + currency(t.total_tax) + "</b>",
+				currency(g1.rate_tax),
+				signed_currency(g1.tax_diff_vs_rate),
+			], "", [0, 3, 4, 6, 9]);
 		});
-		var gt = data.grand_totals;
-		rows.push(tr(
-			["", "", "", __("Grand Total"), currency(gt.taxable_amount), gt.invoice_count, currency(gt.total_tax)],
-			"font-weight:600;background:#d6e4f0;"
-		));
-		return table(hdr, rows);
+
+		var tfoot = [
+			tr([
+				"", "", "", __("Grand Total"),
+				st.count || 0, currency(st.taxable_amount),
+				ct.count || 0, currency(ct.taxable_amount),
+				currency(gt.taxable_amount), gt.invoice_count || 0,
+				currency(gt.cgst), currency(gt.sgst), currency(gt.igst),
+				currency(gt.total_tax), currency(gt.gstr1_rate_tax), signed_currency(gt.tax_diff_vs_rate),
+			], "font-weight:700;background:#d6e4f0;", [0, 3, 4, 6, 9])
+		];
+
+		var notes = "";
+		if (Math.abs(gt.rounding_diff_taxable || 0) >= 0.01) {
+			notes += '<div class="text-muted small mt-2">' +
+				__("GSTR-1 unrounded item-sum taxable value: <b>{0}</b> (paise rounding diff vs per-invoice sum: <b>{1}</b>).",
+					[currency(gt.gstr1_taxable_amount), signed_currency(gt.rounding_diff_taxable)]) +
+				"</div>";
+		}
+		if (gt.unique_invoice_count && gt.unique_invoice_count !== gt.invoice_count) {
+			notes += '<div class="text-muted small mt-1">' +
+				__("Note: {0} distinct invoice(s) generated {1} rate-wise rows because multi-rate invoices appear in more than one rate tab.",
+					[gt.unique_invoice_count, gt.invoice_count]) +
+				"</div>";
+		}
+
+		var recon = data.reconciliation || [];
+		var recon_html = "";
+		if (recon.length) {
+			var rhdr = [__("Excluded / Reconciliation Category"), __("GSTR-1 Table"), __("Docs"), __("Value / Taxable"), __("Tax")];
+			var rrows = recon.map(function (r) {
+				return tr([
+					frappe.utils.escape_html(r.category),
+					frappe.utils.escape_html(r.gstr1_section),
+					r.invoice_count,
+					currency(r.taxable_amount),
+					currency(r.total_tax),
+				], "", [1, 2]);
+			});
+			recon_html = '<div class="mt-4"><h6 style="font-weight:700;color:#1f4e78;margin-bottom:8px;">' +
+				__("Excluded from B2CS (Reconciliation Breakdown)") + "</h6>" +
+				table(rhdr, rrows) + "</div>";
+		}
+
+		setTimeout(function () {
+			$body.find(".b2cs-jump-tab").off("click").on("click", function (e) {
+				e.preventDefault();
+				var pane = $(this).data("pane");
+				$body.find('a.nav-link[data-pane="' + pane + '"]').trigger("click");
+			});
+		}, 0);
+
+		return cards + table(hdr, rows, tfoot) + notes + recon_html;
 	}
 
-	// Detail tab — one row per invoice in this group
+	// Detail tab — one row per invoice in this group + Sales / CN / Net breakup footer
 	function detail_html(group) {
 		var hdr = ["#", __("Invoice No"), __("Date"), __("Customer"), __("Type"),
 			__("Taxable Value"), __("CGST"), __("SGST"), __("IGST"), __("Total Tax")];
 		var rows = group.invoices.map(function (inv, i) {
+			var row_style = inv.is_return ? "background:#fef2f2;" : "";
 			return tr([
 				i + 1,
 				'<a href="/app/sales-invoice/' + encodeURIComponent(inv.invoice_no) + '" target="_blank">' +
@@ -226,25 +317,63 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 				currency(inv.sgst),
 				currency(inv.igst),
 				currency(inv.total_tax),
-			], "");
+			], row_style, [0, 4]);
 		});
-		var t = group.totals;
-		rows.push(tr(
-			["", "", "", "", __("Total"), currency(t.taxable_amount), currency(t.cgst), currency(t.sgst), currency(t.igst), currency(t.total_tax)],
-			"font-weight:600;background:#d6e4f0;"
-		));
-		return table(hdr, rows);
+		var s = group.sales || {};
+		var cn = group.credit_notes || {};
+		var t = group.totals || {};
+		var g1 = group.gstr1_totals || {};
+		var tfoot = [
+			tr([
+				"", "", "", __("Invoices Subtotal ({0})", [s.count || 0]), __("Regular/POS"),
+				currency(s.taxable_amount), currency(s.cgst), currency(s.sgst), currency(s.igst), currency(s.total_tax),
+			], "font-weight:600;background:#f2f6fa;", [0, 4]),
+			tr([
+				"", "", "", __("Less: Credit Notes ({0})", [cn.count || 0]), __("CN/POS-CN"),
+				currency(cn.taxable_amount), currency(cn.cgst), currency(cn.sgst), currency(cn.igst), currency(cn.total_tax),
+			], "font-weight:600;background:#fdf2f2;color:#991b1b;", [0, 4]),
+			tr([
+				"", "", "", __("Net B2CS Total ({0} Docs)", [group.invoice_count]), __("Net"),
+				currency(t.taxable_amount), currency(t.cgst), currency(t.sgst), currency(t.igst), currency(t.total_tax),
+			], "font-weight:700;background:#d6e4f0;", [0, 4]),
+		];
+		var note = "";
+		if (Math.abs(g1.rounding_diff_taxable || 0) >= 0.01 || Math.abs(g1.tax_diff_vs_rate || 0) >= 0.01) {
+			note = '<div class="text-muted small mt-2">' +
+				__("GSTR-1 Rate Check ({0}%): Rate Tax = <b>{1}</b> vs Books Tax = <b>{2}</b> (Diff: <b>{3}</b>)",
+					[group.rate, currency(g1.rate_tax), currency(t.total_tax), signed_currency(g1.tax_diff_vs_rate)]) +
+				(Math.abs(g1.rounding_diff_taxable || 0) >= 0.01
+					? " · " + __("Unrounded Taxable = <b>{0}</b> (Diff: {1})", [currency(g1.taxable_amount), signed_currency(g1.rounding_diff_taxable)])
+					: "") +
+				"</div>";
+		}
+		return table(hdr, rows, tfoot) + note;
 	}
 
-	function table(headers, body_rows) {
+	function stat_card(label, value, sub, bg, border, color) {
+		return '<div style="flex:1 1 210px;background:' + bg + ";border:1px solid " + border +
+			';border-radius:8px;padding:10px 14px;">' +
+			'<div style="font-size:11px;font-weight:600;color:' + color + ';opacity:0.85;">' + label + "</div>" +
+			'<div style="font-size:17px;font-weight:700;color:' + color + ';margin:2px 0;">' + value + "</div>" +
+			'<div style="font-size:11px;color:#475569;">' + sub + "</div></div>";
+	}
+
+	function table(headers, body_rows, tfoot_rows) {
 		var th = headers.map(function (h) { return "<th>" + h + "</th>"; }).join("");
-		return '<table class="table table-bordered table-sm" style="font-size:13px;">' +
-			"<thead><tr>" + th + "</tr></thead><tbody>" + body_rows.join("") + "</tbody></table>";
+		var tf = (tfoot_rows && tfoot_rows.length) ? ("<tfoot>" + tfoot_rows.join("") + "</tfoot>") : "";
+		return '<table class="table table-bordered table-sm" style="font-size:12.5px;margin-bottom:0;">' +
+			"<thead><tr>" + th + "</tr></thead><tbody>" + body_rows.join("") + "</tbody>" + tf + "</table>";
 	}
 
-	function tr(cells, style) {
+	function tr(cells, style, center_cols) {
+		center_cols = center_cols || [];
 		var tds = cells.map(function (c, i) {
-			var align = (i === 0 || i === cells.length - 5) ? "" : (typeof c === "number" || (typeof c === "string" && c.startsWith("₹"))) ? ' style="text-align:right;"' : "";
+			var align = "";
+			if (center_cols.indexOf(i) !== -1) {
+				align = ' style="text-align:center;"';
+			} else if (typeof c === "number" || (typeof c === "string" && (c.indexOf("₹") !== -1))) {
+				align = ' style="text-align:right;white-space:nowrap;"';
+			}
 			return "<td" + align + ">" + c + "</td>";
 		}).join("");
 		return '<tr style="' + style + '">' + tds + "</tr>";
@@ -255,6 +384,13 @@ frappe.pages["gstr-1-b2cs"].on_page_load = function (wrapper) {
 		var abs = Math.abs(n);
 		var fmt = "₹ " + abs.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 		return n < 0 ? "(" + fmt + ")" : fmt;
+	}
+
+	function signed_currency(val) {
+		var n = parseFloat(val) || 0;
+		if (Math.abs(n) < 0.005) return "₹ 0.00";
+		var sign = n > 0 ? "+" : "-";
+		return sign + "₹ " + Math.abs(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 	}
 
 	function _download_b64(b64, filename) {
