@@ -290,6 +290,11 @@ def _guard(tab=None):
 _NOT_DISABLED_SO = "(so.name IS NULL OR IFNULL(so.custom_old_record_item_is_disabled, 0) = 0)"
 _NOT_DISABLED_SO2 = "(so2.name IS NULL OR IFNULL(so2.custom_old_record_item_is_disabled, 0) = 0)"
 
+# Bulk / make-to-stock Sales Orders (custom_is_bulk_order) live only in the Bulk Production tab — they
+# never go through the merchandiser / final approval flow, the Sales Tracker, or the billing flow. Their
+# only approval is the one-step Bulk Approve transition. NULL-tolerant for the same reason as above.
+_NOT_BULK_SO = "(so.name IS NULL OR IFNULL(so.custom_is_bulk_order, 0) = 0)"
+
 
 def _date_range(days):
     """The page's date filter: "Last N days" (a number) or a custom range sent as
@@ -1062,6 +1067,7 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         # pending-approval orders belong in the SO Approvals tab.
         conditions = ["so.docstatus = 1", "so.transaction_date >= %(from_date)s AND so.transaction_date < %(to_next)s"]
     conditions.append(_NOT_DISABLED_SO)
+    conditions.append(_NOT_BULK_SO)   # bulk orders live only in the Bulk Production tab
     params = {"from_date": from_date, "to_next": _to_next(days)}
     list_key = "tracker.so" if tab == "tracker" else tab   # the table's own filters (_tf)
     _add_party_filter(conditions, params, customer="so.customer", list_key=list_key)
@@ -1685,6 +1691,12 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
 
     _attach_creator_names(page_rows, material_requests["rows"], ewo["ewo_fp"]["rows"], ewo["ewo_pn"]["rows"])
 
+    # Bulk / make-to-stock orders — their own Sales-Tracker sub-tab (full production tracking), keyed on the
+    # customer's Bulk Production flag (mirrored to the order as custom_is_bulk_order). These orders are kept
+    # out of every OTHER list/count here (_NOT_BULK_SO); this sub-tab is the one place they surface.
+    from erp_dacsinc_custom import bulk_order
+    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search)
+
     return {
         "rows": page_rows,
         "total": total,
@@ -1695,6 +1707,7 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
         "material_requests": material_requests,
         "ewo_fp": ewo["ewo_fp"],
         "ewo_pn": ewo["ewo_pn"],
+        "bulk": bulk,
     }
 
 
@@ -5777,7 +5790,7 @@ def get_pending_approvals(search=None, merchandiser=None, approval_stage=None, p
     _guard_tab("approval")
     setup_sales_order_workflow()
     
-    conditions = ["so.docstatus = 0", _NOT_DISABLED_SO]
+    conditions = ["so.docstatus = 0", _NOT_DISABLED_SO, _NOT_BULK_SO]
     params = {}
     _add_party_filter(conditions, params, customer="so.customer", list_key="approval")
     # The page's "Last N days" — by order date, like the Sales Tracker.
@@ -6273,7 +6286,7 @@ def setup_sales_order_workflow(force=False):
         role_doc.insert(ignore_permissions=True)
 
     # Ensure Workflow Actions exist in Workflow Action Master
-    for a in ["Submit for Merchandiser Approval", "Approve", "Reject"]:
+    for a in ["Submit for Merchandiser Approval", "Approve", "Reject", "Bulk Approve"]:
         if not frappe.db.exists("Workflow Action Master", a):
             action_doc = frappe.new_doc("Workflow Action Master")
             action_doc.workflow_action_name = a
@@ -6319,7 +6332,10 @@ def setup_sales_order_workflow(force=False):
         "action": "Submit for Merchandiser Approval",
         "next_state": "Pending Merchandiser Approval",
         "allowed": "All",
-        "allow_self_approval": 1
+        "allow_self_approval": 1,
+        # NOT for bulk / make-to-stock orders — those go Draft → Approved via "Bulk Approve" only, never through
+        # the merchandiser sales flow. A normal order (flag 0/NULL) still matches, so it is unchanged.
+        "condition": "doc.custom_is_bulk_order != 1"
     })
     workflow.append("transitions", {
         "state": "Draft",
@@ -6327,6 +6343,24 @@ def setup_sales_order_workflow(force=False):
         "next_state": "Rejected",
         "allowed": "All"
     })
+    # Bulk / make-to-stock orders: one-step Draft → Approved, and ONLY for an order carrying the bulk flag
+    # (the condition). A normal order never matches, so every other transition is left exactly as it was
+    # (see bulk_order.py). Allowed to the Bulk Order Approver bridge role (synced from Admin Settings > Bulk
+    # Production Approval) plus System Manager / Super Admin, same as the final-approval transition — a row
+    # per role is Frappe's way to allow any one of several roles. allow_self_approval=1: a bulk order has no
+    # customer/merchandiser, so whoever may approve it can.
+    bulk_roles = ["System Manager", "Super Admin"]
+    if frappe.db.exists("Role", "Bulk Order Approver"):
+        bulk_roles.append("Bulk Order Approver")
+    for bulk_role in bulk_roles:
+        workflow.append("transitions", {
+            "state": "Draft",
+            "action": "Bulk Approve",
+            "next_state": "Approved",
+            "allowed": bulk_role,
+            "condition": "doc.custom_is_bulk_order == 1",
+            "allow_self_approval": 1
+        })
     # allow_self_approval=1 on the Approve transition only (not Reject —
     # rejecting your own order needs no such exception): the creator of a
     # Sales Order may push it through the merchandiser-approval step

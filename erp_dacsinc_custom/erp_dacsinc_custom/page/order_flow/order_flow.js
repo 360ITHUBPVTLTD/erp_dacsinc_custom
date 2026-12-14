@@ -11,7 +11,7 @@ frappe.pages['order-flow'].on_page_load = function (wrapper) {
         single_column: true
     });
     const dashboard = new OrderFlow(page);
-    wrapper.on_page_show = function() {
+    wrapper.on_page_show = function () {
         dashboard.refresh(true);
     };
 };
@@ -24,22 +24,22 @@ const OF_PREFS_KEY = 'dac_order_flow_filters';
 // and its counts all read from here, so a stage can never appear in one place with
 // a different label or a stale count.
 const OF_STAGES = [
-    { key: 'all',              label: 'All Open',           mod: '',          tile: 'info',      hint: 'Total active Sales Orders' },
-    { key: 'need_to_bill',     label: 'Dispatched — Invoice Pending', mod: 'bill', tile: 'need-bill', hint: 'Delivery Note submitted (dispatched) — create the Sales Invoice to mark it Delivered' },
-    { key: 'draft_pick_list',  label: 'Draft Pick List',    mod: 'draft',     tile: 'draft',     hint: 'Pick List in draft — needs submit' },
-    { key: 'ready_to_deliver', label: 'Ready to Dispatch',  mod: 'dn',        tile: 'dn',        hint: 'Pick List submitted — create/submit the Delivery Note (a draft DN = To Be Dispatched)' },
-    { key: 'stock_received',   label: 'Stock Arrived',      mod: 'rcpt',      tile: 'rcpt',      hint: 'Receipt done — needs Pick List' },
-    { key: 'receipt_draft',    label: 'Receiving (Draft PR)', mod: 'draft',   tile: 'draft',     hint: 'Draft Receipt exists — not posted to stock yet, needs submit' },
-    { key: 'in_jobwork',       label: 'In Job Work',        mod: 'jw',        tile: 'jw',        hint: 'Active subcontracting POs' },
-    { key: 'in_embroidery',    label: 'Embroidery',         mod: 'emb',       tile: 'emb',       hint: 'Active embroidery work' },
-    { key: 'awaiting_stock',   label: 'Awaiting Stock (PO)', mod: 'po',       tile: 'wait',      hint: 'PO active — waiting for supplier receipt' },
+    { key: 'all', label: 'All Open', mod: '', tile: 'info', hint: 'Total active Sales Orders' },
+    { key: 'need_to_bill', label: 'Dispatched — Invoice Pending', mod: 'bill', tile: 'need-bill', hint: 'Delivery Note submitted (dispatched) — create the Sales Invoice to mark it Delivered' },
+    { key: 'draft_pick_list', label: 'Draft Pick List', mod: 'draft', tile: 'draft', hint: 'Pick List in draft — needs submit' },
+    { key: 'ready_to_deliver', label: 'Ready to Dispatch', mod: 'dn', tile: 'dn', hint: 'Pick List submitted — create/submit the Delivery Note (a draft DN = To Be Dispatched)' },
+    { key: 'stock_received', label: 'Stock Arrived', mod: 'rcpt', tile: 'rcpt', hint: 'Receipt done — needs Pick List' },
+    { key: 'receipt_draft', label: 'Receiving (Draft PR)', mod: 'draft', tile: 'draft', hint: 'Draft Receipt exists — not posted to stock yet, needs submit' },
+    { key: 'in_jobwork', label: 'In Job Work', mod: 'jw', tile: 'jw', hint: 'Active subcontracting POs' },
+    { key: 'in_embroidery', label: 'Embroidery', mod: 'emb', tile: 'emb', hint: 'Active embroidery work' },
+    { key: 'awaiting_stock', label: 'Awaiting Stock (PO)', mod: 'po', tile: 'wait', hint: 'PO active — waiting for supplier receipt' },
     // Not a stage: an order can sit at ANY stage while its raw material is
     // ready to be subcontracted, so this filters on its own row flag
     // (rm_ready_for_sco) rather than on stage_key. See OF_FLAG_STAGES.
-    { key: 'rm_ready_for_sco', label: 'RM Ready — Make Subcontract PO', mod: 'jw',      tile: 'jw',        hint: 'This order\'s own raw material is in stock — a Subcontract PO can be raised now' },
-    { key: 'newly_created',    label: 'Nothing Raised Yet', mod: 'new',       tile: 'new',       hint: 'Nothing raised yet — waiting for raw material, RM ready for a Subcontract PO, or trade items to buy' },
-    { key: 'overdue',          label: 'Overdue',            mod: 'due',       tile: 'bad',       hint: 'Past delivery date' },
-    { key: 'completed',        label: 'Completed',          mod: 'ok',        tile: 'ok',        hint: 'Fully delivered and billed, or closed' }
+    { key: 'rm_ready_for_sco', label: 'RM Ready — Make Subcontract PO', mod: 'jw', tile: 'jw', hint: 'This order\'s own raw material is in stock — a Subcontract PO can be raised now' },
+    { key: 'newly_created', label: 'Nothing Raised Yet', mod: 'new', tile: 'new', hint: 'Nothing raised yet — waiting for raw material, RM ready for a Subcontract PO, or trade items to buy' },
+    { key: 'overdue', label: 'Overdue', mod: 'due', tile: 'bad', hint: 'Past delivery date' },
+    { key: 'completed', label: 'Completed', mod: 'ok', tile: 'ok', hint: 'Fully delivered and billed, or closed' }
 ];
 
 // Summary key that holds the count for each stage.
@@ -76,28 +76,28 @@ const OF_TAB_FILTERS = {
     approval: { doctypes: ['Sales Order', 'Comment'] },
     // Lists Sales Orders, with a Document Flow column covering every document
     // raised against them — so the whole journey belongs on this tab.
-    tracker:  { doctypes: null },
+    tracker: { doctypes: null },
     // Lists Purchase Orders, receipts and draft supplier bills.
     purchase: { doctypes: ['Purchase Order', 'Purchase Receipt', 'Purchase Invoice'] },
     // Lists subcontract POs, embroidery work orders and their receipts.
-    jobwork:  { doctypes: ['Purchase Order', 'Job Work (Subcontract)', 'Embroidery Work Order', 'Subcontracting Receipt'] },
+    jobwork: { doctypes: ['Purchase Order', 'Job Work (Subcontract)', 'Embroidery Work Order', 'Subcontracting Receipt'] },
     // Lists customer invoices, supplier bills and jobber bills.
     accounts: { doctypes: ['Sales Invoice', 'Purchase Invoice'] },
     // Lists Sales Orders with a submitted Pick List still waiting on a
     // Delivery Note or Sales Invoice — Pick List submission is what puts an
     // order in this queue, DN/SI creation is what takes it out.
-    billing:  { doctypes: ['Pick List', 'Delivery Note', 'Sales Invoice'] },
+    billing: { doctypes: ['Pick List', 'Delivery Note', 'Sales Invoice'] },
     // A live inventory report, not a document feed — no notification stream,
     // so this never matches a real event doctype.
-    stock:    { doctypes: ['__no_notifications__'] },
+    stock: { doctypes: ['__no_notifications__'] },
     // The Pick Lists themselves are the rows here, so any Pick List event
     // (created, submitted, delivered against) is a real change to this tab.
     picklist: { doctypes: ['Pick List'] },
     // Lists embroidery stock transfers (Embroidery Work Orders of work type Stock Transfer), which carry
     // no Sales Order — filter_tab_rows keeps only those here, and keeps them off Job Work.
-    uniform:  { doctypes: ['Embroidery Work Order'] },
+    uniform: { doctypes: ['Embroidery Work Order'] },
     // Make Kit / Break Kit Stock Entries (kit_api.py) — no notification stream.
-    kit:      { doctypes: ['__no_notifications__'] }
+    kit: { doctypes: ['__no_notifications__'] }
 };
 
 // Legacy alias — keeps any remaining callers using the old name working.
@@ -112,17 +112,17 @@ const OF_TAB_DOCTYPES = Object.fromEntries(
 // may see which tab is server-side config (Admin Settings > Order Flow) —
 // this array only ever describes what a tab IS, never who may see it.
 const OF_TABS = [
-    { key: 'approval', label: 'SO Approvals',         icon: 'fa-check-square-o' },
-    { key: 'tracker',  label: 'Sales Tracker',        icon: 'fa-list-ul' },
-    { key: 'picklist', label: 'Pick Lists',           icon: 'fa-hand-paper-o' },
-    { key: 'purchase', label: 'Purchase Flow',        icon: 'fa-shopping-cart' },
-    { key: 'jobwork',  label: 'Job Work',             icon: 'fa-cogs' },
-    { key: 'stock',    label: 'Stock Tracker',        icon: 'fa-cubes' },
-    { key: 'billing',  label: 'Pending DN/SI',         icon: 'fa-truck' },
-    { key: 'accounts', label: 'Finance',              icon: 'fa-calculator' },
-    { key: 'uniform',  label: 'Embroidery Transfers', icon: 'fa-random' },
-    { key: 'logistics', label: 'Logistics',           icon: 'fa-flag-checkered' },
-    { key: 'kit',      label: 'Kits',                 icon: 'fa-gift' }
+    { key: 'approval', label: 'SO Approvals', icon: 'fa-check-square-o' },
+    { key: 'tracker', label: 'Sales Tracker', icon: 'fa-list-ul' },
+    { key: 'picklist', label: 'Pick Lists', icon: 'fa-hand-paper-o' },
+    { key: 'purchase', label: 'Purchase Flow', icon: 'fa-shopping-cart' },
+    { key: 'jobwork', label: 'Job Work', icon: 'fa-cogs' },
+    { key: 'stock', label: 'Stock Tracker', icon: 'fa-cubes' },
+    { key: 'billing', label: 'Pending DN/SI', icon: 'fa-truck' },
+    { key: 'accounts', label: 'Finance', icon: 'fa-calculator' },
+    { key: 'uniform', label: 'Embroidery Transfers', icon: 'fa-random' },
+    { key: 'logistics', label: 'Logistics', icon: 'fa-flag-checkered' },
+    { key: 'kit', label: 'Kits', icon: 'fa-gift' }
 ];
 
 // Tab display names, for messages that name the tab being acted on.
@@ -132,29 +132,33 @@ const OF_TAB_LABELS = Object.fromEntries(OF_TABS.map(t => [t.key, t.label]));
 // Which document types each visible table lists — a change to one of them by another user
 // is worth an "update waiting" note (is_relevant_change). '*' = the tab's only table.
 const OF_TABLE_DOCTYPES = {
-    tracker:  { so: ['Sales Order'], mr: ['Material Request'], fp: ['Embroidery Work Order'], pn: ['Embroidery Work Order'] },
+    tracker: { so: ['Sales Order'], mr: ['Material Request'], fp: ['Embroidery Work Order'], pn: ['Embroidery Work Order'] },
     purchase: { po: ['Purchase Order'], receipt: ['Purchase Receipt', 'Subcontracting Receipt'], bill: ['Purchase Order', 'Purchase Invoice', 'Purchase Receipt'] },
-    jobwork:  { po: ['Purchase Order', 'Subcontracting Order'], receipt: ['Purchase Receipt', 'Subcontracting Receipt'],
-                fp: ['Embroidery Work Order'], pn: ['Embroidery Work Order'] },
-    accounts: { receivables: ['Sales Invoice', 'Payment Entry', 'Journal Entry'], supplier: ['Purchase Invoice', 'Payment Entry', 'Journal Entry'],
-                jobber: ['Purchase Invoice', 'Payment Entry', 'Journal Entry'] },
+    jobwork: {
+        po: ['Purchase Order', 'Subcontracting Order'], receipt: ['Purchase Receipt', 'Subcontracting Receipt'],
+        fp: ['Embroidery Work Order'], pn: ['Embroidery Work Order']
+    },
+    accounts: {
+        receivables: ['Sales Invoice', 'Payment Entry', 'Journal Entry'], supplier: ['Purchase Invoice', 'Payment Entry', 'Journal Entry'],
+        jobber: ['Purchase Invoice', 'Payment Entry', 'Journal Entry']
+    },
     approval: { '*': ['Sales Order'] },
     picklist: { '*': ['Pick List'] },
-    billing:  { '*': ['Delivery Note', 'Sales Invoice', 'Pick List'] },
-    uniform:  { '*': ['Embroidery Work Order'] },
+    billing: { '*': ['Delivery Note', 'Sales Invoice', 'Pick List'] },
+    uniform: { '*': ['Embroidery Work Order'] },
     logistics: { '*': ['Sales Invoice'] },
-    kit:      { '*': ['Stock Entry'] },
+    kit: { '*': ['Stock Entry'] },
 };
 
 // Toolbar Status filter, per list (order_flow_api._STATUS_SQL has the conditions).
 // `closed`: the option finds documents "Open orders" hides, so choosing it switches to "All orders".
 const OF_STATUS_OPTIONS = {
     po: [['not_received', 'Not received'], ['partly_received', 'Partly received'], ['fully_received', 'Fully received'],
-         ['not_billed', 'Not billed'], ['partly_billed', 'Partly billed'], ['fully_billed', 'Fully billed', 1],
-         ['overdue', 'Overdue (past expected date)']],
+    ['not_billed', 'Not billed'], ['partly_billed', 'Partly billed'], ['fully_billed', 'Fully billed', 1],
+    ['overdue', 'Overdue (past expected date)']],
     receipt: [['to_bill', 'To bill'], ['completed', 'Billed (completed)', 1], ['returns', '↩ Returns (goods sent back)']],
     mr: [['pending', 'Pending (not ordered)'], ['partly_ordered', 'Partly ordered'], ['ordered', 'Fully ordered'],
-         ['partly_received', 'Partly received'], ['received', 'Fully received', 1]],
+    ['partly_received', 'Partly received'], ['received', 'Fully received', 1]],
     ewo: [['not_received', 'Nothing received yet'], ['partly_received', 'Partly received'], ['fully_received', 'Fully received', 1]],
     // Credit / Debit Notes are not in the invoice lists any more — they have their own sub-tab (Returns / Notes)
     inv: [['unpaid', 'Unpaid'], ['partly_paid', 'Partly paid'], ['overdue', 'Overdue'], ['paid', 'Paid', 1]],
@@ -169,16 +173,16 @@ const OF_STATUS_OPTIONS = {
 const OF_EWO_STAGE = {
     ewo_fp: [['Sent to Full Piece Jobber', 'Sent to jobber'], ['Received from Full Piece Jobber', 'Received from jobber']],
     ewo_pn: [['Pending Process Start', 'Pending start'], ['Received from Jobber (Internal)', 'Received (internal)'],
-             ['Sent to Panel Jobber', 'Sent to panel jobber'], ['Received from Panel Jobber', 'Received from panel jobber'],
-             ['Returned to Jobber (Closed)', 'Returned (closed)']],
+    ['Sent to Panel Jobber', 'Sent to panel jobber'], ['Received from Panel Jobber', 'Received from panel jobber'],
+    ['Returned to Jobber (Closed)', 'Returned (closed)']],
 };
 const OF_GOODS = (word) => [['fully', `Fully ${word}`], ['partly', `Partly ${word}`], ['not', `Not ${word}`]];
 // Not / Partly / Fully <word>; `closed_fully` when "fully" is something "Open orders" hides.
 const OF_TRI = (word, closed_fully) => [['not', `Not ${word}`], ['partly', `Partly ${word}`], ['fully', `Fully ${word}`, closed_fully ? 1 : 0]];
 const OF_PO_FILTERS = [['received', 'select', OF_TRI('received'), 'Received'], ['billed', 'select', OF_TRI('billed', true), 'Billed'],
-    ['overdue', 'select', [['yes', 'Overdue (past expected date)']], 'Overdue']];
+['overdue', 'select', [['yes', 'Overdue (past expected date)']], 'Overdue']];
 const OF_EWO_FILTERS = (key, jobber_label) => [['received', 'select', OF_TRI('received', true), 'Received'],
-    ['stage', 'select', OF_EWO_STAGE[key], 'Stage'], ['supplier', 'link', 'Supplier', jobber_label]];
+['stage', 'select', OF_EWO_STAGE[key], 'Stage'], ['supplier', 'link', 'Supplier', jobber_label]];
 // Stock Tracker counts for this warehouse by default (the store everything is picked from).
 const OF_MAIN_WAREHOUSE = 'VV Puram - IND';
 
@@ -191,44 +195,44 @@ const OF_CATEGORY_TABS = ['approval', 'billing', 'picklist'];
 const OF_TABLE_FILTERS = {
     'approval': [['approval_stage', 'mirror', '#of-approval-stage', 'Approval stage'], ['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['customer', 'link', 'Customer']],
     'tracker.so': [['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['industry', 'mirror', '#of-tracker-industry', 'Industry'], ['order_category', 'mirror', '#of-tracker-category', 'Order Category'],
-        ['delivery', 'select', [['not', 'Not dispatched'], ['partly', 'Partly dispatched'], ['fully', 'Fully dispatched', 1]], 'Dispatch'],
-        ['customer', 'link', 'Customer']],
+    ['delivery', 'select', [['not', 'Not dispatched'], ['partly', 'Partly dispatched'], ['fully', 'Fully dispatched', 1]], 'Dispatch'],
+    ['customer', 'link', 'Customer']],
     'tracker.mr': [['ordered', 'select', OF_TRI('ordered'), 'Ordered'], ['received', 'select', OF_TRI('received', true), 'Received'],
-        ['type', 'select', [['purchase', 'Purchase'], ['transfer', 'Material Transfer']], 'Type'],
-        ['customer', 'link', 'Customer'], ['pos', 'pos']],
+    ['type', 'select', [['purchase', 'Purchase'], ['transfer', 'Material Transfer']], 'Type'],
+    ['customer', 'link', 'Customer'], ['pos', 'pos'], ['bulk', 'bulk']],
     'tracker.ewo_fp': OF_EWO_FILTERS('ewo_fp', 'Jobber').concat([['customer', 'link', 'Customer']]),
     'tracker.ewo_pn': OF_EWO_FILTERS('ewo_pn', 'Jobber').concat([['customer', 'link', 'Customer']]),
     'picklist': [['merchandiser', 'mirror', '#of-merchandiser', 'Merchandiser'], ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['status', 'status', 'pl', 'Status'], ['customer', 'link', 'Customer'], ['item', 'link', 'Item']],
-    'purchase.po': OF_PO_FILTERS.concat([['supplier', 'link', 'Supplier'], ['customer', 'link', 'Customer']]),
-    'purchase.receipt': [['status', 'status', 'receipt', 'Billing'], ['supplier', 'link', 'Supplier']],
+    'purchase.po': OF_PO_FILTERS.concat([['supplier', 'link', 'Supplier'], ['customer', 'link', 'Customer'], ['bulk', 'bulk']]),
+    'purchase.receipt': [['status', 'status', 'receipt', 'Billing'], ['supplier', 'link', 'Supplier'], ['bulk', 'bulk']],
     'purchase.bill': [['supplier', 'link', 'Supplier']],
     'jobwork.po': OF_PO_FILTERS.concat([['sco', 'select', [['has', 'Made'], ['missing', 'Not made']], 'Subcontracting order'],
-        ['supplier', 'link', 'Supplier', 'Jobber']]),
-    'jobwork.receipt': [['status', 'status', 'receipt', 'Billing'], ['supplier', 'link', 'Supplier', 'Jobber']],
+    ['supplier', 'link', 'Supplier', 'Jobber'], ['bulk', 'bulk']]),
+    'jobwork.receipt': [['status', 'status', 'receipt', 'Billing'], ['supplier', 'link', 'Supplier', 'Jobber'], ['bulk', 'bulk']],
     'jobwork.ewo_fp': OF_EWO_FILTERS('ewo_fp', 'Jobber'),
     'jobwork.ewo_pn': OF_EWO_FILTERS('ewo_pn', 'Jobber'),
     'stock': [['warehouse', 'mirror', '#of-stock-warehouse', 'Warehouse'], ['stock', 'select', [['in', 'In stock'], ['out', 'No stock']], 'Stock']],
     // "Waiting for invoice" is on by default (the empty value): only orders with delivered qty not
     // yet invoiced, fully or partly; "All orders" shows the whole queue (order_flow_api.get_billing_flow).
     'billing': [['invoice', 'select', [['all', 'All orders']], 'Waiting for invoice', 'Yes (incl. partly invoiced)'],
-        ['stage', 'select', [['deliver', 'Ready for Delivery Note'], ['bill', 'Needs invoice']], 'Stage'],
-        ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['customer', 'link', 'Customer']],
+    ['stage', 'select', [['deliver', 'Ready for Delivery Note'], ['bill', 'Needs invoice']], 'Stage'],
+    ['order_category', 'mirror', '#of-tracker-category', 'Order Category'], ['customer', 'link', 'Customer']],
     // e-Invoice / e-Way Bill (order_flow_api._EINV_CHOICES / _EWB_CHOICES): any of them may be a paid
     // invoice, so each one switches to All orders (the third value).
     'accounts.receivables': [['status', 'status', 'inv', 'Payment'], ['goods', 'select', OF_GOODS('delivered'), 'Delivery'],
-        ['einvoice', 'select', [['generated', 'Generated', 1], ['pending', 'Not generated (pending)', 1], ['cancelled', 'Cancelled', 1], ['na', 'Not applicable', 1]], 'e-Invoice'],
-        ['ewaybill', 'select', [['generated', 'Generated', 1], ['pending', 'Not generated (pending)', 1], ['cancelled', 'Cancelled', 1], ['na', 'Not applicable', 1]], 'e-Way Bill'],
-        ['customer', 'link', 'Customer'], ['pos', 'pos']],
+    ['einvoice', 'select', [['generated', 'Generated', 1], ['pending', 'Not generated (pending)', 1], ['cancelled', 'Cancelled', 1], ['na', 'Not applicable', 1]], 'e-Invoice'],
+    ['ewaybill', 'select', [['generated', 'Generated', 1], ['pending', 'Not generated (pending)', 1], ['cancelled', 'Cancelled', 1], ['na', 'Not applicable', 1]], 'e-Way Bill'],
+    ['customer', 'link', 'Customer'], ['pos', 'pos']],
     'accounts.supplier': [['status', 'status', 'inv', 'Payment'], ['goods', 'select', OF_GOODS('received'), 'Receipt'], ['supplier', 'link', 'Supplier']],
     'accounts.jobber': [['status', 'status', 'inv', 'Payment'], ['goods', 'select', OF_GOODS('received'), 'Receipt'], ['supplier', 'link', 'Supplier', 'Jobber']],
     // Finance › Returns / Notes (order_flow_api._accounts_notes)
     // Type (kind) is chosen with the Credit / Debit Notes buttons above the table (of_notes_kind_bar)
     'accounts.notes': [['next', 'select', [['refund', 'Credit / refund pending'], ['draft', 'Draft — to submit'], ['settled', 'Settled', 1]], 'Status'],
-        ['party', 'link', 'Customer', 'Customer / Supplier']],
+    ['party', 'link', 'Customer', 'Customer / Supplier']],
     'uniform': [['status', 'mirror', '#of-uniform-status', 'Status']],
     'logistics': [['lr', 'select', [['missing', 'LR No. missing'], ['filled', 'LR No. filled', 1]], 'LR No.'],
-        ['signed', 'select', [['missing', 'Signed copy missing'], ['uploaded', 'Signed copy uploaded', 1]], 'Signed copy'],
-        ['customer', 'link', 'Customer'], ['supplier', 'link', 'Supplier', 'Transporter'], ['pos', 'pos']],
+    ['signed', 'select', [['missing', 'Signed copy missing'], ['uploaded', 'Signed copy uploaded', 1]], 'Signed copy'],
+    ['customer', 'link', 'Customer'], ['supplier', 'link', 'Supplier', 'Transporter'], ['pos', 'pos']],
 };
 
 // "Seen" is recorded per tab and per user, so it always has to be asked about a
@@ -257,7 +261,9 @@ class OrderFlow {
         this.perms = null;   // filled from the server; gates the final-approval tab + tab visibility
         this.days = 120;
         this.table_filters = {}; // each table's own filters: {"<tab>.<table>": {field: value}} — OF_TABLE_FILTERS
+        this.only_bulk = {};     // the "Only Bulk" checkbox per table (client-side, keyed by OF_TABLE_FILTERS key)
         this.tf_options = {};    // each table's dropdown values from the server (filter_options)
+        this.load_bulk_so_set(); // set of bulk / make-to-stock Sales Orders — flags & filters rows across every tab
         this.scope = 'open';
         this.stage_filter = 'all';
         this.search = '';        // the active tab's search box — each tab keeps its own (this.searches)
@@ -547,6 +553,40 @@ class OrderFlow {
         const state = this.capture_view_state();
         this.paint(data);
         this.restore_view_state(state);
+        this.apply_all_bulk_filters();
+    }
+
+    // The set of bulk / make-to-stock Sales Orders, loaded once. of_so_links() reads it (window._of_bulk_sos)
+    // to stamp a "BULK" chip on every row — MR / PO / PR / SCO / SI / billing — that references one, and the
+    // "Only Bulk" checkbox filters on it. No per-tab query changes, so normal rows are untouched.
+    load_bulk_so_set() {
+        frappe.call({ method: 'erp_dacsinc_custom.bulk_order.all_bulk_so_names' }).then((r) => {
+            window._of_bulk_sos = new Set(r && r.message ? r.message : []);
+            // If a tab is already on screen, repaint it so the chips appear immediately.
+            if (this.active && this.cache) {
+                const k = Object.keys(this.cache).find(x => x.startsWith(`${this.active}:`));
+                if (k) this.paint_keeping_view(this.cache[k]);
+            }
+        });
+    }
+
+    // Hide rows that don't carry a BULK chip in a table whose "Only Bulk" box is ticked. Pure client-side —
+    // keyed off the chip of_so_links() stamps, so it needs no backend filter and can't disturb other flows.
+    apply_bulk_filter(key) {
+        const on = !!this.only_bulk[key];
+        const $row = this.$body.find(`.of-tf-row[data-list="${of_esc(key)}"]`);
+        const $card = $row.closest('.of-card');
+        $card.find('tbody tr').each((i, el) => {
+            const $tr = $(el);
+            if ($tr.hasClass('of-so-details-row') || $tr.hasClass('of-doc-items-row')
+                || $tr.hasClass('of-ewo-items-row') || $tr.hasClass('of-empty-row')) return;
+            if (!on) { $tr.removeClass('of-hidden-bulk'); return; }
+            $tr.toggleClass('of-hidden-bulk', $tr.find('.of-bulk-chip').length === 0);
+        });
+    }
+
+    apply_all_bulk_filters() {
+        Object.keys(this.only_bulk).forEach(k => this.only_bulk[k] && this.apply_bulk_filter(k));
     }
 
     capture_view_state() {
@@ -711,6 +751,11 @@ class OrderFlow {
             if (type === 'pos') {
                 const on = !!(this.perms && this.perms.show_pos_docs);
                 return field_html(__('POS documents'), `<span class="of-tf-checkwrap"><input type="checkbox" class="of-tf-pos"${on ? ' checked' : ''}> ${__('Show')}</span>`, on);
+            }
+            if (type === 'bulk') {
+                const on = !!this.only_bulk[key];
+                if (on) any = true;
+                return field_html(__('Bulk production'), `<span class="of-tf-checkwrap"><input type="checkbox" class="of-tf-bulk" data-list="${key}"${on ? ' checked' : ''}> ${__('Only Bulk')}</span>`, on);
             }
             return '';
         }).join('');
@@ -1214,6 +1259,7 @@ class OrderFlow {
                             <i class="fa fa-plus"></i> Create <i class="fa fa-caret-down" style="margin-left:3px;"></i>
                         </button>
                         <div class="of-create-menu of-hidden" id="of-create-menu">
+                            <a href="#" id="of-create-bulkprod" title="A make-to-stock production run (school / bulk) — produced into the warehouse, no customer or delivery"><i class="fa fa-industry"></i> Bulk Production Order</a>
                             <a href="/app/material-request/new" target="_blank"><i class="fa fa-file-text-o"></i> Material Request</a>
                             <a href="/app/purchase-order/new" target="_blank"><i class="fa fa-shopping-cart"></i> Purchase Order</a>
                             <a href="/app/purchase-receipt/new" target="_blank"><i class="fa fa-inbox"></i> Purchase Receipt</a>
@@ -1308,7 +1354,7 @@ class OrderFlow {
             const $btn = $(e.currentTarget);
             const sub = $btn.data('subtab');
             const parent_tab = this.active;
-            
+
             if (parent_tab === 'tracker') {
                 this.tracker_subtab = sub;
                 this.$body.find('#of-panel-tracker .of-subtab').removeClass('is-active')
@@ -1317,7 +1363,7 @@ class OrderFlow {
                 this.$body.find('#of-tracker-industry').toggle(sub === 'so');
                 this.$body.find('#of-tracker-category').toggle(sub === 'so');
                 this.update_show_pos_visibility();
-                ['so', 'mr', 'fp', 'pn'].forEach(s => {
+                ['so', 'mr', 'fp', 'pn', 'bulk'].forEach(s => {
                     this.$body.find(`#of-tracker-sec-${s}`).toggleClass('of-hidden', s !== sub);
                 });
                 this.set_tracker_count(this._tracker_data);
@@ -1478,8 +1524,10 @@ class OrderFlow {
         });
         this.$body.on('click', '.of-adjust-btn', (e) => {
             const $b = $(e.currentTarget);
-            const q = new URLSearchParams({ company: frappe.defaults.get_user_default('Company') || '',
-                party_type: $b.data('partyType'), party: String($b.data('party')) });
+            const q = new URLSearchParams({
+                company: frappe.defaults.get_user_default('Company') || '',
+                party_type: $b.data('partyType'), party: String($b.data('party'))
+            });
             window.open(`/app/payment-reconciliation?${q.toString()}`, '_blank');
         });
         // Receive / Pay on an invoice row: the same prompt, starting with that invoice (more of the
@@ -1490,7 +1538,7 @@ class OrderFlow {
                 () => dacs_pay_invoice($b.data('doctype'), String($b.data('name')), () => this.refresh(true)));
         });
         this.$body.on('change', '#of-scope', (e) => { this.scope = e.target.value; this.reset_all_pagination(); this.refresh(true); });
-        this.$body.on('change', '#of-days',  (e) => {
+        this.$body.on('change', '#of-days', (e) => {
             const custom = e.target.value === 'custom';
             this.$body.find('#of-daterange').toggle(custom);
             if (custom) {
@@ -1525,6 +1573,12 @@ class OrderFlow {
         });
         this.$body.on('change', '.of-tf-pos', (e) => {
             this.$body.find('#of-show-pos input').prop('checked', e.target.checked).trigger('change');
+        });
+        // "Only Bulk" — a client-side filter (no server round-trip): hide rows without a BULK chip in this table.
+        this.$body.on('change', '.of-tf-bulk', (e) => {
+            const key = $(e.currentTarget).data('list');
+            if (e.target.checked) this.only_bulk[key] = 1; else delete this.only_bulk[key];
+            this.apply_bulk_filter(key);
         });
         // Search boxes for Customer / Supplier / Jobber / Transporter / Warehouse (of_tf_combo_*).
         this.$body.on('focus input', '.of-tf-combo-input', (e) => of_tf_combo_open(this, $(e.currentTarget), e.type === 'focusin'));
@@ -1623,7 +1677,7 @@ class OrderFlow {
             const tab_label = OF_TAB_LABELS[tab] || tab;
             frappe.confirm(
                 __('Mark all {0} unseen notifications as seen on the {1} tab? Other tabs are not affected.',
-                   [unseen.length, tab_label]),
+                    [unseen.length, tab_label]),
                 () => {
                     // docstatus/status travel with each event: the server keys
                     // "seen" per milestone, so the same document notifies again
@@ -1647,7 +1701,7 @@ class OrderFlow {
                         this.render_activity(this.activity_cache);
                         frappe.show_alert({
                             message: __('{0} notifications marked as seen on the {1} tab.',
-                                        [unseen_events.length, tab_label]),
+                                [unseen_events.length, tab_label]),
                             indicator: 'green'
                         });
                     });
@@ -1767,6 +1821,240 @@ class OrderFlow {
         this.$body.on('click', '#of-create-menu a', () => {
             this.$body.find('#of-create-menu').addClass('of-hidden');
         });
+        // Bulk Production — a guided prompt to create a flagged Sales Order.
+        this.$body.on('click', '#of-create-bulkprod', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            this.$body.find('#of-create-menu').addClass('of-hidden');
+            this.open_bulk_production_dialog();
+        });
+        this.$body.on('click', '#bpp-new', () => this.open_bulk_production_dialog());
+        // Full Production / Only Shortfall toggle for a bulk order (locked once production has started).
+        this.$body.on('click', '.bpp-mode-btn', (e) => {
+            e.stopPropagation();
+            const $b = $(e.currentTarget);
+            if ($b.prop('disabled')) return;
+            const so = String($b.data('so')), mode = $b.data('mode');
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.set_produce_mode', args: { sales_order: so, mode }, freeze: true,
+                callback: () => { frappe.show_alert({ message: __('Produce mode updated'), indicator: 'green' }, 4); this.refresh(true); }
+            });
+        });
+        // Bulk expand toolbar: Search / Refresh and the production aggregate buttons (like the form).
+        this.$body.on('input', '.bpp-item-search', (e) => {
+            const q = ($(e.currentTarget).val() || '').toLowerCase();
+            $(e.currentTarget).closest('.bpp-detail').find('.so-row-main').each(function () {
+                const show = !q || $(this).text().toLowerCase().indexOf(q) >= 0;
+                $(this).toggle(show);
+                // keep a BOM item's raw-material detail row in step with its main row
+                $(this).next('.bpp-rm-detail').each(function () { if (!show) $(this).addClass('of-hidden'); });
+            });
+        });
+        this.$body.on('click', '.bpp-refresh-order', (e) => { e.stopPropagation(); this.refresh(true); });
+        this.$body.on('click', '.bpp-spo-all', (e) => {
+            e.stopPropagation(); const so = String($(e.currentTarget).data('so'));
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.get_bulk_order_plan', args: { sales_order: so },
+                callback: (r) => {
+                    const items = ((r.message || {}).items || []).filter(x => x.action === 'subcontract').map(x => ({ item_code: x.item_code, qty: flt(x.remaining) }));
+                    if (!items.length) { frappe.msgprint({ title: __('Nothing to subcontract yet'), message: __('No item on {0} is ready for a Subcontract PO — the raw material still has to arrive in stock first.', [so]), indicator: 'orange' }); return; }
+                    this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk', { sales_order: so, items: JSON.stringify(items) }, so);
+                }
+            });
+        });
+        this.$body.on('click', '.bpp-fg-po', (e) => {
+            e.stopPropagation(); const so = String($(e.currentTarget).data('so'));
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.get_bulk_order_plan', args: { sales_order: so },
+                callback: (r) => {
+                    const codes = [...new Set(((r.message || {}).items || []).filter(x => x.action === 'po').map(x => x.item_code))];
+                    if (!codes.length) { frappe.msgprint({ title: __('Nothing to purchase'), message: __('No item on {0} needs a Purchase Order right now.', [so]), indicator: 'orange' }); return; }
+                    this.bpp_build_and_open('erpnext.selling.doctype.sales_order.sales_order.make_purchase_order', { source_name: so, selected_items: JSON.stringify(codes.map(c => ({ item_code: c }))) }, so);
+                }
+            });
+        });
+        this.$body.on('click', '.bpp-rm-all', (e) => {
+            e.stopPropagation(); const so = String($(e.currentTarget).data('so'));
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.make_all_rm_mr', args: { sales_order: so }, freeze: true, freeze_message: __('Requesting raw material…'),
+                callback: (r) => { if (r.message) { frappe.show_alert({ message: __('Raw material requested — Material Request {0} created', [r.message]), indicator: 'green' }, 6); window.open(frappe.utils.get_form_link('Material Request', r.message), '_blank'); this.refresh(true); } }
+            });
+        });
+        this.$body.on('click', '.bpp-transfer-all', (e) => { e.stopPropagation(); this.open_bulk_transfer_dialog(String($(e.currentTarget).data('so'))); });
+        // Order Status — where each item of the order is in production (like the form's Order Status).
+        this.$body.on('click', '.bpp-order-status', (e) => {
+            e.stopPropagation(); const so = String($(e.currentTarget).data('so'));
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.get_bulk_order_plan', args: { sales_order: so }, freeze: true,
+                callback: (r) => {
+                    const d = r.message || {};
+                    const rows = (d.items || []).map((it, i) => `<tr>
+                        <td>${i + 1}</td><td style="text-align:left;">${of_esc(it.item_name || it.item_code)}</td>
+                        <td style="text-align:right;">${of_round2(it.qty)}</td><td style="text-align:right;">${of_round2(it.produced)}</td>
+                        <td style="text-align:right;">${of_round2(it.on_order)}</td><td style="text-align:left;">${of_esc(it.stage)}</td></tr>`).join('');
+                    new frappe.ui.Dialog({
+                        title: __('Order Status — {0}', [so]), size: 'large',
+                        fields: [{
+                            fieldtype: 'HTML', fieldname: 'h', options: `<div class="text-muted" style="font-size:12px;margin-bottom:6px;">${__('Where each item of this order is in production.')}</div>
+                            <table class="table table-bordered" style="font-size:12px;"><thead><tr><th>#</th><th style="text-align:left;">${__('Item')}</th><th style="text-align:right;">${__('Required')}</th><th style="text-align:right;">${__('Produced')}</th><th style="text-align:right;">${__('On Order')}</th><th style="text-align:left;">${__('Stage')}</th></tr></thead><tbody>${rows}</tbody>${(d.items || []).length ? `<tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);"><td></td><td style="text-align:left;">${__('Total')} · ${d.items.length} ${d.items.length === 1 ? __('item') : __('items')}</td><td style="text-align:right;">${of_round2(d.items.reduce((s, it) => s + flt_of(it.qty), 0))}</td><td style="text-align:right;">${of_round2(d.items.reduce((s, it) => s + flt_of(it.produced), 0))}</td><td style="text-align:right;">${of_round2(d.items.reduce((s, it) => s + flt_of(it.on_order), 0))}</td><td></td></tr></tfoot>` : ''}</table>`
+                        }]
+                    }).show();
+                }
+            });
+        });
+        // Expand / collapse a bulk order — renders the REAL Sales Order form widget (generate_stock_overview_table)
+        // inline via load_so_details, so the dashboard shows the exact same Item Stock & Action Plan as the form.
+        this.$body.on('click', '.bpp-order-row', (e) => {
+            if ($(e.target).closest('a, button').length) return;
+            const $row = $(e.currentTarget);
+            const $detail = $row.next('.bpp-detail');
+            const was_hidden = $detail.hasClass('of-hidden');
+            $detail.toggleClass('of-hidden');
+            $row.find('.bpp-caret').toggleClass('fa-caret-right fa-caret-down');
+            if (was_hidden) {
+                const so = String($row.data('order'));
+                const $container = $detail.find('.of-so-items-container');
+                frappe.require('/assets/erp_dacsinc_custom/js/sales_order.js', () => {
+                    // Re-fetch on every expand (the widget promises real-time stock) — same as toggle_so_details.
+                    // skip_strip=true: bulk keeps its production actions regardless of sales-tracker view-only rules.
+                    frappe.model.remove_from_locals('Sales Order', so);
+                    this.load_so_details(so, $container, null, true);
+                });
+            }
+        });
+        // Bulk Production tab — client-side search + stage / category filters over the rendered rows.
+        const apply_bpp_filter = () => {
+            const $tools = this.$body.find('.of-bpp-tools');
+            if (!$tools.length) return;
+            const q = ($tools.find('.of-bpp-search').val() || '').toLowerCase().trim();
+            const stage = $tools.find('.of-bpp-stage').val() || '';
+            const cat = $tools.find('.of-bpp-category').val() || '';
+            let shown = 0, total = 0;
+            this.$body.find('.bpp-order-row').each(function () {
+                const $r = $(this);
+                total += 1;
+                const ok = (!q || ($r.attr('data-search') || '').indexOf(q) >= 0)
+                    && (!stage || ($r.attr('data-stage') || '') === stage)
+                    && (!cat || ($r.attr('data-category') || '') === cat);
+                $r.toggle(ok);
+                if (!ok) {
+                    $r.next('.bpp-detail').addClass('of-hidden');
+                    $r.find('.bpp-caret').removeClass('fa-caret-down').addClass('fa-caret-right');
+                } else { shown += 1; }
+            });
+            $tools.find('.of-bpp-count').text((q || stage || cat) ? __('{0} of {1}', [shown, total]) : '');
+        };
+        this.$body.on('input', '.of-bpp-search', apply_bpp_filter);
+        this.$body.on('change', '.of-bpp-stage, .of-bpp-category', apply_bpp_filter);
+        this.$body.on('click', '.of-bpp-clear', (e) => {
+            e.preventDefault();
+            const $tools = this.$body.find('.of-bpp-tools');
+            $tools.find('.of-bpp-search').val('');
+            $tools.find('.of-bpp-stage, .of-bpp-category').val('');
+            apply_bpp_filter();
+        });
+        // Expand a BOM item to see its raw-material breakdown (needed / in stock / short) — lazy-loaded.
+        this.$body.on('click', '.bpp-item-expandable', (e) => {
+            if ($(e.target).closest('a, button').length) return;
+            e.stopPropagation();
+            const $row = $(e.currentTarget);
+            const so = String($row.data('so')), item = String($row.data('item'));
+            const $detail = $row.next('.bpp-rm-detail');
+            $detail.toggleClass('of-hidden');
+            $row.find('.bpp-rm-caret').toggleClass('fa-caret-right fa-caret-down');
+            if (!$detail.hasClass('of-hidden') && !$detail.data('loaded')) {
+                $detail.data('loaded', true);
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.get_item_rm', args: { sales_order: so, item_code: item },
+                    callback: (r) => { $detail.find('.bpp-rm-body').html(this.bpp_rm_html(r.message || {}, so, item)); }
+                });
+            }
+        });
+        // Per-item Next Action in the expanded view — raise the production document and open the draft.
+        this.$body.on('click', '.bpp-item-act', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const $b = $(e.currentTarget), act = $b.data('act'), so = String($b.data('so')), item = String($b.data('item'));
+            if (act === 'po')
+                this.bpp_build_and_open('erpnext.selling.doctype.sales_order.sales_order.make_purchase_order',
+                    { source_name: so, selected_items: JSON.stringify([{ item_code: item }]) }, item);
+            else if (act === 'subcontract')
+                this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_order',
+                    { sales_order: so, item_code: item }, item);
+            else if (act === 'request_rm') this.open_bulk_rm_request_dialog(so, item);
+            else if (act === 'transfer') this.open_bulk_transfer_dialog(so, item);
+            else if (act === 'mr') {
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.make_item_mr', args: { sales_order: so, item_code: item }, freeze: true,
+                    callback: (r) => { if (r.message) { frappe.show_alert({ message: __('Material Request {0} created', [r.message]), indicator: 'green' }, 6); window.open(frappe.utils.get_form_link('Material Request', r.message), '_blank'); this.refresh(true); } }
+                });
+            } else if (act === 'viewrm') {
+                const $row = $(e.currentTarget).closest('.so-row-main');
+                if ($row.next('.bpp-rm-detail').hasClass('of-hidden')) $row.trigger('click');
+            }
+        });
+        // "View" the finished-good stock of an item across every warehouse (same as the form's stock pop-up).
+        this.$body.on('click', '.bpp-view-stock', (e) => {
+            e.preventDefault(); e.stopPropagation();
+            const item = String($(e.currentTarget).data('item'));
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.get_item_stock', args: { item_code: item }, freeze: true,
+                callback: (r) => {
+                    const d = r.message || {};
+                    const rows = (d.rows || []).map(x => `<tr><td style="text-align:left;">${of_esc(x.warehouse)}</td><td class="text-right"><b>${of_round2(x.free)}</b></td></tr>`).join('');
+                    new frappe.ui.Dialog({
+                        title: __('Free Stock — {0}', [item]), size: 'large',
+                        fields: [{
+                            fieldtype: 'HTML', fieldname: 'h', options:
+                                `<table class="table table-bordered" style="font-size:12px;"><thead><tr><th style="text-align:left;">${__('Warehouse')}</th><th class="text-right">${__('Free Stock')}</th></tr></thead><tbody>${rows || `<tr><td colspan="2" class="text-muted" style="text-align:center;">${__('No free stock in any warehouse.')}</td></tr>`}</tbody>${(d.rows || []).length ? `<tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);"><td style="text-align:left;">${__('Total')} · ${d.rows.length} ${d.rows.length === 1 ? __('warehouse') : __('warehouses')}</td><td class="text-right">${of_round2(d.rows.reduce((s, x) => s + flt_of(x.free), 0))}</td></tr></tfoot>` : ''}</table>`
+                        }]
+                    }).show();
+                }
+            });
+        });
+        // Approve a bulk Sales Order (one step — no merchandiser, no GST / address).
+        this.$body.on('click', '.bpp-so-approve', (e) => {
+            const so = String($(e.currentTarget).data('so'));
+            // Proper confirmation: list the items and their production route — BOM items are produced (subcontract
+            // / in-house), non-BOM items are bought (Purchase Order) — before approving and starting production.
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.get_bulk_order_plan', args: { sales_order: so }, freeze: true,
+                callback: (r) => {
+                    const items = ((r.message || {}).items) || [];
+                    const bom_n = items.filter(i => i.is_bom_item).length, buy_n = items.length - bom_n;
+                    const rows = items.map((it, i) => `<tr>
+                        <td class="text-center">${i + 1}</td>
+                        <td style="text-align:left;">${of_esc(it.item_name || it.item_code)}<div class="of-micro text-muted">${of_esc(it.item_code)}</div></td>
+                        <td class="text-right">${of_round2(it.qty)} <span class="of-micro text-muted">${of_esc(it.uom || it.stock_uom || '')}</span></td>
+                        <td style="text-align:left;">${it.is_bom_item
+                            ? `<span class="of-pill of-pill--planned"><i class="fa fa-sitemap"></i> BOM</span> ${__('Produce — Subcontract / In-house')}`
+                            : `<span class="text-muted"><i class="fa fa-shopping-cart"></i> ${__('Buy — Purchase Order')}</span>`}</td>
+                    </tr>`).join('');
+                    const d = new frappe.ui.Dialog({
+                        title: __('Approve Bulk Production Order — {0}', [so]), size: 'large',
+                        fields: [{
+                            fieldtype: 'HTML', fieldname: 'b', options:
+                                `<div class="text-muted" style="font-size:12px;margin-bottom:8px;">${__('Make-to-stock order — produced into stock, no delivery or invoice. Approving starts production for these items:')}</div>
+                             <div style="margin-bottom:8px;font-size:13px;"><b>${items.length}</b> ${__('item(s)')} &middot; <b>${bom_n}</b> ${__('produced from a BOM')} &middot; <b>${buy_n}</b> ${__('bought (no BOM)')}.</div>
+                             <table class="table table-bordered" style="font-size:12px;"><thead><tr>
+                                <th class="text-center" style="width:36px;">#</th><th style="text-align:left;">${__('Item')}</th>
+                                <th class="text-right">${__('Qty')}</th><th style="text-align:left;">${__('Production Route')}</th></tr></thead>
+                                <tbody>${rows || `<tr><td colspan="4" class="text-muted text-center">${__('No items.')}</td></tr>`}</tbody>${items.length ? `<tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);"><td></td><td style="text-align:left;">${__('Total')} · ${items.length} ${items.length === 1 ? __('item') : __('items')}</td><td class="text-right">${of_round2(items.reduce((s, it) => s + flt_of(it.qty), 0))}</td><td></td></tr></tfoot>` : ''}</table>`
+                        }],
+                        primary_action_label: __('Approve & Start Production'),
+                        primary_action: () => {
+                            d.hide();
+                            frappe.call({
+                                method: 'erp_dacsinc_custom.bulk_order.approve_bulk_so', args: { sales_orders: [so] }, freeze: true,
+                                callback: () => { frappe.show_alert({ message: __('Bulk order {0} approved', [so]), indicator: 'green' }, 5); this.refresh(true); }
+                            });
+                        },
+                    });
+                    d.show();
+                }
+            });
+        });
+        // Transfer a bulk order's produced stock to another warehouse.
+        this.$body.on('click', '.bpp-so-transfer', (e) => this.open_bulk_transfer_dialog($(e.currentTarget).data('so')));
+
         $(document).on('click.of-create-dropdown', (e) => {
             if (!$(e.target).closest('#of-create-dropdown').length) {
                 this.$body.find('#of-create-menu').addClass('of-hidden');
@@ -1791,12 +2079,12 @@ class OrderFlow {
         this.$body.on('click', '.of-toggle-stream-header-legacy', () => {
             this.stream_collapsed = !this.stream_collapsed;
             localStorage.setItem(OF_TOGGLE_KEY, this.stream_collapsed ? '1' : '0');
-            
+
             const $headers = this.$body.find('.of-toggle-stream-header');
             const $bodies = this.$body.find('.of-feed');
-            
+
             $bodies.toggleClass('of-hidden', this.stream_collapsed);
-            
+
             $headers.each((i, el) => {
                 const $icon = $(el).find('.fa-chevron-down, .fa-chevron-up');
                 const $label = $(el).find('.of-toggle-stream-label');
@@ -1923,7 +2211,7 @@ class OrderFlow {
                     },
                     freeze: true,
                     freeze_message: opts.freeze_message || __("Mapping Document..."),
-                    callback: function(r) {
+                    callback: function (r) {
                         if (r.exc || !r.message) return;
                         // frappe.model.sync returns an ARRAY of every doc it synced into
                         // the client-side cache (the mapped doc plus any of its children)
@@ -1957,7 +2245,7 @@ class OrderFlow {
                             const rows = items.map(it => `
                                 <tr>
                                     <td>${of_esc(it.item_code)}${it.item_name && it.item_name !== it.item_code
-                                        ? `<div class="of-micro text-muted">${of_esc(it.item_name)}</div>` : ''}</td>
+                                    ? `<div class="of-micro text-muted">${of_esc(it.item_name)}</div>` : ''}</td>
                                     <td class="text-right">${of_round2(it.qty)} ${of_esc(it.uom || it.stock_uom || '')}</td>
                                 </tr>`).join('');
                             const dialog = new frappe.ui.Dialog({
@@ -1977,9 +2265,9 @@ class OrderFlow {
                                         <th>${__('Item')}</th><th class="text-right">${__('Qty')}</th>
                                     </tr></thead>
                                     <tbody>${rows}</tbody>
+                                    <tfoot><tr><td>${__('Total')} · ${items.length} ${items.length === 1 ? __('line') : __('lines')}</td><td class="text-right">${of_round2(items.reduce((s, it) => s + flt_of(it.qty), 0))}</td></tr></tfoot>
                                 </table></div>
-                                <p class="doc-preview-hint">${
-                                    __('This opens as a draft, not yet saved — you can still review or edit it before submitting.')
+                                <p class="doc-preview-hint">${__('This opens as a draft, not yet saved — you can still review or edit it before submitting.')
                                 }</p>`);
                             dialog.show();
                         });
@@ -2239,7 +2527,7 @@ class OrderFlow {
                         comment: values.comment
                     }
                 }).then(() => {
-                    frappe.show_alert({message: __('Sales Order Rejected successfully'), color: 'green'});
+                    frappe.show_alert({ message: __('Sales Order Rejected successfully'), color: 'green' });
                     this.refresh(true);
                 });
             }, __('Enter Rejection Comment'));
@@ -2281,7 +2569,7 @@ class OrderFlow {
                         method: 'erp_dacsinc_custom.order_flow_api.approve_sales_orders',
                         args: { sales_orders: selected }
                     }).then(() => {
-                        frappe.show_alert({message: __('Sales Orders approved successfully'), color: 'green'});
+                        frappe.show_alert({ message: __('Sales Orders approved successfully'), color: 'green' });
                         this.refresh(true);
                     });
                 });
@@ -2313,7 +2601,7 @@ class OrderFlow {
                             method: 'erp_dacsinc_custom.order_flow_api.approve_sales_orders',
                             args: { sales_orders: valid_sos }
                         }).then(() => {
-                            frappe.show_alert({message: __('Sales Orders approved successfully'), color: 'green'});
+                            frappe.show_alert({ message: __('Sales Orders approved successfully'), color: 'green' });
                             this.refresh(true);
                         });
                     });
@@ -2345,7 +2633,7 @@ class OrderFlow {
                         comment: values.comment
                     }
                 }).then(() => {
-                    frappe.show_alert({message: __('Sales Orders Rejected successfully'), color: 'green'});
+                    frappe.show_alert({ message: __('Sales Orders Rejected successfully'), color: 'green' });
                     this.refresh(true);
                 });
             }, __('Enter Rejection Comment'));
@@ -2364,7 +2652,7 @@ class OrderFlow {
                 return;
             }
             frappe.require('/assets/erp_dacsinc_custom/js/purchase_order.js', () => {
-                const mock_frm = { refresh_field: () => {}, refresh: () => this.refresh(true) };
+                const mock_frm = { refresh_field: () => { }, refresh: () => this.refresh(true) };
                 show_receive_items_dialog(mock_frm, sco_name);
             });
         });
@@ -2382,7 +2670,7 @@ class OrderFlow {
                     args: { purchase_order_name: po }, freeze: true,
                 }).then(r => {
                     if (!r.message) return;
-                    const mock_frm = { doc: { name: po }, refresh: () => this.refresh(true), refresh_field: () => {} };
+                    const mock_frm = { doc: { name: po }, refresh: () => this.refresh(true), refresh_field: () => { } };
                     show_stock_check_dialog(mock_frm, r.message, null);
                 });
             });
@@ -2452,27 +2740,35 @@ class OrderFlow {
                     title: __('Receive from Embroidery — {0}', [transfer_id]),
                     size: 'extra-large',
                     fields: [
-                        { fieldtype: 'HTML', fieldname: 'note', options: `<div style="margin-bottom:6px;font-size:12px;color:var(--text-muted);">
-                            ${__('Enter what came back for each line and where it goes. Leave a line at 0 if nothing of it came back yet — it stays pending.')}</div>` },
-                        { fieldtype: 'Link', fieldname: 'all_wh', options: 'Warehouse', label: __('Set the same warehouse on every line'),
-                          default: 'VV Puram - IND',
-                          onchange: () => {
-                              const wh = dialog.get_value('all_wh');
-                              if (!wh) return;
-                              (dialog.fields_dict.lines.grid.get_data() || []).forEach(l => { l.to_warehouse = wh; });
-                              dialog.fields_dict.lines.grid.refresh();
-                          } },
-                        { fieldtype: 'Table', fieldname: 'lines', label: __('Lines'), cannot_add_rows: 1, cannot_delete_rows: 1, in_place_edit: true,
-                          data: pending.map(l => ({ row: l.name, source_item: l.source_item, target_item: l.target_item,
-                                                    pending_qty: flt_of(l.pending_qty), qty: flt_of(l.pending_qty), to_warehouse: 'VV Puram - IND' })),
-                          fields: [
-                              { fieldtype: 'Data', fieldname: 'row', hidden: 1 },
-                              { fieldtype: 'Data', fieldname: 'source_item', label: __('Plain item'), read_only: 1, in_list_view: 1, columns: 2 },
-                              { fieldtype: 'Data', fieldname: 'target_item', label: __('Comes back as'), read_only: 1, in_list_view: 1, columns: 3 },
-                              { fieldtype: 'Float', fieldname: 'pending_qty', label: __('Pending'), read_only: 1, in_list_view: 1, columns: 1 },
-                              { fieldtype: 'Float', fieldname: 'qty', label: __('Received now'), in_list_view: 1, columns: 1 },
-                              { fieldtype: 'Link', fieldname: 'to_warehouse', options: 'Warehouse', label: __('Into warehouse'), in_list_view: 1, columns: 3 },
-                          ] },
+                        {
+                            fieldtype: 'HTML', fieldname: 'note', options: `<div style="margin-bottom:6px;font-size:12px;color:var(--text-muted);">
+                            ${__('Enter what came back for each line and where it goes. Leave a line at 0 if nothing of it came back yet — it stays pending.')}</div>`
+                        },
+                        {
+                            fieldtype: 'Link', fieldname: 'all_wh', options: 'Warehouse', label: __('Set the same warehouse on every line'),
+                            default: 'VV Puram - IND',
+                            onchange: () => {
+                                const wh = dialog.get_value('all_wh');
+                                if (!wh) return;
+                                (dialog.fields_dict.lines.grid.get_data() || []).forEach(l => { l.to_warehouse = wh; });
+                                dialog.fields_dict.lines.grid.refresh();
+                            }
+                        },
+                        {
+                            fieldtype: 'Table', fieldname: 'lines', label: __('Lines'), cannot_add_rows: 1, cannot_delete_rows: 1, in_place_edit: true,
+                            data: pending.map(l => ({
+                                row: l.name, source_item: l.source_item, target_item: l.target_item,
+                                pending_qty: flt_of(l.pending_qty), qty: flt_of(l.pending_qty), to_warehouse: 'VV Puram - IND'
+                            })),
+                            fields: [
+                                { fieldtype: 'Data', fieldname: 'row', hidden: 1 },
+                                { fieldtype: 'Data', fieldname: 'source_item', label: __('Plain item'), read_only: 1, in_list_view: 1, columns: 2 },
+                                { fieldtype: 'Data', fieldname: 'target_item', label: __('Comes back as'), read_only: 1, in_list_view: 1, columns: 3 },
+                                { fieldtype: 'Float', fieldname: 'pending_qty', label: __('Pending'), read_only: 1, in_list_view: 1, columns: 1 },
+                                { fieldtype: 'Float', fieldname: 'qty', label: __('Received now'), in_list_view: 1, columns: 1 },
+                                { fieldtype: 'Link', fieldname: 'to_warehouse', options: 'Warehouse', label: __('Into warehouse'), in_list_view: 1, columns: 3 },
+                            ]
+                        },
                         { fieldtype: 'HTML', fieldname: 'total_note', options: `<div style="text-align:right;font-weight:700;padding:6px 2px;">${__('Total')} · ${pending.length} ${__('lines')} · ${__('Pending')} <b>${of_round2(pending.reduce((s, l) => s + flt_of(l.pending_qty), 0))}</b></div>` },
                     ],
                     primary_action_label: __('Receive'),
@@ -2492,9 +2788,11 @@ class OrderFlow {
                         }).then(res => {
                             dialog.hide();
                             const m = res.message || {};
-                            frappe.show_alert({ indicator: 'green', message: m.status === 'Received'
-                                ? __('All items received back — transfer complete.')
-                                : __('Received. {0} still pending on this transfer.', [flt_of(m.outstanding)]) });
+                            frappe.show_alert({
+                                indicator: 'green', message: m.status === 'Received'
+                                    ? __('All items received back — transfer complete.')
+                                    : __('Received. {0} still pending on this transfer.', [flt_of(m.outstanding)])
+                            });
                             this.refresh(true);
                         }).always(() => dialog.get_primary_btn().attr('disabled', false));
                     },
@@ -2533,9 +2831,11 @@ class OrderFlow {
                 fields: [
                     // Only suppliers marked "Is Transporter" — same filter India
                     // Compliance puts on the Sales Invoice form's own field.
-                    { fieldtype: 'Link', fieldname: 'transporter', label: __('Transporter'), options: 'Supplier',
-                      default: $b.attr('data-transporter') || '',
-                      get_query: () => ({ filters: { is_transporter: 1, disabled: 0 } }) },
+                    {
+                        fieldtype: 'Link', fieldname: 'transporter', label: __('Transporter'), options: 'Supplier',
+                        default: $b.attr('data-transporter') || '',
+                        get_query: () => ({ filters: { is_transporter: 1, disabled: 0 } })
+                    },
                     { fieldtype: 'Data', fieldname: 'lr_no', label: __('LR No'), default: $b.attr('data-lr') || '' },
                     { fieldtype: 'Attach', fieldname: 'signed_copy', label: __('Signed Copy'), default: $b.attr('data-signed') || '' },
                     { fieldtype: 'HTML', options: `<div class="of-micro text-muted">${__('The invoice leaves this list once it has an LR No or a Signed Copy.')}</div>` }
@@ -2563,18 +2863,18 @@ class OrderFlow {
             const element = $(e.currentTarget);
             const doctype = element.attr('data-doctype');
             const docs_data = element.attr('data-docs') || '';
-            
+
             let docs = [];
             if (doctype === 'Receipt' || doctype === 'Job') {
                 try {
                     docs = JSON.parse(decodeURIComponent(docs_data));
-                } catch(err) {
+                } catch (err) {
                     docs = [];
                 }
             } else {
                 docs = docs_data.split(',').filter(Boolean).map(d => ({ name: d, doctype: doctype }));
             }
-            
+
             if (!docs.length) return;
 
             // Embroidery Work Orders are internal: the order's Embroidery popup
@@ -2838,17 +3138,17 @@ class OrderFlow {
         panel.addClass('of-is-loading');
 
         const method = {
-            tracker:  'erp_dacsinc_custom.order_flow_api.get_sales_tracker',
+            tracker: 'erp_dacsinc_custom.order_flow_api.get_sales_tracker',
             purchase: 'erp_dacsinc_custom.order_flow_api.get_purchase_flow',
-            jobwork:  'erp_dacsinc_custom.order_flow_api.get_jobwork_flow',
-            stock:    'erp_dacsinc_custom.order_flow_api.get_stock_tracker',
+            jobwork: 'erp_dacsinc_custom.order_flow_api.get_jobwork_flow',
+            stock: 'erp_dacsinc_custom.order_flow_api.get_stock_tracker',
             picklist: 'erp_dacsinc_custom.order_flow_api.get_pick_list_flow',
-            billing:  'erp_dacsinc_custom.order_flow_api.get_billing_flow',
+            billing: 'erp_dacsinc_custom.order_flow_api.get_billing_flow',
             accounts: 'erp_dacsinc_custom.order_flow_api.get_accounts_flow',
             approval: 'erp_dacsinc_custom.order_flow_api.get_pending_approvals',
-            uniform:  'erp_dacsinc_custom.uniform_transfer_api.get_embroidery_transfers',
+            uniform: 'erp_dacsinc_custom.uniform_transfer_api.get_embroidery_transfers',
             logistics: 'erp_dacsinc_custom.order_flow_api.get_logistics_flow',
-            kit:      'erp_dacsinc_custom.kit_api.get_kit_entries'
+            kit: 'erp_dacsinc_custom.kit_api.get_kit_entries',
         }[this.active];
 
         // merchandiser only narrows Approvals and Tracker — every other tab
@@ -2988,7 +3288,7 @@ class OrderFlow {
                     <tbody>${rows.map((x, i) => `
                         <tr>
                             <td>${of_esc(x.item_code)}${x.item_name && x.item_name !== x.item_code
-                                ? `<div class="of-micro text-muted">${of_esc(x.item_name)}</div>` : ''}</td>
+                    ? `<div class="of-micro text-muted">${of_esc(x.item_name)}</div>` : ''}</td>
                             <td class="of-meta">${of_esc(x.warehouse || '—')}</td>
                             <td class="text-right">${of_round2(x.qty)} ${of_esc(x.uom || x.stock_uom || '')}</td>
                             <td class="text-right">
@@ -3168,7 +3468,7 @@ class OrderFlow {
             // otherwise land on an empty stream. Relax the default filter once,
             // but never override a choice the user made themselves.
             if (rows.length && this.show_for_me_only && localStorage.getItem(OF_FOR_ME_KEY) === null
-                    && !rows.some(x => x.for_me)) {
+                && !rows.some(x => x.for_me)) {
                 this.show_for_me_only = false;
             }
 
@@ -3398,7 +3698,7 @@ class OrderFlow {
         }
     }
 
-    load_so_details(so_name, $container, callback) {
+    load_so_details(so_name, $container, callback, skip_strip) {
         frappe.model.with_doc('Sales Order', so_name, () => {
             const doc = frappe.model.get_doc('Sales Order', so_name);
             if (!doc) {
@@ -3415,7 +3715,14 @@ class OrderFlow {
                     custom_available_quantity_html: {
                         $wrapper: $container
                     }
-                }
+                },
+                // Harmless no-op stubs so any frm.* the widget might call (now or later — e.g. the bulk branch)
+                // never throws on the dashboard, where there is no real form object. The normal tab already runs
+                // on this mock_frm without them, so adding them changes nothing there.
+                refresh_field: () => { }, set_df_property: () => { }, toggle_display: () => { },
+                get_field: () => ({ $wrapper: $('<div>') }),
+                page: { add_inner_button: () => { }, inner_toolbar: null },
+                dashboard: { add_indicator: () => { }, clear_headline: () => { }, set_headline: () => { } },
             };
 
             // The widget remembers which item rows have their raw materials open in
@@ -3434,7 +3741,9 @@ class OrderFlow {
                 // the "Finished Item MR" dialog straight from the tracker
                 // without the widget ever being visible.
                 generate_stock_overview_table(mock_frm, () => { if (callback) callback(mock_frm); });
-                this.strip_actions_if_view_only($container);
+                // Bulk Production expand keeps its own production actions (Transfer / Subcontract PO / etc.) — it is
+                // never subject to the Sales-Tracker merchandiser view-only stripping that normal SO rows get.
+                if (!skip_strip) this.strip_actions_if_view_only($container);
             } else {
                 $container.html('<div class="alert alert-warning">generate_stock_overview_table function not found.</div>');
                 if (callback) callback(null);
@@ -3470,7 +3779,7 @@ class OrderFlow {
                 $hidden.remove();
 
                 if (!mock_frm || typeof so_collect_pending_fg !== 'function'
-                        || typeof so_make_fg_material_request_all !== 'function') {
+                    || typeof so_make_fg_material_request_all !== 'function') {
                     settle(fallback_to_so);
                     return;
                 }
@@ -3707,6 +4016,10 @@ class OrderFlow {
     }
 
     strip_actions_if_view_only($container) {
+        // A Bulk Production widget keeps ALL its production actions (Order Status, Transfer Stock, Subcontract
+        // PO, per-item buttons) regardless of the Sales-Tracker merchandiser view-only rules — those rules are
+        // about the sales pipeline, not make-to-stock production. Detect it by the bulk table and never strip.
+        if ($container.find('.so-table--bulk').length) return;
         if (!this.merch_view_only(this.active, this.active === 'tracker' ? (this.tracker_subtab || 'so') : null)) return;
         $container.find('.so-btn, .so-qty-in')
             .not('.so-btn--view')
@@ -3739,12 +4052,12 @@ class OrderFlow {
                 html = this.stock_html(data);
             }
             if (this.active === 'picklist') html = this.picklist_html(data);
-            if (this.active === 'billing')  html = this.billing_html(data);
+            if (this.active === 'billing') html = this.billing_html(data);
             if (this.active === 'accounts') html = this.accounts_html(data);
             if (this.active === 'approval') html = this.approval_html(data);
-            if (this.active === 'uniform')  html = this.uniform_html(data);
+            if (this.active === 'uniform') html = this.uniform_html(data);
             if (this.active === 'logistics') html = this.logistics_html(data);
-            if (this.active === 'kit')      html = this.kit_html(data);
+            if (this.active === 'kit') html = this.kit_html(data);
             const focus = this.park_shared_controls();
             panel.html(html);
             this.mount_table_filters();
@@ -3772,6 +4085,7 @@ class OrderFlow {
             mr: __('{0} Material Requests', [(data.material_requests || {}).total || 0]),
             fp: __('{0} Full Piece work orders', [(data.ewo_fp || {}).total || 0]),
             pn: __('{0} Panel work orders', [(data.ewo_pn || {}).total || 0]),
+            bulk: __('{0} bulk production order(s)', [(data.bulk || {}).total || 0]),
         }[this.tracker_subtab || 'so'];
         this.$body.find('#of-count').text(n || '');
     }
@@ -3828,7 +4142,7 @@ class OrderFlow {
             // downgraded a real 50%-received MR back to "Ordered".
             let mr_status = m.status;
             if (['Pending', 'Partially Ordered', 'Ordered', 'Partially Received'].includes(m.status)
-                    && received_pending <= 0.01) {
+                && received_pending <= 0.01) {
                 mr_status = 'Received';
             } else if (['Pending', 'Partially Ordered'].includes(m.status) && pending <= 0.01) {
                 mr_status = 'Ordered';
@@ -3848,12 +4162,12 @@ class OrderFlow {
                 <td>${of_doc_status(mr_status)}</td>
                 <td>
                     ${flt_of(m.docstatus) === 0
-                        ? `<span class="of-micro" style="color:var(--of-orange);font-weight:600;" title="A Purchase Order can only be made from a submitted Material Request">
+                    ? `<span class="of-micro" style="color:var(--of-orange);font-weight:600;" title="A Purchase Order can only be made from a submitted Material Request">
                             <i class="fa fa-exclamation-triangle"></i> Submit MR first</span>`
-                        : pending > 0
-                            ? `<button class="of-btn of-btn--primary of-action-btn" data-action="make_po_from_mr" data-target="${m.name}">
+                    : pending > 0
+                        ? `<button class="of-btn of-btn--primary of-action-btn" data-action="make_po_from_mr" data-target="${m.name}">
                                 <i class="fa fa-shopping-cart"></i> Order PO</button>`
-                            : '<span class="of-micro" style="color:var(--of-green);font-weight:600;">Ordered</span>'}
+                        : '<span class="of-micro" style="color:var(--of-green);font-weight:600;">Ordered</span>'}
                 </td>
             </tr>`;
         }).join('');
@@ -3902,11 +4216,11 @@ class OrderFlow {
                     
                     <span style="font-weight:700;color:var(--of-purple);">RM:</span>
                     ${rm_chain_items.map(([label, n, docs, doctype]) => {
-                        const docs_data = doctype === 'Receipt'
-                            ? encodeURIComponent(JSON.stringify(docs || []))
-                            : (docs || []).join(',');
-                        return `<span class="of-micro of-link-flow" data-doctype="${doctype}" data-docs="${docs_data}" style="display:inline-block;white-space:nowrap;margin:1px 3px 1px 0;color:var(--of-purple);font-weight:600;cursor:pointer;text-decoration:underline;" title="Click to view linked ${label}"><b>${n}</b> ${label}</span>`;
-                    }).join('')}
+                const docs_data = doctype === 'Receipt'
+                    ? encodeURIComponent(JSON.stringify(docs || []))
+                    : (docs || []).join(',');
+                return `<span class="of-micro of-link-flow" data-doctype="${doctype}" data-docs="${docs_data}" style="display:inline-block;white-space:nowrap;margin:1px 3px 1px 0;color:var(--of-purple);font-weight:600;cursor:pointer;text-decoration:underline;" title="Click to view linked ${label}"><b>${n}</b> ${label}</span>`;
+            }).join('')}
                 </div>` : '';
 
             let rm_stage_note_html = '';
@@ -4005,7 +4319,7 @@ class OrderFlow {
                     <div style="display:flex; align-items:center; gap:6px;">
                         <i class="fa fa-caret-right of-so-toggle" style="cursor:pointer; width:12px; font-size:14px; color:var(--text-light);" data-so="${o.name}"></i>
                         <div>
-                            ${of_so_link(o.name, {bold: true})}<a href="#" class="of-order-status" data-so="${o.name}" title="${of_esc(__('Order Status — where every item of this order is right now'))}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; border-radius:4px; background:var(--of-blue-tint, rgba(52,152,219,.12)); color:var(--of-blue, #2980b9); font-size:11px; vertical-align:middle; text-decoration:none;"><i class="fa fa-map-signs"></i></a>
+                            ${of_so_link(o.name, { bold: true })}<a href="#" class="of-order-status" data-so="${o.name}" title="${of_esc(__('Order Status — where every item of this order is right now'))}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; border-radius:4px; background:var(--of-blue-tint, rgba(52,152,219,.12)); color:var(--of-blue, #2980b9); font-size:11px; vertical-align:middle; text-decoration:none;"><i class="fa fa-map-signs"></i></a>
                             ${is_new ? '<span class="of-new-dot" title="New activity notification"></span>' : ''}
                             ${o.is_overdue ? '<span class="of-chip of-chip--bad" style="margin-left:4px;">Overdue</span>' : ''}
                             ${o.skip_delivery_note ? '<span class="of-chip" style="margin-left:4px; background:#e83e8c; color:#fff; font-size:9px; padding:2px 5px; border-radius:3px; font-weight:700;">Direct Bill</span>' : ''}
@@ -4071,14 +4385,26 @@ class OrderFlow {
 
             <!-- Sales Tracker Sub-Tab Navigation Bar -->
             <div class="of-kcards of-kcards--4">
-                ${of_tabcard({ sub: 'so', active: subtab === 'so', icon: 'list-ul', tone: 'blue', title: __('Sales Orders'),
-                    value: flt_of(data.total), value_label: __('orders'), meta: __('filter by stage below') })}
-                ${of_tabcard({ sub: 'mr', active: subtab === 'mr', icon: 'file-text-o', tone: 'purple', title: __('Material Requests'),
-                    value: flt_of(mrs_env.total), value_label: __('requests'), ds: mrs_env.docstatus_counts })}
-                ${of_tabcard({ sub: 'fp', active: subtab === 'fp', icon: 'magic', tone: 'orange', title: __('Embroidery - FP'),
-                    value: flt_of(ewo_fp_env.total), value_label: __('work orders'), ds: ewo_fp_env.docstatus_counts })}
-                ${of_tabcard({ sub: 'pn', active: subtab === 'pn', icon: 'scissors', tone: 'red', title: __('Embroidery - Panel'),
-                    value: flt_of(ewo_pn_env.total), value_label: __('work orders'), ds: ewo_pn_env.docstatus_counts })}
+                ${of_tabcard({
+            sub: 'so', active: subtab === 'so', icon: 'list-ul', tone: 'blue', title: __('Sales Orders'),
+            value: flt_of(data.total), value_label: __('orders'), meta: __('filter by stage below')
+        })}
+                ${of_tabcard({
+            sub: 'bulk', active: subtab === 'bulk', icon: 'industry', tone: 'purple', title: __('Bulk Production'),
+            value: flt_of((data.bulk || {}).total), value_label: __('orders'), meta: __('make-to-stock')
+        })}
+                ${of_tabcard({
+            sub: 'mr', active: subtab === 'mr', icon: 'file-text-o', tone: 'purple', title: __('Material Requests'),
+            value: flt_of(mrs_env.total), value_label: __('requests'), ds: mrs_env.docstatus_counts
+        })}
+                ${of_tabcard({
+            sub: 'fp', active: subtab === 'fp', icon: 'magic', tone: 'orange', title: __('Embroidery - FP'),
+            value: flt_of(ewo_fp_env.total), value_label: __('work orders'), ds: ewo_fp_env.docstatus_counts
+        })}
+                ${of_tabcard({
+            sub: 'pn', active: subtab === 'pn', icon: 'scissors', tone: 'red', title: __('Embroidery - Panel'),
+            value: flt_of(ewo_pn_env.total), value_label: __('work orders'), ds: ewo_pn_env.docstatus_counts
+        })}
             </div>
 
             <!-- Subtab Sections -->
@@ -4122,10 +4448,10 @@ class OrderFlow {
                             <th>Requested</th><th>Ordered</th><th>Not ordered</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody>${mr_rows || of_empty_row(8)}</tbody>
                     </table>`,
-                    `<a class="of-btn of-btn--primary" href="/app/material-request/new" target="_blank">
+            `<a class="of-btn of-btn--primary" href="/app/material-request/new" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Material Request')}
                     </a>`, of_pagination_html('tracker', 'mr', mrs_env),
-                    of_docstatus_pills('tracker', 'mr', mrs_env.docstatus_counts, this.docstatus_filter.tracker.mr) + this.table_filters_html('tracker.mr'))}
+            of_docstatus_pills('tracker', 'mr', mrs_env.docstatus_counts, this.docstatus_filter.tracker.mr) + this.table_filters_html('tracker.mr'))}
             </div>
 
             <!-- Same work orders as the Job Work tab's Embroidery subtabs, so
@@ -4136,6 +4462,9 @@ class OrderFlow {
             </div>
             <div id="of-tracker-sec-pn" class="${subtab !== 'pn' ? 'of-hidden' : ''}">
                 ${this.ewo_card_html('tracker', 'ewo_pn', ewo_pn_env)}
+            </div>
+            <div id="of-tracker-sec-bulk" class="${subtab !== 'bulk' ? 'of-hidden' : ''}">
+                ${this.bulkprod_html(data.bulk || {})}
             </div>`;
     }
 
@@ -4201,13 +4530,13 @@ class OrderFlow {
                 doc_link = '';
             }
             // Embroidery stock transfers have no Sales Order behind them.
-            const so_link = ev.sales_order ? of_so_link(ev.sales_order, {bold: true}) : '';
+            const so_link = ev.sales_order ? of_so_link(ev.sales_order, { bold: true }) : '';
             const customer_str = ev.customer_name ? ` · ${of_esc(ev.customer_name)}` : '';
 
             // Generate message text & border class based on doctype, docstatus and status
             let msg = '';
             let border_class = 'of-feed__item--wait';
-            
+
             const ds = ev.docstatus;
             const st = String(ev.status || '').toLowerCase();
             // Match the whole status, never a substring. ERPNext statuses overlap
@@ -4626,15 +4955,21 @@ class OrderFlow {
 
             <!-- Purchase Flow Sub-Tab Navigation Bar -->
             <div class="of-kcards">
-                ${of_tabcard({ sub: 'po', active: subtab === 'po', icon: 'shopping-cart', tone: 'blue', title: __('Purchase Orders'),
-                    value: flt_of(pos_env.total), value_label: __('POs'),
-                    meta: `${flt_of((data.metrics || {}).open_pos)} ${__('waiting for receipt')} · ${of_money((data.metrics || {}).total_ordered || 0)} ${__('ordered')}`,
-                    ds: pos_env.docstatus_counts })}
-                ${of_tabcard({ sub: 'receipt', active: subtab === 'receipt', icon: 'inbox', tone: 'green', title: __('Receipts'),
-                    value: flt_of(rcs_env.total), value_label: __('receipts'), ds: rcs_env.docstatus_counts,
-                    meta: flt_of(rcs_env.return_count) ? `↩ ${flt_of(rcs_env.return_count)} ${flt_of(rcs_env.return_count) === 1 ? __('return') : __('returns')} — ${__('Billing › Returns')}` : '' })}
-                ${of_tabcard({ sub: 'bill', active: subtab === 'bill', icon: 'calculator', tone: 'orange', title: __('To Bill'),
-                    value: flt_of(bill_env.total), value_label: __('receipts'), meta: __('goods received, supplier bill not entered') })}
+                ${of_tabcard({
+            sub: 'po', active: subtab === 'po', icon: 'shopping-cart', tone: 'blue', title: __('Purchase Orders'),
+            value: flt_of(pos_env.total), value_label: __('POs'),
+            meta: `${flt_of((data.metrics || {}).open_pos)} ${__('waiting for receipt')} · ${of_money((data.metrics || {}).total_ordered || 0)} ${__('ordered')}`,
+            ds: pos_env.docstatus_counts
+        })}
+                ${of_tabcard({
+            sub: 'receipt', active: subtab === 'receipt', icon: 'inbox', tone: 'green', title: __('Receipts'),
+            value: flt_of(rcs_env.total), value_label: __('receipts'), ds: rcs_env.docstatus_counts,
+            meta: flt_of(rcs_env.return_count) ? `↩ ${flt_of(rcs_env.return_count)} ${flt_of(rcs_env.return_count) === 1 ? __('return') : __('returns')} — ${__('Billing › Returns')}` : ''
+        })}
+                ${of_tabcard({
+            sub: 'bill', active: subtab === 'bill', icon: 'calculator', tone: 'orange', title: __('To Bill'),
+            value: flt_of(bill_env.total), value_label: __('receipts'), meta: __('goods received, supplier bill not entered')
+        })}
             </div>
 
             <!-- Subtab Sections -->
@@ -4645,10 +4980,10 @@ class OrderFlow {
                             <th>Sales Order</th><th>Dates</th><th>LR Number</th><th>Ordered</th><th>Received</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody>${po_rows || of_empty_row(10)}</tbody>
                     </table>`,
-                    `<a class="of-btn of-btn--primary" href="/app/purchase-order/new" target="_blank">
+            `<a class="of-btn of-btn--primary" href="/app/purchase-order/new" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Purchase Order')}
                     </a>`, of_pagination_html('purchase', 'po', pos_env),
-                    of_docstatus_pills('purchase', 'po', pos_env.docstatus_counts, this.docstatus_filter.purchase.po) + this.table_filters_html('purchase.po'))}
+            of_docstatus_pills('purchase', 'po', pos_env.docstatus_counts, this.docstatus_filter.purchase.po) + this.table_filters_html('purchase.po'))}
             </div>
 
             <div id="of-pur-sec-receipt" class="${subtab !== 'receipt' ? 'of-hidden' : ''}">
@@ -4658,10 +4993,10 @@ class OrderFlow {
                             <th>Sales Order</th><th>Against PO</th><th>Date</th><th>Received</th><th>Amount</th><th>Status</th></tr></thead>
                         <tbody>${rc_rows || of_empty_row(8)}</tbody>
                     </table>`,
-                    `<a class="of-btn of-btn--primary" href="/app/purchase-receipt/new" target="_blank">
+                `<a class="of-btn of-btn--primary" href="/app/purchase-receipt/new" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Purchase Receipt')}
                     </a>`, of_pagination_html('purchase', 'receipt', rcs_env),
-                    of_docstatus_pills('purchase', 'receipt', rcs_env.docstatus_counts, this.docstatus_filter.purchase.receipt) + this.table_filters_html('purchase.receipt'))}
+                of_docstatus_pills('purchase', 'receipt', rcs_env.docstatus_counts, this.docstatus_filter.purchase.receipt) + this.table_filters_html('purchase.receipt'))}
             </div>
 
             <div id="of-pur-sec-bill" class="${subtab !== 'bill' ? 'of-hidden' : ''}">
@@ -4728,7 +5063,7 @@ class OrderFlow {
                     args: { name: name, next_stage: 'Sent to Panel Jobber', notes: v.n, panel_jobber: v.s },
                     freeze: true
                 }).then(() => {
-                    frappe.show_alert({message: __('Sent to Jobber'), color: 'green'});
+                    frappe.show_alert({ message: __('Sent to Jobber'), color: 'green' });
                     this.refresh(true);
                     // the Embroidery Work Order goes with the panels (same as the PO's panel dialog)
                     if (window.dacs_print_prompt) window.dacs_print_prompt('Embroidery Work Order', name, __('Embroidery Work Order'));
@@ -4758,7 +5093,12 @@ class OrderFlow {
                     <td><input type="number" class="form-control form-control-sm of-ewo-qty-in text-right" value="${bal}" min="0" max="${bal}" ${bal <= 0 ? 'disabled' : ''}></td>
                 </tr>`;
             });
-            tbl += `</tbody></table></div>`;
+            tbl += `</tbody><tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                <td>${__('Total')} · ${items.length} ${items.length === 1 ? __('item') : __('items')}</td>
+                <td class="text-right">${of_round2(items.reduce((s, i) => s + flt_of(i.ordered_qty), 0))}</td>
+                <td class="text-right">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</td>
+                <td class="text-right"><span class="of-ewo-panel-rx-total">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</span></td>
+            </tr></tfoot></table></div>`;
 
             const d = new frappe.ui.Dialog({
                 title: __('Receive from Panel Jobber'),
@@ -4783,10 +5123,15 @@ class OrderFlow {
                         freeze: true
                     }).then(() => {
                         d.hide();
-                        frappe.show_alert({message: __('Receipt recorded'), color: 'green'});
+                        frappe.show_alert({ message: __('Receipt recorded'), color: 'green' });
                         this.refresh(true);
                     });
                 }
+            });
+            d.$wrapper.on('input change', '.of-ewo-qty-in', () => {
+                let t = 0;
+                d.$wrapper.find('.of-ewo-qty-in').each(function () { t += flt_of($(this).val()); });
+                d.$wrapper.find('.of-ewo-panel-rx-total').text(of_round2(t));
             });
             d.show();
         });
@@ -4806,7 +5151,7 @@ class OrderFlow {
                     args: { name: name, next_stage: 'Returned to Jobber (Closed)', notes: v.n },
                     freeze: true
                 }).then(() => {
-                    frappe.show_alert({message: __('Job closed'), color: 'green'});
+                    frappe.show_alert({ message: __('Job closed'), color: 'green' });
                     this.refresh(true);
                     // finished panels go back to the subcontract jobber with the Embroidery Work Order
                     if (window.dacs_print_prompt) window.dacs_print_prompt('Embroidery Work Order', name, __('Embroidery Work Order'));
@@ -4836,7 +5181,12 @@ class OrderFlow {
                     <td><input type="number" class="form-control text-right of-ewo-fp-qty-in" value="${bal}" min="0" max="${bal}" data-max="${bal}" ${bal <= 0 ? 'disabled' : ''}></td>
                 </tr>`;
             });
-            tbl += `</tbody></table></div>`;
+            tbl += `</tbody><tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                <td>${__('Total')} · ${items.length} ${items.length === 1 ? __('item') : __('items')}</td>
+                <td class="text-right">${of_round2(items.reduce((s, i) => s + flt_of(i.ordered_qty), 0))}</td>
+                <td class="text-right">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</td>
+                <td class="text-right"><span class="of-ewo-fp-rx-total">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</span></td>
+            </tr></tfoot></table></div>`;
 
             const d = new frappe.ui.Dialog({
                 title: __('Receive Back from Embroidery Jobber — {0}', [ewo_name]),
@@ -4871,10 +5221,15 @@ class OrderFlow {
                         freeze: true
                     }).then(() => {
                         d.hide();
-                        frappe.show_alert({message: __('Receipt created successfully'), color: 'green'});
+                        frappe.show_alert({ message: __('Receipt created successfully'), color: 'green' });
                         this.refresh(true);
                     });
                 }
+            });
+            d.$wrapper.on('input change', '.of-ewo-fp-qty-in', () => {
+                let t = 0;
+                d.$wrapper.find('.of-ewo-fp-qty-in').each(function () { t += flt_of($(this).val()); });
+                d.$wrapper.find('.of-ewo-fp-rx-total').text(of_round2(t));
             });
             d.show();
         });
@@ -4894,7 +5249,8 @@ class OrderFlow {
         this.$body.find('#of-count').text(__('{0} job work POs · {1} receipts · {2} full piece · {3} panel',
             [pos_env.total || 0, rcs_env.total || 0, ewo_fp_env.total || 0, ewo_pn_env.total || 0]));
 
-        const po_rows = pos.map(p => { const sco = of_sco_missing(p); return `
+        const po_rows = pos.map(p => {
+            const sco = of_sco_missing(p); return `
             <tr class="of-doc-row ${sco ? sco.row_class : ''}">
                 <td><i class="fa fa-caret-right of-doc-items-toggle" data-doctype="Purchase Order" data-docname="${of_esc(p.name)}" data-docstatus="${p.docstatus}" style="cursor:pointer;margin-right:4px;color:var(--text-light);"></i>
                     <a href="/app/purchase-order/${encodeURIComponent(p.name)}" target="_blank" style="font-weight:700;">${of_esc(p.name)}</a>
@@ -4926,7 +5282,8 @@ class OrderFlow {
                         ` : ''}
                     </div>
                 </td>
-            </tr>`; }).join('');
+            </tr>`;
+        }).join('');
 
         const rc_rows = rcs.map(r => {
             // Every Subcontracting Receipt this app creates immediately gets a
@@ -4967,16 +5324,24 @@ class OrderFlow {
 
             <!-- Job Work Sub-Tab Navigation Bar -->
             <div class="of-kcards of-kcards--4">
-                ${of_tabcard({ sub: 'po', active: subtab === 'po', icon: 'shopping-cart', tone: 'blue', title: __('Sub POs'),
-                    value: flt_of(pos_env.total), value_label: __('POs'),
-                    meta: `${flt_of((data.metrics || {}).active_pos)} ${__('active')} · ${Math.floor(flt_of((data.metrics || {}).pending_po_qty))} ${__('qty to receive')}`,
-                    ds: pos_env.docstatus_counts })}
-                ${of_tabcard({ sub: 'receipt', active: subtab === 'receipt', icon: 'inbox', tone: 'green', title: __('Sub Receipts'),
-                    value: flt_of(rcs_env.total), value_label: __('receipts'), ds: rcs_env.docstatus_counts })}
-                ${of_tabcard({ sub: 'fp', active: subtab === 'fp', icon: 'magic', tone: 'orange', title: __('Embroidery - FP'),
-                    value: flt_of(ewo_fp_env.total), value_label: __('work orders'), ds: ewo_fp_env.docstatus_counts })}
-                ${of_tabcard({ sub: 'pn', active: subtab === 'pn', icon: 'scissors', tone: 'red', title: __('Embroidery - Panel'),
-                    value: flt_of(ewo_pn_env.total), value_label: __('work orders'), ds: ewo_pn_env.docstatus_counts })}
+                ${of_tabcard({
+            sub: 'po', active: subtab === 'po', icon: 'shopping-cart', tone: 'blue', title: __('Sub POs'),
+            value: flt_of(pos_env.total), value_label: __('POs'),
+            meta: `${flt_of((data.metrics || {}).active_pos)} ${__('active')} · ${Math.floor(flt_of((data.metrics || {}).pending_po_qty))} ${__('qty to receive')}`,
+            ds: pos_env.docstatus_counts
+        })}
+                ${of_tabcard({
+            sub: 'receipt', active: subtab === 'receipt', icon: 'inbox', tone: 'green', title: __('Sub Receipts'),
+            value: flt_of(rcs_env.total), value_label: __('receipts'), ds: rcs_env.docstatus_counts
+        })}
+                ${of_tabcard({
+            sub: 'fp', active: subtab === 'fp', icon: 'magic', tone: 'orange', title: __('Embroidery - FP'),
+            value: flt_of(ewo_fp_env.total), value_label: __('work orders'), ds: ewo_fp_env.docstatus_counts
+        })}
+                ${of_tabcard({
+            sub: 'pn', active: subtab === 'pn', icon: 'scissors', tone: 'red', title: __('Embroidery - Panel'),
+            value: flt_of(ewo_pn_env.total), value_label: __('work orders'), ds: ewo_pn_env.docstatus_counts
+        })}
             </div>
 
             <!-- Subtab Sections -->
@@ -4987,10 +5352,10 @@ class OrderFlow {
                             <th>Sales Order</th><th>Dates</th><th>Ordered</th><th>Received</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody>${po_rows || of_empty_row(9)}</tbody>
                     </table>`,
-                    `<a class="of-btn of-btn--primary" href="/app/purchase-order/new?is_subcontracted=1" target="_blank">
+            `<a class="of-btn of-btn--primary" href="/app/purchase-order/new?is_subcontracted=1" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Subcontracting PO')}
                     </a>`, of_pagination_html('jobwork', 'po', pos_env),
-                    of_docstatus_pills('jobwork', 'po', pos_env.docstatus_counts, this.docstatus_filter.jobwork.po) + this.table_filters_html('jobwork.po'))}
+            of_docstatus_pills('jobwork', 'po', pos_env.docstatus_counts, this.docstatus_filter.jobwork.po) + this.table_filters_html('jobwork.po'))}
             </div>
 
             <div id="of-job-sec-receipt" class="${subtab !== 'receipt' ? 'of-hidden' : ''}">
@@ -5000,12 +5365,12 @@ class OrderFlow {
                             <th>Sales Order</th><th>Against PO</th><th>Date</th><th>Received</th><th>Amount</th><th>Status</th></tr></thead>
                         <tbody>${rc_rows || of_empty_row(8)}</tbody>
                     </table>`,
-                    // Job work is received from the Sub PO itself ("Receive Finished Goods" on the
-                    // PO / its row here), which makes the receipt documents — no standard
-                    // "Create Subcontracting Receipt" here, so there is one way to receive.
-                    `<span class="of-micro text-muted" title="${__('Receipts are made from the Sub PO')}"><i class="fa fa-info-circle"></i>
+                // Job work is received from the Sub PO itself ("Receive Finished Goods" on the
+                // PO / its row here), which makes the receipt documents — no standard
+                // "Create Subcontracting Receipt" here, so there is one way to receive.
+                `<span class="of-micro text-muted" title="${__('Receipts are made from the Sub PO')}"><i class="fa fa-info-circle"></i>
                         ${__('Receive from the Sub PO: Receive Finished Goods')}</span>`, of_pagination_html('jobwork', 'receipt', rcs_env),
-                    of_docstatus_pills('jobwork', 'receipt', rcs_env.docstatus_counts, this.docstatus_filter.jobwork.receipt) + this.table_filters_html('jobwork.receipt'))}
+                of_docstatus_pills('jobwork', 'receipt', rcs_env.docstatus_counts, this.docstatus_filter.jobwork.receipt) + this.table_filters_html('jobwork.receipt'))}
             </div>
 
             <div id="of-job-sec-fp" class="${subtab !== 'fp' ? 'of-hidden' : ''}">
@@ -5067,13 +5432,13 @@ class OrderFlow {
                     ` : of_esc(e.jobber_name || '')}
                 </td>
                 <td>${e.purchase_order
-                        ? (of_num(e.po_exists) === 0
-                            ? `<span style="text-decoration:line-through; color:var(--text-muted);" title="${of_esc(__('This Purchase Order no longer exists (deleted) — the Embroidery Work Order still points at it.'))}">${of_esc(e.purchase_order)}</span>
+                    ? (of_num(e.po_exists) === 0
+                        ? `<span style="text-decoration:line-through; color:var(--text-muted);" title="${of_esc(__('This Purchase Order no longer exists (deleted) — the Embroidery Work Order still points at it.'))}">${of_esc(e.purchase_order)}</span>
                                <div class="of-micro" style="color:var(--of-red); font-weight:600;"><i class="fa fa-unlink"></i> ${__('PO deleted')}</div>`
-                            : of_po_links(e.purchase_order))
-                        : (e.direct_sales_order
-                            ? `<span class="of-chip" title="${of_esc(__('Sent straight from the Sales Order\'s stock — no Purchase Order'))}">${__('From SO stock')}</span>`
-                            : '')}
+                        : of_po_links(e.purchase_order))
+                    : (e.direct_sales_order
+                        ? `<span class="of-chip" title="${of_esc(__('Sent straight from the Sales Order\'s stock — no Purchase Order'))}">${__('From SO stock')}</span>`
+                        : '')}
                     ${e.po_supplier_name ? `<div class="of-micro text-muted">${of_esc(e.po_supplier_name)}</div>` : ''}
                     ${e.subcontracting_order ? `<div class="of-micro"><span class="of-chip">Subcontract</span></div>` : ''}</td>
                 <td>${of_so_links(e.sales_orders)}
@@ -5114,7 +5479,7 @@ class OrderFlow {
                 <tbody>${this.ewo_rows_html(env.rows, view_only) || of_empty_row(11)}</tbody>
             </table>`, null, of_pagination_html(tab, key, env),
             of_docstatus_pills(tab, key, env.docstatus_counts, (this.docstatus_filter[tab] || {})[key])
-                + this.table_filters_html(`${tab}.${key}`));
+            + this.table_filters_html(`${tab}.${key}`));
     }
 
     // ── Tab 4: Accounts (Receivables, Supplier Payables & Jobber Payables) ──
@@ -5126,6 +5491,451 @@ class OrderFlow {
     // rather than the raw available figure, so "what can I actually promise
     // right now" is answered directly instead of left for the reader to work
     // out by hand.
+    // ── Bulk Production: Sales-Tracker sub-tab, make-to-stock orders with full production tracking ──
+    bulkprod_html(data) {
+        data = data || {};
+        const rows = data.rows || [];
+        // Production stage pill — mirrors the Sales Tracker's stage pills, but with make-to-stock stages.
+        // Exact same colours/icons as the Sales Order form's so-pill (teal Produced, green Ready, amber In
+        // Production, red RM Needed, gray To Produce) so the dashboard reads identically to the form.
+        const stage_pill = (o) => {
+            const map = {
+                done: ['of-pill--done', 'check-circle'], ready: ['of-pill--ready', 'check'],
+                wait: ['of-pill--wait', 'cog'], blocked: ['of-pill--blocked', 'flask'],
+                todo: ['', 'clock-o'], draft: ['', 'clock-o']
+            }[o.stage_key] || ['', 'circle'];
+            const gray = map[0] ? '' : ' style="background:#6c757d;color:#fff;"';
+            return `<span class="of-pill ${map[0]}"${gray}><i class="fa fa-${map[1]}"></i> ${of_esc(o.stage || '')}</span>`;
+        };
+        const item_action = (o, it) => {
+            const so = of_esc(o.name), ic = of_esc(it.item_code);
+            const btn = (act, cls, icon, label) => `<button class="of-btn ${cls} bpp-item-act" data-act="${act}" data-so="${so}" data-item="${ic}"><i class="fa fa-${icon}"></i> ${label}</button>`;
+            const rec = `<div class="of-micro" style="color:var(--of-blue);font-weight:600;letter-spacing:.04em;">${__('RECOMMENDED')}</div>`;
+            if (it.action === 'po') return `${rec}${btn('po', 'of-btn--primary', 'shopping-cart', __('Purchase Order'))}<div style="margin-top:4px;">${btn('mr', 'of-btn', 'file-text-o', __('Material Request'))}</div>`;
+            if (it.action === 'subcontract') return `${rec}${btn('subcontract', 'of-btn--primary', 'cogs', __('Subcontract PO'))}`;
+            if (it.action === 'request_rm') return `${rec}${btn('request_rm', 'of-btn--warning', 'flask', __('Request Raw Material'))}<div style="margin-top:4px;">${btn('viewrm', 'of-btn', 'list-ul', __('View Raw Materials'))}</div>`;
+            if (it.action === 'transfer') return btn('transfer', '', 'exchange', __('Transfer Produced ({0})', [of_round2(it.transferable)]));
+            if (it.action === 'track') {
+                const doc = (it.incoming_docs || [])[0];
+                return doc
+                    ? `<a href="/app/purchase-order/${encodeURIComponent(doc.po)}" target="_blank" class="of-btn of-btn--primary"><i class="fa fa-eye"></i> ${__('Track Incoming')}</a>`
+                    : `<span class="of-micro text-muted">${__('In production')}</span>`;
+            }
+            return '<span class="text-muted">—</span>';
+        };
+        const actions = (o) => {
+            const b = [];
+            const items = o.items || [];
+            const has = (act) => items.some(i => i.action === act);
+            const tx_qty = (o.transferable_qty !== undefined) ? flt_of(o.transferable_qty) : flt_of(o.received);
+            if (o.docstatus === 0 && o.can_approve)
+                b.push(`<button class="of-btn of-btn--success bpp-so-approve" data-so="${of_esc(o.name)}"><i class="fa fa-check"></i> ${__('Approve')}</button>`);
+            if (o.docstatus === 1) {
+                // Primary production next-action, surfaced right here in the main row (same endpoints as the
+                // expanded "do all" buttons) so the user can act without opening the order. Upstream blocker
+                // first — Request RM → Subcontract PO → Purchase Order — then the Transfer Produced button.
+                // Labels and order mirror the Sales Order form's Item Stock & Action Plan (so_buy_btn):
+                // Request Raw Material (blocked) → Subcontract PO (ready) → Purchase Order (plain FG).
+                if (has('request_rm'))
+                    b.push(`<button class="of-btn of-btn--warning bpp-rm-all" data-so="${of_esc(o.name)}"><i class="fa fa-flask"></i> ${__('Request Raw Material')}</button>`);
+                else if (has('subcontract'))
+                    b.push(`<button class="of-btn of-btn--primary bpp-spo-all" data-so="${of_esc(o.name)}"><i class="fa fa-cogs"></i> ${__('Subcontract PO')}</button>`);
+                else if (has('po'))
+                    b.push(`<button class="of-btn of-btn--primary bpp-fg-po" data-so="${of_esc(o.name)}"><i class="fa fa-shopping-cart"></i> ${__('Purchase Order')}</button>`);
+                if (tx_qty > 0.001)
+                    b.push(`<button class="of-btn bpp-so-transfer" data-so="${of_esc(o.name)}"><i class="fa fa-exchange"></i> ${__('Transfer Produced ({0})', [of_round2(tx_qty)])}</button>`);
+            }
+            if (!b.length) {
+                // Fully produced and already moved to stock → done. Raw material requested and on its way →
+                // say so (matches the form's "RM requested — waiting for stock"). Otherwise open the row.
+                if (o.docstatus === 1 && o.stage_key === 'done' && tx_qty <= 0.001)
+                    b.push(`<span class="of-pill of-pill--done"><i class="fa fa-check-circle"></i> ${__('Completed')}</span>`);
+                else if (o.docstatus === 1 && has('track'))
+                    b.push(`<span class="of-micro text-muted"><i class="fa fa-clock-o"></i> ${__('In production — waiting for stock')}</span>`);
+                else
+                    b.push(`<span class="of-micro text-muted">${__('Click the row to see items')}</span>`);
+            }
+            return b.join(' ');
+        };
+        // Per-item detail (shown when a row is expanded) — like the form's Item Stock & Action Plan.
+        // Per-item detail (shown when a row is expanded). Rendered with the SAME so-* markup as the Sales
+        // Order form's "Item Stock & Action Plan" (so_design_system.css is loaded globally via app_include_css),
+        // so the dashboard reads identically to the form. Actions keep the dashboard's bpp-* delegated handlers
+        // (cur_frm-free) rather than the form's cur_frm-coupled onclicks.
+        // Expanded detail = the REAL Sales Order form widget. Rendered with the same mock_frm mechanism the
+        // Sales Orders tab uses (load_so_details → generate_stock_overview_table), so the dashboard shows the
+        // identical Item Stock & Action Plan HTML, toolbar and actions as the form — same code, not a copy.
+        // cur_frm is pointed at this container's mock_frm by the .of-so-items-container interaction handler.
+        const item_detail = (o) => `<tr class="bpp-detail of-hidden" data-order="${of_esc(o.name)}">
+                <td colspan="6" style="padding:15px;background:var(--subtle-fg);text-align:left;">
+                    <div class="of-so-items-container" data-so="${of_esc(o.name)}" style="background:var(--card-bg);padding:10px;border-radius:8px;border:1px solid var(--border-color);">
+                        <div class="of-empty"><i class="fa fa-spinner fa-spin"></i> ${__('Loading stock details…')}</div>
+                    </div>
+                </td></tr>`;
+
+        const body = rows.map(o => {
+            const pct = o.progress || 0;
+            const items_txt = (o.items || []).map(i => `${of_esc(i.item_name || i.item_code)} (${of_round2(i.qty)})`).join(', ');
+            // Lower-cased haystack for the client-side search (order, customer, items, category, stage, warehouse).
+            const hay = `${o.name} ${o.customer_name || ''} ${o.customer || ''} ${(o.items || []).map(i => (i.item_name || '') + ' ' + (i.item_code || '')).join(' ')} ${o.custom_order_category || ''} ${o.stage || ''} ${o.set_warehouse || ''}`.toLowerCase();
+            return `<tr class="bpp-order-row" data-order="${of_esc(o.name)}" data-search="${of_esc(hay)}" data-stage="${of_esc(o.stage_key || '')}" data-category="${of_esc(o.custom_order_category || '')}" style="cursor:pointer;">
+                <td style="text-align:left;">
+                    <i class="fa fa-caret-right bpp-caret" style="margin-right:6px;color:var(--text-light);"></i>
+                    <a href="/app/sales-order/${encodeURIComponent(o.name)}" target="_blank" style="font-weight:700;">${of_esc(o.name)}</a>
+                    <div class="of-micro" style="margin-left:14px;">${of_esc(o.customer_name || o.customer || '')}</div>
+                    <div class="of-micro text-muted" style="margin-left:14px;">${of_date(o.transaction_date)} &middot; ${of_esc(o.custom_order_category || '')} &middot; ${of_esc(o.set_warehouse || '')}${o.custom_bulk_produce_mode === 'Only Shortfall' ? ' &middot; ' + __('Only Shortfall') : ''}</div>
+                    <div class="of-micro text-muted" style="margin-left:14px;">${o.item_count || 0} ${__('item(s)')}${items_txt ? ' · ' + of_esc(items_txt) : ''}</div>
+                </td>
+                <td class="text-right">${of_round2(o.ordered_qty)}</td>
+                <td class="text-right">${flt_of(o.received) ? `<b style="color:var(--of-green);">${of_round2(o.received)}</b>` : '<span class="text-muted">0</span>'}
+                    <div class="of-micro text-muted">${pct}%</div></td>
+                <td>${stage_pill(o)}</td>
+                <td style="text-align:left;white-space:nowrap;">${actions(o)}</td>
+                <td class="of-micro text-muted" style="white-space:nowrap;">${o.modified ? frappe.datetime.comment_when(o.modified) : '—'}</td>
+            </tr>${item_detail(o)}`;
+        }).join('');
+        const categories = [...new Set(rows.map(o => o.custom_order_category).filter(Boolean))].sort();
+        return of_card(__('Bulk Production Orders'), 'industry', `
+            <div style="margin-bottom:8px;"><span class="text-muted" style="font-size:12px;">${__('Make-to-stock production — a Sales Order produced into stock (no delivery or invoice). Use the + Create menu (top right) to add one. Click a row to see its items and raise production.')}</span></div>
+            <div class="of-bpp-tools" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="of-tf-field" style="display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:3px 8px;">
+                    <i class="fa fa-search text-muted"></i>
+                    <input type="search" class="of-bpp-search" autocomplete="off" placeholder="${__('Search order, customer, item…')}" style="border:none;outline:none;background:transparent;font-size:12px;min-width:200px;">
+                </span>
+                <select class="of-bpp-stage" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
+                    <option value="">${__('All stages')}</option>
+                    <option value="done">${__('Produced')}</option>
+                    <option value="ready">${__('Ready')}</option>
+                    <option value="wait">${__('In Production')}</option>
+                    <option value="blocked">${__('RM Needed')}</option>
+                    <option value="todo">${__('To Produce')}</option>
+                </select>
+                ${categories.length ? `<select class="of-bpp-category" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
+                    <option value="">${__('All categories')}</option>
+                    ${categories.map(c => `<option value="${of_esc(c)}">${of_esc(c)}</option>`).join('')}
+                </select>` : ''}
+                <a href="#" class="of-bpp-clear text-muted" style="font-size:12px;"><i class="fa fa-times"></i> ${__('Clear')}</a>
+                <span class="of-bpp-count of-micro text-muted" style="margin-left:auto;"></span>
+            </div>
+            <div class="of-scroll">
+            <table class="of-table">
+                <thead><tr>
+                    <th style="text-align:left;min-width:190px;">${__('Order & Customer')}</th>
+                    <th class="text-right">${__('Required')}</th>
+                    <th class="text-right">${__('Produced')}</th>
+                    <th>${__('Current Stage')}</th>
+                    <th style="text-align:left;">${__('Action Required')}</th>
+                    <th style="text-align:left;">${__('Last Activity')}</th>
+                </tr></thead>
+                <tbody>${body || `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Click New Bulk Production Order to start.')}</td></tr>`}</tbody>
+            </table>
+            </div>
+        `);
+    }
+
+    // Request Raw Material for a BOM item — raise a Material Request for the short raw material, inline.
+    open_bulk_rm_request_dialog(sales_order, item_code) {
+        const me = this;
+        frappe.call({
+            method: 'erp_dacsinc_custom.bulk_order.get_item_rm', args: { sales_order, item_code }, freeze: true,
+            callback: (r) => {
+                const d = r.message || {};
+                const short = (d.rm || []).filter(x => flt_of(x.short) > 0.0005);
+                if (!short.length) { frappe.msgprint(__('All raw materials are in stock — nothing to request.')); return; }
+                const rows = short.map(x => `<tr>
+                    <td style="text-align:left;">${of_esc(x.rm_name)}</td>
+                    <td class="text-right">${of_round2(x.required)} ${of_esc(x.uom || '')}</td>
+                    <td class="text-right">${of_round2(x.available)}</td>
+                    <td class="text-right text-danger"><b>${of_round2(x.short)}</b></td></tr>`).join('');
+                const dlg = new frappe.ui.Dialog({
+                    title: __('Request Raw Material — {0}', [item_code]), size: 'large',
+                    fields: [{
+                        fieldtype: 'HTML', fieldname: 'b', options:
+                            `<div class="text-muted" style="font-size:12px;margin-bottom:6px;">${__('A Material Request will be raised for the short raw material of {0}.', [of_esc(item_code)])}</div>
+                         <table class="table table-bordered" style="font-size:12px;"><thead><tr><th style="text-align:left;">${__('Raw Material')}</th><th class="text-right">${__('Needed')}</th><th class="text-right">${__('In Stock')}</th><th class="text-right">${__('Request')}</th></tr></thead><tbody>${rows}</tbody><tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);"><td style="text-align:left;">${__('Total')} · ${short.length} ${short.length === 1 ? __('item') : __('items')}</td><td class="text-right">${of_round2(short.reduce((s, x) => s + flt_of(x.required), 0))}</td><td class="text-right">${of_round2(short.reduce((s, x) => s + flt_of(x.available), 0))}</td><td class="text-right">${of_round2(short.reduce((s, x) => s + flt_of(x.short), 0))}</td></tr></tfoot></table>`
+                    }],
+                    primary_action_label: __('Create Material Request'),
+                    primary_action: () => {
+                        const items = short.map(x => ({ item_code: x.rm_code, qty: flt(x.short), warehouse: d.warehouse, uom: x.uom }));
+                        frappe.call({
+                            method: 'erp_dacsinc_custom.custom_script.create_material_request_custom',
+                            args: { items, company: d.company, sales_order_name: sales_order }, freeze: true,
+                            callback: (rr) => {
+                                dlg.hide();
+                                if (rr.message) {
+                                    frappe.show_alert({ message: __('Material Request {0} created', [rr.message]), indicator: 'green' }, 6);
+                                    window.open(frappe.utils.get_form_link('Material Request', rr.message), '_blank');
+                                    me.refresh(true);
+                                }
+                            }
+                        });
+                    }
+                });
+                dlg.show();
+            }
+        });
+    }
+
+    // Raw-material breakdown for a BOM item (what each RM needs vs free stock) — like the order's RM table,
+    // with the same header line: "Raw material to make N of X · N RM short — Request RM · BOM link".
+    bpp_rm_html(d, sales_order, item_code) {
+        d = d || {};
+        if (!d.is_bom || !(d.rm || []).length) return `<span class="text-muted">${__('No raw materials.')}</span>`;
+        const rows = d.rm.map(r => {
+            const short = flt_of(r.short) > 0.0005;
+            return `<tr>
+                <td style="text-align:left;"><a href="/app/item/${encodeURIComponent(r.rm_code)}" target="_blank">${of_esc(r.rm_name)}</a>
+                    <span class="of-micro text-muted">${of_round2(r.per_fg)} ${of_esc(r.uom || '')}/unit</span></td>
+                <td class="text-right"><b>${of_round2(r.required)}</b> ${of_esc(r.uom || '')}</td>
+                <td class="text-right">${of_round2(r.available)}</td>
+                <td class="text-right ${short ? 'text-danger' : 'text-success'}">${short ? of_round2(r.short) + ' ' + __('short') : __('ok')}</td>
+                <td style="text-align:left;">${short ? `<button class="of-btn of-btn--warning bpp-item-act" data-act="request_rm" data-so="${of_esc(sales_order || '')}" data-item="${of_esc(item_code || '')}"><i class="fa fa-flask"></i> ${__('Request RM')}</button>` : `<span class="text-success"><i class="fa fa-check"></i></span>`}</td>
+            </tr>`;
+        }).join('');
+        const shortBadge = flt_of(d.short_count) > 0
+            ? `<span class="of-pill of-pill--blocked" style="margin-left:6px;"><i class="fa fa-exclamation-triangle"></i> ${__('{0} RM short — Request RM before the Subcontract PO', [flt_of(d.short_count)])}</span>` : '';
+        return `<div style="margin-bottom:6px;"><i class="fa fa-sitemap" style="color:var(--of-blue);"></i>
+                <b>${__('Raw material to make {0} {1} of {2}', [of_round2(d.produce), of_esc(d.uom || ''), of_esc(d.item_name || item_code || '')])}</b>
+                ${shortBadge}
+                ${d.bom_no ? `<a href="/app/bom/${encodeURIComponent(d.bom_no)}" target="_blank" class="of-micro" style="margin-left:6px;"><i class="fa fa-external-link"></i> ${of_esc(d.bom_no)}</a>` : ''}</div>
+            <table class="of-table" style="margin:0;font-size:12px;"><thead><tr>
+                <th style="text-align:left;">${__('Raw Material')}</th><th class="text-right">${__('Needed')}</th>
+                <th class="text-right">${__('In Stock')}</th><th class="text-right">${__('Short')}</th><th style="text-align:left;">${__('Action')}</th>
+            </tr></thead><tbody>${rows}</tbody></table>`;
+    }
+
+    // Build a production document (Purchase Order / Subcontract PO) for one item and open the draft. The
+    // server method throws a clear message (e.g. raw material not in stock) which frappe.call surfaces.
+    bpp_build_and_open(method, args, item) {
+        frappe.call({
+            method, args, freeze: true, freeze_message: __('Building the document…'),
+            callback: (r) => {
+                if (!r.message) { frappe.msgprint({ title: __('Could not create the document'), message: __('Nothing could be raised for {0} right now — it may already be covered. Open the order to check each item.', [item]), indicator: 'orange' }); return; }
+                const doc = frappe.model.sync(r.message)[0];
+                frappe.set_route('Form', doc.doctype, doc.name);
+            }
+        });
+    }
+
+    // Transfer a bulk order's produced stock to another warehouse.
+    open_bulk_transfer_dialog(sales_order, preselect_item) {
+        const me = this;
+        const blocked_reason = (it, src) => {
+            const wh = of_esc(it.warehouse || src || '');
+            if (flt_of(it.remaining) <= 0.0001) {
+                return __('Not produced for this order (produced {0} / {1})', [of_round2(it.produced), of_round2(it.qty)]);
+            }
+            if (flt_of(it.free) <= 0.0001) {
+                return __('No free stock in {0}', [wh]);
+            }
+            return __('Not transferable right now');
+        };
+        const render = (items, src) => {
+            items = items || [];
+            const max_of = (it) => flt_of(it.max_transferable !== undefined ? it.max_transferable : it.free);
+            const is_done = (it) => flt_of(it.remaining) <= 0.0001 && flt_of(it.transferred) > 0;
+            const movable = items.filter(it => max_of(it) > 0.0001);
+            const done = items.filter(it => max_of(it) <= 0.0001 && is_done(it));
+            const blocked = items.filter(it => max_of(it) <= 0.0001 && !is_done(it));
+            const pre_ok = preselect_item && movable.some(it => it.item_code === preselect_item);
+            const pre_done = preselect_item && !pre_ok && items.some(it => it.item_code === preselect_item && max_of(it) <= 0.0001);
+            const start_on = (it) => pre_ok ? (it.item_code === preselect_item) : true;
+
+            const rows = movable.map((it) => {
+                const max_tx = max_of(it), free = flt_of(it.free), on = start_on(it);
+                const name = of_esc(it.item_name || it.item_code);
+                const code = (it.item_code && it.item_code !== it.item_name) ? `<div class="of-micro text-muted">${of_esc(it.item_code)}</div>` : '';
+                return `<tr data-item="${of_esc(it.item_code)}" data-max="${max_tx}" class="${on ? '' : 'bpt-off'}">
+                    <td><input type="checkbox" class="bpt-pick" ${on ? 'checked' : ''}></td>
+                    <td><b>${name}</b>${code}<div class="of-micro text-muted">${__('req')} ${of_round2(it.qty)} · ${__('produced')} ${of_round2(it.produced)}${flt_of(it.transferred) ? ' · ' + __('moved') + ' ' + of_round2(it.transferred) : ''}</div></td>
+                    <td><b>${of_round2(free)}</b> <span class="of-micro text-muted">${of_esc(it.uom || '')}</span></td>
+                    <td><b style="color:var(--of-green);">${of_round2(it.remaining)}</b> <span class="of-micro text-muted">${of_esc(it.uom || '')}</span></td>
+                    <td><input type="number" class="bpt-qty bpt-qtyin form-control input-sm" min="0" max="${max_tx}" step="any" value="${of_round2(max_tx)}"></td>
+                </tr>`;
+            }).join('');
+
+            const blocked_html = blocked.length ? `<div class="bpt-done"><div class="bpt-done-title"><i class="fa fa-info-circle"></i> ${__('Not transferable right now')}</div>${blocked.map(it =>
+                `<div class="bpt-done-row"><span>${of_esc(it.item_name || it.item_code)} <span class="of-micro text-muted">(${__('req')} ${of_round2(it.qty)})</span></span><span class="text-muted">${blocked_reason(it, src)}</span></div>`).join('')}</div>` : '';
+
+            const done_html = done.length ? `<div class="bpt-done"><div class="bpt-done-title"><i class="fa fa-check-circle"></i> ${__('Already transferred')}</div>${done.map(it =>
+                `<div class="bpt-done-row"><span>${of_esc(it.item_name || it.item_code)}</span><span><b>${of_round2(it.transferred)}</b> ${__('moved')} · ${__('{0} transfer(s)', [it.transfer_count || 0])}</span></div>`).join('')}</div>` : '';
+
+            let intro;
+            if (pre_done) intro = `<i class="fa fa-info-circle"></i> ${__('<b>{0}</b> has nothing left to transfer right now. Pick other items below to send.', [frappe.utils.escape_html(preselect_item)])}`;
+            else if (pre_ok) intro = __('Sending <b>{0}</b> from {1}. Tick more items below to send them together.', [frappe.utils.escape_html(preselect_item), frappe.utils.escape_html(src || '')]);
+            else intro = __('Tick what to send from {0} — only free stock produced for this order can be transferred.', [frappe.utils.escape_html(src || '')]);
+
+            if (!movable.length) {
+                const empty_msg = done.length && !blocked.length
+                    ? __('All produced stock for this order has already been transferred — nothing left to send.')
+                    : __('No produced stock is ready to transfer right now.');
+                return `<div class="bpt-intro"><i class="fa fa-info-circle" style="color:var(--of-green);"></i> ${empty_msg}</div>${blocked_html}${done_html}`;
+            }
+            return `<div class="bpt-intro">${intro}</div>
+                <table class="bpt-table"><thead><tr>
+                    <th><input type="checkbox" class="bpt-all" ${pre_ok ? '' : 'checked'}></th>
+                    <th>${__('Item')}</th><th>${__('Free Stock')}</th><th>${__('Produced Left')}</th><th>${__('Transfer Qty')}</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td></td>
+                        <td>${__('Total')} · <span class="bpt-tfoot-cnt"></span></td>
+                        <td>${of_round2(movable.reduce((s, it) => s + flt_of(it.free), 0))}</td>
+                        <td>${of_round2(movable.reduce((s, it) => s + flt_of(it.remaining), 0))}</td>
+                        <td><span class="bpt-tfoot-qty"></span></td>
+                    </tr></tfoot>
+                </table>
+                <div class="bpt-summary bpt-summary-bar"></div>${blocked_html}${done_html}`;
+        };
+        const d = new frappe.ui.Dialog({
+            title: __('Transfer Produced Stock — {0}', [sales_order]), size: 'large',
+            fields: [
+                { fieldtype: 'HTML', fieldname: 'body' },
+                { fieldtype: 'Link', fieldname: 'to_warehouse', label: __('Transfer To (destination warehouse)'), options: 'Warehouse', reqd: 1 },
+            ],
+            primary_action_label: __('Transfer Selected'),
+            primary_action: (v) => {
+                if (!v.to_warehouse) { frappe.msgprint(__('Pick a destination warehouse.')); return; }
+                const $w = d.fields_dict.body.$wrapper;
+                const items = [];
+                $w.find('tbody tr[data-item]').each(function () {
+                    const $r = $(this);
+                    if (!$r.find('.bpt-pick').prop('checked')) return;
+                    const qty = flt_of($r.find('.bpt-qty').val());
+                    if (qty > 0) items.push({ item_code: $r.data('item'), qty: qty });
+                });
+                if (!items.length) { frappe.msgprint(__('Tick at least one item with a quantity to transfer.')); return; }
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.transfer_stock',
+                    args: { sales_order, to_warehouse: v.to_warehouse, items: JSON.stringify(items) }, freeze: true,
+                    callback: (r) => {
+                        d.hide();
+                        const n = ((r.message || {}).transferred || []).length;
+                        frappe.show_alert({ message: __('{0} item(s) transferred', [n]), indicator: 'green' }, 5);
+                        me.refresh(true);
+                    }
+                });
+            },
+        });
+        const update_summary = () => {
+            const $w = d.fields_dict.body.$wrapper;
+            let n = 0, total = 0;
+            $w.find('tbody tr[data-item]').each(function () {
+                const $r = $(this);
+                if ($r.find('.bpt-pick').prop('checked')) { n += 1; total += flt_of($r.find('.bpt-qty').val()); }
+            });
+            $w.find('.bpt-summary').toggleClass('is-empty', !n).html(n
+                ? `<i class="fa fa-exchange"></i> ${__('Transferring {0} item(s), {1} units in total.', [n, of_round2(total)])}`
+                : __('No items selected.'));
+            $w.find('.bpt-tfoot-cnt').text(__('{0} item(s)', [n]));
+            $w.find('.bpt-tfoot-qty').text(of_round2(total));
+        };
+        d.fields_dict.body.$wrapper.on('change', '.bpt-all', function () {
+            const on = $(this).prop('checked');
+            d.fields_dict.body.$wrapper.find('.bpt-pick:not(:disabled)').prop('checked', on);
+            update_summary();
+        });
+        d.fields_dict.body.$wrapper.on('change input', '.bpt-pick, .bpt-qty', () => update_summary());
+        // Clamp a typed quantity to the transferable cap on that row.
+        d.fields_dict.body.$wrapper.on('change', '.bpt-qty', function () {
+            const $r = $(this).closest('tr'); const max_tx = flt_of($r.data('max'));
+            if (flt_of($(this).val()) > max_tx) $(this).val(of_round2(max_tx));
+        });
+        d.show();
+        frappe.call({
+            method: 'erp_dacsinc_custom.bulk_order.get_transfer_status', args: { sales_order },
+            callback: (r) => { const m = r.message || {}; d.fields_dict.body.$wrapper.html(render(m.items, m.source_warehouse)); update_summary(); }
+        });
+    }
+
+    // Guided prompt to create a bulk Sales Order (make-to-stock). The default BOM is filled in (editable) and
+    // free stock shown as you add each item. No customer / delivery / invoice. Open the order afterwards for
+    // the full Item Stock & Action Plan.
+    open_bulk_production_dialog() {
+        const me = this;
+        const d = new frappe.ui.Dialog({
+            title: __('New Bulk Production Order'),
+            size: 'extra-large',
+            fields: [
+                {
+                    fieldtype: 'HTML', fieldname: 'intro', options:
+                        `<div style="padding:9px 12px;margin-bottom:8px;background:#eef6ff;border-left:3px solid #2490ef;border-radius:4px;font-size:12px;color:#1a4a6e;line-height:1.5;">
+                        <b>${__('Make-to-stock production')}</b> — ${__('a Sales Order for a bulk-production customer, produced into stock — no delivery or invoice.')}<br>
+                        ${__('A BOM item is made by a jobber (Subcontract PO); an item with no BOM is bought (PO). The default BOM and free stock are filled in as you add each item. Open the order afterwards for the full Item Stock & Action Plan.')}
+                     </div>` },
+                {
+                    fieldtype: 'Link', fieldname: 'customer', label: __('Bulk Production Customer'), options: 'Customer', reqd: 1,
+                    get_query: () => ({ filters: { custom_is_bulk_production: 1 } }),
+                    description: __('Make-to-stock customer (Admin / Production Manager marks one on the Customer form).')
+                },
+                { fieldtype: 'Link', fieldname: 'target_warehouse', label: __('Produce Into (warehouse)'), options: 'Warehouse', reqd: 1, default: 'VV Puram - IND' },
+                { fieldtype: 'Column Break' },
+                { fieldtype: 'Select', fieldname: 'order_category', label: __('Category'), options: 'School\nCorporate', default: 'School' },
+                { fieldtype: 'Section Break' },
+                {
+                    fieldtype: 'Table', fieldname: 'items', label: __('Items to Produce'), reqd: 1, cannot_add_rows: false, in_place_edit: false, data: [],
+                    fields: [
+                        { fieldtype: 'Link', fieldname: 'item_code', label: __('Item'), options: 'Item', in_list_view: 1, columns: 4, reqd: 1 },
+                        { fieldtype: 'Float', fieldname: 'qty', label: __('Qty'), in_list_view: 1, columns: 1, reqd: 1 },
+                        {
+                            fieldtype: 'Link', fieldname: 'bom', label: __('BOM (blank = buy)'), options: 'BOM', in_list_view: 1, columns: 3,
+                            get_query: (doc) => ({ filters: { item: doc.item_code, is_active: 1, docstatus: 1 } })
+                        },
+                        { fieldtype: 'Float', fieldname: 'available', label: __('In Stock'), in_list_view: 1, columns: 2, read_only: 1 },
+                    ]
+                },
+            ],
+            primary_action_label: __('Create Order'),
+            primary_action: (v) => {
+                const rows = (v.items || []).filter(x => x.item_code && flt(x.qty) > 0)
+                    .map(x => ({ item_code: x.item_code, qty: flt(x.qty), bom: x.bom || null }));
+                if (!rows.length) { frappe.msgprint(__('Add at least one item with a quantity.')); return; }
+                d.disable_primary_action();
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.create_bulk_so',
+                    args: { items: JSON.stringify(rows), order_category: v.order_category || 'School', target_warehouse: v.target_warehouse || null, customer: v.customer || null },
+                    freeze: true, freeze_message: __('Creating…'),
+                    callback: (r) => {
+                        d.hide();
+                        const name = (r.message || {}).name;
+                        frappe.show_alert({ message: __('Created {0} — approve it, then open for the Item Plan', [name]), indicator: 'green' }, 7);
+                        me.refresh(true);
+                    },
+                    error: () => d.enable_primary_action(),
+                });
+            },
+        });
+        const fill_routes = () => {
+            const codes = (d.get_value('items') || []).filter(r => r.item_code).map(r => r.item_code);
+            if (!codes.length) return;
+            frappe.call({
+                method: 'erp_dacsinc_custom.bulk_order.get_item_availability',
+                args: { items: JSON.stringify(codes), warehouse: d.get_value('target_warehouse') || '' },
+                callback: (r) => {
+                    const m = r.message || {};
+                    (d.get_value('items') || []).forEach(row => {
+                        const a = m[row.item_code];
+                        if (!a) return;
+                        if (!row.bom && a.bom) row.bom = a.bom;   // default BOM chosen; the user can change it
+                        row.available = a.in_stock;
+                    });
+                    d.fields_dict.items.grid.refresh();
+                }
+            });
+        };
+        d.set_secondary_action_label(__('Check BOM & Stock'));
+        d.set_secondary_action(fill_routes);
+        d.show();
+        // Default the Bulk Production customer (there may be several; pick the internal / first one).
+        frappe.call({
+            method: 'erp_dacsinc_custom.bulk_order.get_bulk_meta',
+            callback: (r) => { const m = r.message || {}; if (m.customer && !d.get_value('customer')) d.set_value('customer', m.customer); }
+        });
+        // A dialog Table grid has no `frm`; Frappe's paste handler calls grid.frm.get_perm() and throws.
+        // We don't need paste-into-grid here, so drop that one handler (add-row / typing is unaffected).
+        if (d.fields_dict.items && d.fields_dict.items.$wrapper) { d.fields_dict.items.$wrapper.off('paste'); }
+        d.fields_dict.items.grid.wrapper.on('awesomplete-selectcomplete change', '[data-fieldname="item_code"]', () => setTimeout(fill_routes, 250));
+    }
+
     stock_html(data) {
         data = data || {};
         const items = data.rows || [];
@@ -5257,6 +6067,12 @@ class OrderFlow {
                         <td>${of_round2(x.delivered_qty)}</td>
                         <td style="font-weight:700;">${of_round2(x.outstanding_qty)}</td>
                     </tr>`).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td colspan="2">${__('Total')} · ${rows.length} ${rows.length === 1 ? __('order') : __('orders')}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.qty), 0))}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.delivered_qty), 0))}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.outstanding_qty), 0))}</td>
+                    </tr></tfoot>
                 </table>`;
             } else if (kind === 'embroidery' || kind === 'earmark') {
                 body = `<table class="of-table">
@@ -5266,6 +6082,10 @@ class OrderFlow {
                         <td>${x.sales_order ? `${of_so_link(x.sales_order)}${x.customer_name ? `<div class="of-micro text-muted">${of_esc(x.customer_name)}</div>` : ''}` : '—'}</td>
                         <td style="font-weight:700;">${of_round2(x.qty)}</td>
                     </tr>`).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td colspan="2">${__('Total')} · ${rows.length} ${rows.length === 1 ? __('row') : __('rows')}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.qty), 0))}</td>
+                    </tr></tfoot>
                 </table>`;
             } else if (kind === 'production') {
                 body = `<table class="of-table">
@@ -5277,6 +6097,12 @@ class OrderFlow {
                         <td>${of_round2(x.transferred_qty)}</td>
                         <td style="font-weight:700;">${of_round2(x.outstanding_qty)}</td>
                     </tr>`).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td colspan="2">${__('Total')} · ${rows.length} ${rows.length === 1 ? __('work order') : __('work orders')}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.required_qty), 0))}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.transferred_qty), 0))}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.outstanding_qty), 0))}</td>
+                    </tr></tfoot>
                 </table>`;
             } else if (kind === 'pick_draft' || kind === 'pick_submitted') {
                 body = `<table class="of-table">
@@ -5289,6 +6115,10 @@ class OrderFlow {
                             ${x.customer_name ? `<div class="of-micro text-muted">${of_esc(x.customer_name)}</div>` : ''}` : ''}</td>
                         <td style="font-weight:700;">${of_round2(x.qty)}</td>
                     </tr>`).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td colspan="3">${__('Total')} · ${rows.length} ${rows.length === 1 ? __('Pick List') : __('Pick Lists')}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.qty), 0))}</td>
+                    </tr></tfoot>
                 </table>`;
             } else {
                 body = `<table class="of-table">
@@ -5299,6 +6129,10 @@ class OrderFlow {
                         <td>${of_esc(x.supplier_name || x.supplier || '')}</td>
                         <td>${of_round2(x.qty)}</td>
                     </tr>`).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                        <td colspan="2">${__('Total')} · ${rows.length} ${rows.length === 1 ? __('document') : __('documents')}</td>
+                        <td>${of_round2(rows.reduce((s, x) => s + flt_of(x.qty), 0))}</td>
+                    </tr></tfoot>
                 </table>`;
             }
 
@@ -5345,9 +6179,9 @@ class OrderFlow {
         const status_pill = (r) => {
             const cls = of_num(r.docstatus) === 0 ? 'of-pill--draft'
                 : r.status === 'Completed' ? 'of-pill--ready'
-                : r.status === 'Cancelled' ? 'of-pill--blocked'
-                : r.status === 'Partly Delivered' ? 'of-pill--wait'
-                : 'of-pill--planned';
+                    : r.status === 'Cancelled' ? 'of-pill--blocked'
+                        : r.status === 'Partly Delivered' ? 'of-pill--wait'
+                            : 'of-pill--planned';
             return `<span class="of-pill ${cls}">${of_esc(r.status || '')}</span>${of_embroidery_history_html(r.embroidery_history)}`;
         };
 
@@ -5395,7 +6229,7 @@ class OrderFlow {
                 <td class="of-pl-status">${status_pill(r)}</td>
                 <td>${of_esc(r.customer_name || r.customer || '')}
                     ${r.customer && r.customer_name && r.customer !== r.customer_name
-                        ? `<div class="of-micro text-muted">${of_esc(r.customer)}</div>` : ''}
+                    ? `<div class="of-micro text-muted">${of_esc(r.customer)}</div>` : ''}
                     ${r.merchandiser_user ? `<div class="of-micro" style="margin-top:2px;color:var(--of-info);" title="Merchandiser assigned to this customer">
                         <i class="fa fa-user"></i> ${of_esc(r.merchandiser_name || r.merchandiser_user)}</div>` : ''}</td>
                 <td>${so_links || '<span class="of-val--zero">—</span>'}</td>
@@ -5425,7 +6259,7 @@ class OrderFlow {
                     </tr></thead>
                     <tbody>${rows || of_empty_row(10)}</tbody>
                 </table>`, counts, of_pagination_html('picklist', null, data),
-                this.table_filters_html('picklist'))}
+            this.table_filters_html('picklist'))}
         `;
     }
 
@@ -5483,7 +6317,7 @@ class OrderFlow {
 
             return `<tr data-so="${of_esc(o.name)}" class="of-row-main">
                 <td><i class="fa fa-caret-right of-so-toggle" data-so="${of_esc(o.name)}" style="cursor:pointer; width:12px; font-size:14px; color:var(--text-light);"></i>
-                    ${of_so_link(o.name, {bold: true})}<a href="#" class="of-order-status" data-so="${o.name}" title="${of_esc(__('Order Status — where every item of this order is right now'))}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; border-radius:4px; background:var(--of-blue-tint, rgba(52,152,219,.12)); color:var(--of-blue, #2980b9); font-size:11px; vertical-align:middle; text-decoration:none;"><i class="fa fa-map-signs"></i></a>${of_category_chip(o.custom_order_category)}
+                    ${of_so_link(o.name, { bold: true })}<a href="#" class="of-order-status" data-so="${o.name}" title="${of_esc(__('Order Status — where every item of this order is right now'))}" style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-left:4px; border-radius:4px; background:var(--of-blue-tint, rgba(52,152,219,.12)); color:var(--of-blue, #2980b9); font-size:11px; vertical-align:middle; text-decoration:none;"><i class="fa fa-map-signs"></i></a>${of_category_chip(o.custom_order_category)}
                     ${of_creator_html(o)}</td>
                 <td style="text-align:left;">
                     <a href="/app/customer/${encodeURIComponent(o.customer)}" target="_blank" style="font-weight:600;">${of_customer_display(o.customer_name || o.customer, o.contact_person_name)}</a>
@@ -5515,7 +6349,7 @@ class OrderFlow {
         `;
     }
 
-    accounts_html(data) {   
+    accounts_html(data) {
         data = data || {};
         const sis_env = data.sales_invoices || {};
         const sups_env = data.supplier_invoices || {};
@@ -5644,18 +6478,24 @@ class OrderFlow {
             <!-- Sub-tabs as summary cards: what is open, how much is settled, how many invoices
                  (replaces the six tiles, the plain sub-tab bar and the settlement bar). -->
             <div class="of-kcards">
-                ${of_kcard({ sub: 'receivables', active: subtab === 'receivables', icon: 'arrow-circle-down', tone: 'green',
-                    title: __('Receivables'), open: m.sales_outstanding, open_label: __('to collect'),
-                    settled: m.sales_received, total: m.sales_total, settled_label: __('received'),
-                    docs: sis_env.total || 0, doc_label: __('customer invoice') })}
-                ${of_kcard({ sub: 'supplier', active: subtab === 'supplier', icon: 'arrow-circle-up', tone: 'red',
-                    title: __('Supplier Payables'), open: m.supplier_outstanding, open_label: __('to pay'),
-                    settled: m.supplier_paid, total: m.supplier_total, settled_label: __('paid'),
-                    docs: sups_env.total || 0, doc_label: __('supplier invoice') })}
-                ${of_kcard({ sub: 'jobber', active: subtab === 'jobber', icon: 'cogs', tone: 'purple',
-                    title: __('Jobber Payables'), open: m.jobber_outstanding, open_label: __('to pay'),
-                    settled: m.jobber_paid, total: m.jobber_total, settled_label: __('paid'),
-                    docs: jobs_env.total || 0, doc_label: __('jobber invoice') })}
+                ${of_kcard({
+            sub: 'receivables', active: subtab === 'receivables', icon: 'arrow-circle-down', tone: 'green',
+            title: __('Receivables'), open: m.sales_outstanding, open_label: __('to collect'),
+            settled: m.sales_received, total: m.sales_total, settled_label: __('received'),
+            docs: sis_env.total || 0, doc_label: __('customer invoice')
+        })}
+                ${of_kcard({
+            sub: 'supplier', active: subtab === 'supplier', icon: 'arrow-circle-up', tone: 'red',
+            title: __('Supplier Payables'), open: m.supplier_outstanding, open_label: __('to pay'),
+            settled: m.supplier_paid, total: m.supplier_total, settled_label: __('paid'),
+            docs: sups_env.total || 0, doc_label: __('supplier invoice')
+        })}
+                ${of_kcard({
+            sub: 'jobber', active: subtab === 'jobber', icon: 'cogs', tone: 'purple',
+            title: __('Jobber Payables'), open: m.jobber_outstanding, open_label: __('to pay'),
+            settled: m.jobber_paid, total: m.jobber_total, settled_label: __('paid'),
+            docs: jobs_env.total || 0, doc_label: __('jobber invoice')
+        })}
                 ${of_notes_kcard(m, subtab === 'notes', notes_env.total || 0)}
                 <!-- The Accounts Guide (/accounts-guide): entries, debit / credit, Journal Entry, fixes. -->
                 <a class="of-guide-tile" href="/accounts-guide" target="_blank" title="${__('How the accounts team works: types of entries, debit and credit, Journal Entry, examples, quick fixes')}">
@@ -5673,10 +6513,10 @@ class OrderFlow {
                             <th>Outstanding (Receivable)</th><th>Status</th><th style="min-width:150px;">e-Invoice / e-Way Bill</th><th>Action</th></tr></thead>
                         <tbody>${si_rows || of_empty_row(10)}</tbody>
                     </table>`,
-                    `<a class="of-btn of-btn--primary" href="/app/sales-invoice/new" target="_blank">
+            `<a class="of-btn of-btn--primary" href="/app/sales-invoice/new" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Sales Invoice')}
                     </a>`, of_pagination_html('accounts', 'sales', sis_env),
-                    of_docstatus_pills('accounts', 'sales', sis_env.docstatus_counts, this.docstatus_filter.accounts.sales) + this.table_filters_html('accounts.receivables'))}
+            of_docstatus_pills('accounts', 'sales', sis_env.docstatus_counts, this.docstatus_filter.accounts.sales) + this.table_filters_html('accounts.receivables'))}
             </div>
 
             <div id="of-acc-sec-supplier" class="${subtab !== 'supplier' ? 'of-hidden' : ''}">
@@ -5687,10 +6527,10 @@ class OrderFlow {
                             <th>Outstanding (Payable)</th><th>Status</th><th>Action</th></tr></thead>
                         <tbody>${sup_rows || of_empty_row(9)}</tbody>
                     </table>`,
-                    `<a class="of-btn of-btn--primary" href="/app/purchase-invoice/new" target="_blank">
+                `<a class="of-btn of-btn--primary" href="/app/purchase-invoice/new" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Purchase Invoice')}
                     </a>`, of_pagination_html('accounts', 'supplier', sups_env),
-                    of_docstatus_pills('accounts', 'supplier', sups_env.docstatus_counts, this.docstatus_filter.accounts.supplier) + this.table_filters_html('accounts.supplier'))}
+                of_docstatus_pills('accounts', 'supplier', sups_env.docstatus_counts, this.docstatus_filter.accounts.supplier) + this.table_filters_html('accounts.supplier'))}
             </div>
 
             <div id="of-acc-sec-jobber" class="${subtab !== 'jobber' ? 'of-hidden' : ''}">
@@ -5711,7 +6551,7 @@ class OrderFlow {
                             <th>Amount</th><th style="min-width:150px;">Effect</th><th style="min-width:230px;">What next</th></tr></thead>
                         <tbody>${note_rows || of_empty_row(8)}</tbody>
                     </table>`, null, of_pagination_html('accounts', 'notes', notes_env),
-                    of_docstatus_pills('accounts', 'notes', notes_env.docstatus_counts, this.docstatus_filter.accounts.notes) + this.table_filters_html('accounts.notes'))}
+                        of_docstatus_pills('accounts', 'notes', notes_env.docstatus_counts, this.docstatus_filter.accounts.notes) + this.table_filters_html('accounts.notes'))}
             </div>`;
     }
 
@@ -5825,8 +6665,8 @@ class OrderFlow {
         } else if (sub === 'rejected') {
             const stage_filter = this.approval_rejected_stage_filter;
             active_orders = stage_filter === 'merchandiser' ? rejected_by_merchandiser :
-                             stage_filter === 'final' ? rejected_at_final :
-                             rejected_approvals;
+                stage_filter === 'final' ? rejected_at_final :
+                    rejected_approvals;
         } else {
             active_orders = can_final ? final_approvals : [];
         }
@@ -5862,7 +6702,7 @@ class OrderFlow {
                 ` : ''}
                 <td>
                     <i class="fa fa-caret-right of-so-toggle" data-so="${o.name}" style="cursor:pointer; width:12px; font-size:14px; color:var(--text-light);"></i>
-                    ${of_so_link(o.name, {bold: true})}${of_category_chip(o.custom_order_category)}
+                    ${of_so_link(o.name, { bold: true })}${of_category_chip(o.custom_order_category)}
                     <div class="of-meta" style="font-weight:500;">
                         <a href="/app/customer/${encodeURIComponent(o.customer)}" target="_blank" style="color:inherit;">${of_customer_display(o.customer_name || o.customer, o.contact_person_name)}</a>
                     </div>
@@ -5968,17 +6808,16 @@ class OrderFlow {
             <div class="of-card">
                 <div class="of-card__head" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; flex-wrap: wrap; gap: 10px;">
                     <div style="display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                        <span><i class="fa fa-check-square-o"></i> ${
-                            sub === 'merchandiser' ? (can_final ? __('Merchandiser Queue (Track)') : __('Pending Approval')) :
-                            sub === 'unassigned' ? __('Merchandiser Unassigned Orders (Approve & Claim)') :
-                            sub === 'other' ? __("Other Merchandisers' Orders") :
-                            sub === 'rejected' ? __('Rejected Orders — Needs Correction & Resubmission') :
+                        <span><i class="fa fa-check-square-o"></i> ${sub === 'merchandiser' ? (can_final ? __('Merchandiser Queue (Track)') : __('Pending Approval')) :
+                sub === 'unassigned' ? __('Merchandiser Unassigned Orders (Approve & Claim)') :
+                    sub === 'other' ? __("Other Merchandisers' Orders") :
+                        sub === 'rejected' ? __('Rejected Orders — Needs Correction & Resubmission') :
                             sub === 'waiting' ? __('Waiting for Final Approval (view only)') :
-                            __('Pending Final SO Approval')
-                        }</span>
+                                __('Pending Final SO Approval')
+            }</span>
                         ${sub === 'rejected' ? of_rejection_stage_pills(
-                            rejected_by_merchandiser.length, rejected_at_final.length, this.approval_rejected_stage_filter
-                        ) : ''}
+                rejected_by_merchandiser.length, rejected_at_final.length, this.approval_rejected_stage_filter
+            ) : ''}
                         ${this.table_filters_html('approval')}
                     </div>
                     <div style="display: flex; gap: 10px;">
@@ -6215,12 +7054,12 @@ class OrderFlow {
                         error: enable_buttons
                     }).then(() => {
                         dialog.hide();
-                        frappe.show_alert({message: __('Sales Order approved with comment successfully'), color: 'green'});
+                        frappe.show_alert({ message: __('Sales Order approved with comment successfully'), color: 'green' });
                         this.refresh(true);
                     });
                     return;
                 }
-                
+
                 let contact_data = null;
                 if (values.contact_first_name) {
                     contact_data = JSON.stringify({
@@ -6244,7 +7083,7 @@ class OrderFlow {
                     error: enable_buttons
                 }).then(() => {
                     dialog.hide();
-                    frappe.show_alert({message: __('Customer details updated and Sales Order approved'), color: 'green'});
+                    frappe.show_alert({ message: __('Customer details updated and Sales Order approved'), color: 'green' });
                     this.refresh(true);
                 });
             },
@@ -6274,7 +7113,7 @@ class OrderFlow {
                     error: enable_buttons
                 }).then(() => {
                     dialog.hide();
-                    frappe.show_alert({message: __('Sales Order approved with comment successfully'), color: 'green'});
+                    frappe.show_alert({ message: __('Sales Order approved with comment successfully'), color: 'green' });
                     this.refresh(true);
                 });
             }
@@ -6302,10 +7141,10 @@ class OrderFlow {
             // and "Cancelled" (a valid status on the doctype) must never fall
             // into the same green "Completed" bucket as a real full receipt.
             const STATUS_STYLE = {
-                'Sent':               { bg: '#fff3cd', fg: '#856404', bd: '#ffeeba', label: 'Sent (Pending Receipt)' },
+                'Sent': { bg: '#fff3cd', fg: '#856404', bd: '#ffeeba', label: 'Sent (Pending Receipt)' },
                 'Partially Received': { bg: '#cce5ff', fg: '#004085', bd: '#b8daff', label: `Partially Received (${pct}%)` },
-                'Received':           { bg: '#d4edda', fg: '#155724', bd: '#c3e6cb', label: 'Received' },
-                'Cancelled':          { bg: '#f8d7da', fg: '#721c24', bd: '#f5c6cb', label: 'Cancelled' },
+                'Received': { bg: '#d4edda', fg: '#155724', bd: '#c3e6cb', label: 'Received' },
+                'Cancelled': { bg: '#f8d7da', fg: '#721c24', bd: '#f5c6cb', label: 'Cancelled' },
             };
             const s = STATUS_STYLE[t.status] || STATUS_STYLE['Sent'];
             const status_badge = `<span class="of-pill" style="background:${s.bg}; color:${s.fg}; border:1px solid ${s.bd};">${s.label}</span>`;
@@ -6318,8 +7157,8 @@ class OrderFlow {
                     <i class="fa fa-arrow-down"></i> ${received > 0 ? 'Receive Rest' : 'Receive'}
                 </button>
             ` : (t.status === 'Cancelled'
-                    ? `<span class="text-muted" style="font-size: 11px;"><i class="fa fa-ban"></i> Cancelled</span>`
-                    : `<span class="text-muted" style="font-size: 11px;"><i class="fa fa-check"></i> Completed</span>`))
+                ? `<span class="text-muted" style="font-size: 11px;"><i class="fa fa-ban"></i> Cancelled</span>`
+                : `<span class="text-muted" style="font-size: 11px;"><i class="fa fa-check"></i> Completed</span>`))
                 + ` <button class="of-btn of-uet-print-btn" data-name="${of_esc(t.name)}" title="${__('Print transfer')}"><i class="fa fa-print"></i></button>`;
 
             const lines = t.items || [];
@@ -6460,29 +7299,41 @@ class OrderFlow {
             title: make ? __('Make Kit') : __('Break Kit'),
             size: 'extra-large',
             fields: [
-                { fieldtype: 'HTML', fieldname: 'intro', options: `<div class="of-micro" style="font-size:12px; margin-bottom:6px; color:var(--text-muted);">${make
-                    ? __('Choose the kit item and how many kits to make, then each part with its qty in ONE kit (e.g. Shirt 2, Pant 1). The parts\' stock goes down by qty per kit × kits, the kit item\'s stock goes up. Only free stock (not held for Sales Orders) can be used.')
-                    : __('Choose the kit item and how many kits to break, and the parts each kit gives back (filled from the last time this kit was made — change if needed). The kit item\'s stock goes down, the parts\' stock goes up, at the kit\'s value.')}</div>` },
-                { fieldtype: 'Link', fieldname: 'kit_item', label: __('Kit item'), options: 'Item', reqd: 1, get_query: item_query,
-                  onchange: () => { refresh_stock(); if (!make) fill_recipe(); } },
-                { fieldtype: 'Float', fieldname: 'kits', label: make ? __('Kits to make') : __('Kits to break'), reqd: 1, default: 1,
-                  onchange: () => paint() },
+                {
+                    fieldtype: 'HTML', fieldname: 'intro', options: `<div class="of-micro" style="font-size:12px; margin-bottom:6px; color:var(--text-muted);">${make
+                        ? __('Choose the kit item and how many kits to make, then each part with its qty in ONE kit (e.g. Shirt 2, Pant 1). The parts\' stock goes down by qty per kit × kits, the kit item\'s stock goes up. Only free stock (not held for Sales Orders) can be used.')
+                        : __('Choose the kit item and how many kits to break, and the parts each kit gives back (filled from the last time this kit was made — change if needed). The kit item\'s stock goes down, the parts\' stock goes up, at the kit\'s value.')}</div>`
+                },
+                {
+                    fieldtype: 'Link', fieldname: 'kit_item', label: __('Kit item'), options: 'Item', reqd: 1, get_query: item_query,
+                    onchange: () => { refresh_stock(); if (!make) fill_recipe(); }
+                },
+                {
+                    fieldtype: 'Float', fieldname: 'kits', label: make ? __('Kits to make') : __('Kits to break'), reqd: 1, default: 1,
+                    onchange: () => paint()
+                },
                 { fieldtype: 'Column Break' },
                 // fixed: kits are made and broken at VV Puram only (kit_api.KIT_WAREHOUSE enforces it)
                 { fieldtype: 'Link', fieldname: 'warehouse', label: __('Warehouse'), options: 'Warehouse', reqd: 1, default: 'VV Puram - IND', read_only: 1 },
                 { fieldtype: 'Small Text', fieldname: 'notes', label: __('Notes') },
                 { fieldtype: 'Section Break', label: make ? __('Parts in ONE kit (stock goes down)') : __('Parts each kit gives back (stock goes up)') },
-                { fieldtype: 'Table', fieldname: 'parts', label: __('Parts'), in_place_edit: true, data: [{}],
-                  fields: [
-                      { fieldtype: 'Link', fieldname: 'item_code', options: 'Item', label: __('Part item'), in_list_view: 1, columns: 3,
-                        get_query: item_query, onchange: () => setTimeout(refresh_stock, 50) },
-                      { fieldtype: 'Float', fieldname: 'qty_per_kit', label: __('Qty in one kit'), in_list_view: 1, columns: 1,
-                        onchange: () => setTimeout(paint, 50) },
-                      { fieldtype: 'Data', fieldname: 'total', label: make ? __('Total out') : __('Total in'), in_list_view: 1, columns: 1, read_only: 1 },
-                      { fieldtype: 'Data', fieldname: 'on_hand', label: __('Stock now'), in_list_view: 1, columns: 2, read_only: 1 },
-                      { fieldtype: 'Data', fieldname: 'free', label: __('Free now'), in_list_view: 1, columns: 1, read_only: 1 },
-                      { fieldtype: 'Data', fieldname: 'after', label: __('Stock after'), in_list_view: 1, columns: 2, read_only: 1 },
-                  ] },
+                {
+                    fieldtype: 'Table', fieldname: 'parts', label: __('Parts'), in_place_edit: true, data: [{}],
+                    fields: [
+                        {
+                            fieldtype: 'Link', fieldname: 'item_code', options: 'Item', label: __('Part item'), in_list_view: 1, columns: 3,
+                            get_query: item_query, onchange: () => setTimeout(refresh_stock, 50)
+                        },
+                        {
+                            fieldtype: 'Float', fieldname: 'qty_per_kit', label: __('Qty in one kit'), in_list_view: 1, columns: 1,
+                            onchange: () => setTimeout(paint, 50)
+                        },
+                        { fieldtype: 'Data', fieldname: 'total', label: make ? __('Total out') : __('Total in'), in_list_view: 1, columns: 1, read_only: 1 },
+                        { fieldtype: 'Data', fieldname: 'on_hand', label: __('Stock now'), in_list_view: 1, columns: 2, read_only: 1 },
+                        { fieldtype: 'Data', fieldname: 'free', label: __('Free now'), in_list_view: 1, columns: 1, read_only: 1 },
+                        { fieldtype: 'Data', fieldname: 'after', label: __('Stock after'), in_list_view: 1, columns: 2, read_only: 1 },
+                    ]
+                },
                 { fieldtype: 'HTML', fieldname: 'check_html' },
             ],
             primary_action_label: make ? __('Make Kit') : __('Break Kit'),
@@ -6493,8 +7344,10 @@ class OrderFlow {
                 const kits = flt_of(v.kits);
                 const st = (i) => stock[i] || {};
                 const kit_line = { item: v.kit_item, qty: kits, before: flt_of(st(v.kit_item).actual_qty), uom: st(v.kit_item).stock_uom, rate: flt_of(st(v.kit_item).valuation_rate) };
-                const part_lines = parts.map(p => ({ item: p.item_code, qty: flt_of(p.qty_per_kit) * kits, per_kit: flt_of(p.qty_per_kit),
-                    before: flt_of(st(p.item_code).actual_qty), uom: st(p.item_code).stock_uom, rate: flt_of(st(p.item_code).valuation_rate) }));
+                const part_lines = parts.map(p => ({
+                    item: p.item_code, qty: flt_of(p.qty_per_kit) * kits, per_kit: flt_of(p.qty_per_kit),
+                    before: flt_of(st(p.item_code).actual_qty), uom: st(p.item_code).stock_uom, rate: flt_of(st(p.item_code).valuation_rate)
+                }));
                 // values as the entry will book them: Make — the kit carries the parts' value;
                 // Break — the kits' value is split over the parts by their own value (kit_api._split_value)
                 const parts_value = part_lines.reduce((t, l) => t + l.rate * l.qty, 0);
@@ -6513,19 +7366,23 @@ class OrderFlow {
             },
         });
         const submit_kit = (v, parts) => {
-                d.get_primary_btn().attr('disabled', true);
-                frappe.call({
-                    method: make ? 'erp_dacsinc_custom.kit_api.make_kit' : 'erp_dacsinc_custom.kit_api.break_kit',
-                    args: { kit_item: v.kit_item, kits: flt_of(v.kits), warehouse: v.warehouse, notes: v.notes || null,
-                            parts: parts.map(p => ({ item_code: p.item_code, qty_per_kit: flt_of(p.qty_per_kit) })) },
-                    freeze: true, freeze_message: make ? __('Making kits…') : __('Breaking kits…'),
-                }).then(r => {
-                    const se = (r.message || {}).stock_entry;
-                    d.hide();
-                    frappe.show_alert({ message: make ? __('{0} × {1} made ({2})', [flt_of(v.kits), v.kit_item, se])
-                                                     : __('{0} × {1} broken into parts ({2})', [flt_of(v.kits), v.kit_item, se]), indicator: 'green' });
-                    this.refresh(true);
-                }).always(() => d.get_primary_btn().attr('disabled', false));
+            d.get_primary_btn().attr('disabled', true);
+            frappe.call({
+                method: make ? 'erp_dacsinc_custom.kit_api.make_kit' : 'erp_dacsinc_custom.kit_api.break_kit',
+                args: {
+                    kit_item: v.kit_item, kits: flt_of(v.kits), warehouse: v.warehouse, notes: v.notes || null,
+                    parts: parts.map(p => ({ item_code: p.item_code, qty_per_kit: flt_of(p.qty_per_kit) }))
+                },
+                freeze: true, freeze_message: make ? __('Making kits…') : __('Breaking kits…'),
+            }).then(r => {
+                const se = (r.message || {}).stock_entry;
+                d.hide();
+                frappe.show_alert({
+                    message: make ? __('{0} × {1} made ({2})', [flt_of(v.kits), v.kit_item, se])
+                        : __('{0} × {1} broken into parts ({2})', [flt_of(v.kits), v.kit_item, se]), indicator: 'green'
+                });
+                this.refresh(true);
+            }).always(() => d.get_primary_btn().attr('disabled', false));
         };
         const rows = () => d.fields_dict.parts.grid.get_data() || [];
         const refresh_stock = () => {
@@ -6600,25 +7457,25 @@ class OrderFlow {
         const items = [{ item: row.kit_item, qty: row.kits, uom: row.uom }].concat((row.parts || []).map(p => ({ item: p.item_code, qty: p.qty, uom: p.uom })));
         Promise.all(items.map(x => frappe.call({ method: 'erp_dacsinc_custom.kit_api.get_item_stock', args: { item_code: x.item, warehouse: row.warehouse } })
             .then(r => { const m = r.message || {}; x.before = flt_of(m.actual_qty); x.rate = flt_of(m.valuation_rate); x.uom = x.uom || m.stock_uom; })))
-        .then(() => {
-            const kit = items[0], parts = items.slice(1);
-            if (what === 'delete') {
-                return of_kit_confirm({
-                    title: __('Delete {0}?', [name]), action: __('Delete'), danger: true, warehouse: row.warehouse,
-                    message: __('This entry is already cancelled — its stock was reversed then. Deleting removes the entry itself; nothing moves in stock now. A copy stays in Deleted Documents and the history stays on the kit item.'),
-                    out: [], in: [],
-                }, () => frappe.call({ method: 'erp_dacsinc_custom.kit_api.delete_kit', args: { name }, freeze: true })
-                    .then(() => { frappe.show_alert({ message: __('{0} deleted', [name]), indicator: 'green' }); this.refresh(true); }));
-            }
-            // cancelling a Make Kit takes the kits back out and returns the parts; a Break Kit the reverse
-            of_kit_confirm({
-                title: __('Cancel {0}?', [name]), action: __('Cancel entry'), danger: true, warehouse: row.warehouse, reason: true,
-                message: make ? __('Cancelling this Make Kit takes the kits out again and puts the parts back.')
-                              : __('Cancelling this Break Kit takes the parts out again and puts the kits back.'),
-                out: make ? [kit] : parts, in: make ? parts : [kit],
-            }, (reason) => frappe.call({ method: 'erp_dacsinc_custom.kit_api.cancel_kit', args: { name, reason }, freeze: true, freeze_message: __('Cancelling…') })
-                .then(() => { frappe.show_alert({ message: __('{0} cancelled — stock reversed', [name]), indicator: 'green' }); this.refresh(true); }));
-        });
+            .then(() => {
+                const kit = items[0], parts = items.slice(1);
+                if (what === 'delete') {
+                    return of_kit_confirm({
+                        title: __('Delete {0}?', [name]), action: __('Delete'), danger: true, warehouse: row.warehouse,
+                        message: __('This entry is already cancelled — its stock was reversed then. Deleting removes the entry itself; nothing moves in stock now. A copy stays in Deleted Documents and the history stays on the kit item.'),
+                        out: [], in: [],
+                    }, () => frappe.call({ method: 'erp_dacsinc_custom.kit_api.delete_kit', args: { name }, freeze: true })
+                        .then(() => { frappe.show_alert({ message: __('{0} deleted', [name]), indicator: 'green' }); this.refresh(true); }));
+                }
+                // cancelling a Make Kit takes the kits back out and returns the parts; a Break Kit the reverse
+                of_kit_confirm({
+                    title: __('Cancel {0}?', [name]), action: __('Cancel entry'), danger: true, warehouse: row.warehouse, reason: true,
+                    message: make ? __('Cancelling this Make Kit takes the kits out again and puts the parts back.')
+                        : __('Cancelling this Break Kit takes the parts out again and puts the kits back.'),
+                    out: make ? [kit] : parts, in: make ? parts : [kit],
+                }, (reason) => frappe.call({ method: 'erp_dacsinc_custom.kit_api.cancel_kit', args: { name, reason }, freeze: true, freeze_message: __('Cancelling…') })
+                    .then(() => { frappe.show_alert({ message: __('{0} cancelled — stock reversed', [name]), indicator: 'green' }); this.refresh(true); }));
+            });
     }
 
     // ── Tab: logistics ──────────────────────────────────────────
@@ -6694,7 +7551,7 @@ class OrderFlow {
                     </thead>
                     <tbody>${rows_html || of_empty_row(10)}</tbody>
                 </table>`, null, of_pagination_html('logistics', null, data),
-                this.table_filters_html('logistics'))}
+            this.table_filters_html('logistics'))}
         `;
     }
 
@@ -6710,32 +7567,46 @@ class OrderFlow {
             fields: [
                 // The two warehouses are fixed for this flow: shown as one read-only line, not as
                 // editable boxes (the values still go to the server).
-                { fieldtype: 'HTML', fieldname: 'intro_html',
-                  options: `<div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">
+                {
+                    fieldtype: 'HTML', fieldname: 'intro_html',
+                    options: `<div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">
                     ${__('Add one line per item: the plain item and the embroidered item it comes back as — tick "Same item" when it comes back as the same item. Only free stock (not held for Sales Orders) can go.')}</div>
                     <div class="of-uet-route"><i class="fa fa-truck"></i> ${__('From')} <b>VV Puram - IND</b>
-                        <i class="fa fa-long-arrow-right"></i> ${__('to the embroidery jobber')} <b>Jobers Warehouse - IND</b></div>` },
+                        <i class="fa fa-long-arrow-right"></i> ${__('to the embroidery jobber')} <b>Jobers Warehouse - IND</b></div>`
+                },
                 { fieldtype: 'Data', fieldname: 'from_warehouse', label: __('From Warehouse'), hidden: 1, default: 'VV Puram - IND' },
                 { fieldtype: 'Data', fieldname: 'wip_warehouse', label: __('WIP Warehouse (Embroiderer)'), hidden: 1, default: 'Jobers Warehouse - IND' },
                 // the jobber the goods go to — only suppliers ticked Is Jobber, as on an Embroidery Work Order
-                { fieldtype: 'Link', fieldname: 'supplier', label: __('Embroidery Jobber'), options: 'Supplier', reqd: 1,
-                  get_query: () => ({ filters: { custom_is_jobber: 1, disabled: 0 } }) },
+                {
+                    fieldtype: 'Link', fieldname: 'supplier', label: __('Embroidery Jobber'), options: 'Supplier', reqd: 1,
+                    get_query: () => ({ filters: { custom_is_jobber: 1, disabled: 0 } })
+                },
                 { fieldtype: 'Column Break' },
                 { fieldtype: 'Small Text', fieldname: 'notes', label: __('Dispatch Notes') },
                 { fieldtype: 'Section Break', label: __('Items to send') },
-                { fieldtype: 'Table', fieldname: 'lines', label: __('Lines'), cannot_add_rows: 0, in_place_edit: true,
-                  data: [{}],
-                  fields: [
-                      { fieldtype: 'Link', fieldname: 'source_item', options: 'Item', label: __('Plain item (send)'), in_list_view: 1, columns: 3,
-                        get_query: item_query, onchange: () => setTimeout(() => refresh_free(false), 50) },
-                      { fieldtype: 'Check', fieldname: 'same_item', label: __('Same item'), in_list_view: 1, columns: 1,
-                        onchange: () => setTimeout(() => refresh_free(false), 50) },
-                      { fieldtype: 'Link', fieldname: 'target_item', options: 'Item', label: __('Embroidered item (comes back)'), in_list_view: 1, columns: 3,
-                        get_query: item_query },
-                      { fieldtype: 'Float', fieldname: 'qty', label: __('Qty'), in_list_view: 1, columns: 1,
-                        onchange: () => setTimeout(() => refresh_free(false), 50) },
-                      { fieldtype: 'Data', fieldname: 'free_info', label: __('Free to send'), in_list_view: 1, columns: 2, read_only: 1 },
-                  ] },
+                {
+                    fieldtype: 'Table', fieldname: 'lines', label: __('Lines'), cannot_add_rows: 0, in_place_edit: true,
+                    data: [{}],
+                    fields: [
+                        {
+                            fieldtype: 'Link', fieldname: 'source_item', options: 'Item', label: __('Plain item (send)'), in_list_view: 1, columns: 3,
+                            get_query: item_query, onchange: () => setTimeout(() => refresh_free(false), 50)
+                        },
+                        {
+                            fieldtype: 'Check', fieldname: 'same_item', label: __('Same item'), in_list_view: 1, columns: 1,
+                            onchange: () => setTimeout(() => refresh_free(false), 50)
+                        },
+                        {
+                            fieldtype: 'Link', fieldname: 'target_item', options: 'Item', label: __('Embroidered item (comes back)'), in_list_view: 1, columns: 3,
+                            get_query: item_query
+                        },
+                        {
+                            fieldtype: 'Float', fieldname: 'qty', label: __('Qty'), in_list_view: 1, columns: 1,
+                            onchange: () => setTimeout(() => refresh_free(false), 50)
+                        },
+                        { fieldtype: 'Data', fieldname: 'free_info', label: __('Free to send'), in_list_view: 1, columns: 2, read_only: 1 },
+                    ]
+                },
                 { fieldtype: 'HTML', fieldname: 'free_html' },
             ],
             primary_action_label: __('Send to Embroidery'),
@@ -6755,8 +7626,10 @@ class OrderFlow {
                 frappe.call({
                     method: 'erp_dacsinc_custom.uniform_transfer_api.create_embroidery_transfers',
                     args: {
-                        lines: lines.map(l => ({ source_item: l.source_item, target_item: l.same_item ? l.source_item : l.target_item,
-                                                 same_item: l.same_item ? 1 : 0, qty: flt(l.qty) })),
+                        lines: lines.map(l => ({
+                            source_item: l.source_item, target_item: l.same_item ? l.source_item : l.target_item,
+                            same_item: l.same_item ? 1 : 0, qty: flt(l.qty)
+                        })),
                         from_warehouse: values.from_warehouse, wip_warehouse: values.wip_warehouse,
                         supplier: values.supplier, notes: values.notes || null,
                     },
@@ -6810,11 +7683,20 @@ class OrderFlow {
                     <td style="text-align:right;">${flt(d.held_qty)}</td><td style="text-align:right;">${free}</td>
                     <td style="text-align:right;">${q}</td><td class="text-muted" style="font-size:11px;">${holds}</td></tr>`;
             }).join('');
+            const used_entries = Object.entries(used);
             dialog.fields_dict.free_html.$wrapper.html(rows ? `
                 <table class="of-confirm-table" style="margin-top:6px;border:1px solid var(--border-color);border-radius:6px;">
                     <thead><tr><th>${__('Plain item')}</th><th style="text-align:right;">${__('On hand')}</th><th style="text-align:right;">${__('Held for Sales Orders')}</th>
                         <th style="text-align:right;">${__('Free')}</th><th style="text-align:right;">${__('Sending')}</th><th>${__('Held by')}</th></tr></thead>
-                    <tbody>${rows}</tbody></table>` : '');
+                    <tbody>${rows}</tbody>
+                    <tfoot><tr>
+                        <td>${__('Total')} · ${used_entries.length} ${used_entries.length === 1 ? __('item') : __('items')}</td>
+                        <td style="text-align:right;">${of_round2(used_entries.reduce((s, [item]) => s + flt((free_cache[`${item}|${wh}`] || {}).actual_qty), 0))}</td>
+                        <td style="text-align:right;">${of_round2(used_entries.reduce((s, [item]) => s + flt((free_cache[`${item}|${wh}`] || {}).held_qty), 0))}</td>
+                        <td style="text-align:right;">${of_round2(used_entries.reduce((s, [item]) => s + flt((free_cache[`${item}|${wh}`] || {}).net_available), 0))}</td>
+                        <td style="text-align:right;">${of_round2(used_entries.reduce((s, [, q]) => s + flt(q), 0))}</td>
+                        <td></td>
+                    </tr></tfoot></table>` : '');
         };
 
         dialog.show();
@@ -6822,18 +7704,18 @@ class OrderFlow {
 }
 
 const OF_ICON = {
-    'Material Request':       { i: 'file-text-o', c: '#6f42c1' },
-    'Purchase Order':         { i: 'shopping-cart', c: '#007bff' },
-    'Purchase Receipt':       { i: 'inbox', c: '#28a745' },
+    'Material Request': { i: 'file-text-o', c: '#6f42c1' },
+    'Purchase Order': { i: 'shopping-cart', c: '#007bff' },
+    'Purchase Receipt': { i: 'inbox', c: '#28a745' },
     'Job Work (Subcontract)': { i: 'cogs', c: '#6f42c1' },
     'Subcontracting Receipt': { i: 'inbox', c: '#17a2b8' },
-    'Embroidery Work Order':  { i: 'magic', c: '#e83e8c' },
-    'Pick List':              { i: 'hand-paper-o', c: '#fd7e14' },
-    'Delivery Note':          { i: 'truck', c: '#3498DB' },
-    'Sales Invoice':          { i: 'file-text', c: '#17a2b8' },
-    'Purchase Invoice':       { i: 'file-text-o', c: '#e83e8c' },
-    'Comment':                { i: 'comment-o', c: '#17a2b8' },
-    'Sales Order':            { i: 'check-square-o', c: '#28a745' },
+    'Embroidery Work Order': { i: 'magic', c: '#e83e8c' },
+    'Pick List': { i: 'hand-paper-o', c: '#fd7e14' },
+    'Delivery Note': { i: 'truck', c: '#3498DB' },
+    'Sales Invoice': { i: 'file-text', c: '#17a2b8' },
+    'Purchase Invoice': { i: 'file-text-o', c: '#e83e8c' },
+    'Comment': { i: 'comment-o', c: '#17a2b8' },
+    'Sales Order': { i: 'check-square-o', c: '#28a745' },
     'Uniform Embroidery Transfer': { i: 'random', c: '#e83e8c' }
 };
 
@@ -7135,6 +8017,9 @@ function of_docstatus_pills(tab, sublist, counts, current) {
 // follow-up for a viewer who can't final-approve) goes with "Pending Approval".
 function of_subtab_ok(tab, sub, ok) {
     if (ok.includes(sub)) return true;
+    // Bulk Production is a Sales-Tracker sub-tab visible to anyone who can open the tracker (its rows are
+    // permission-filtered server-side), the same as the old top-level tab was — never hidden by sub-tab config.
+    if (tab === 'tracker' && sub === 'bulk') return true;
     return tab === 'approval' && sub === 'waiting' && ok.includes('merchandiser');
 }
 
@@ -7414,7 +8299,13 @@ function of_links(list, doctype) {
     const names = String(list).split(',').map(s => s.trim()).filter(Boolean);
     if (!names.length) return '<span class="of-val--zero">—</span>';
 
-    const link = n => `<div><a href="/app/${of_route(doctype)}/${encodeURIComponent(n)}" target="_blank">${of_esc(n)}</a></div>`;
+    // A bulk / make-to-stock Sales Order carries a prominent BULK flag wherever it is linked
+    // (MR / PO / PR / SCO / SI / billing). The "Only Bulk" table filter keys off this chip (apply_bulk_filter).
+    const bulk = (doctype === 'Sales Order' && window._of_bulk_sos) ? window._of_bulk_sos : null;
+    const chip = n => (bulk && bulk.has(n))
+        ? `<span class="of-bulk-chip"><i class="fa fa-industry"></i> ${__('Bulk')}</span> `
+        : '';
+    const link = n => `<div>${chip(n)}<a href="/app/${of_route(doctype)}/${encodeURIComponent(n)}" target="_blank">${of_esc(n)}</a></div>`;
     if (names.length <= OF_LINKS_VISIBLE) return names.map(link).join('');
 
     const extra_count = names.length - OF_LINKS_VISIBLE;
@@ -8107,7 +8998,14 @@ function of_kit_confirm(o, on_ok) {
                 <td style="text-align:right; font-weight:700; color:${color};">${sign > 0 ? '+' : '−'}${fmt(l.qty)} ${of_esc(l.uom || '')}</td>
                 <td style="text-align:right;">${fmt(l.before)}</td>
                 <td style="text-align:right; font-weight:700;">${fmt(flt_of(l.before) + sign * flt_of(l.qty))}</td>
-                <td style="text-align:right;">${val(l) ? format_currency(val(l)) : '—'}</td></tr>`).join('')}</tbody></table>` : '';
+                <td style="text-align:right;">${val(l) ? format_currency(val(l)) : '—'}</td></tr>`).join('')}</tbody>
+            <tfoot><tr>
+                <td>${__('Total')} · ${lines.length} ${lines.length === 1 ? __('item') : __('items')}</td>
+                <td style="text-align:right;">${fmt(lines.reduce((s, l) => s + flt_of(l.qty), 0))}</td>
+                <td style="text-align:right;">${fmt(lines.reduce((s, l) => s + flt_of(l.before), 0))}</td>
+                <td style="text-align:right;">${fmt(lines.reduce((s, l) => s + flt_of(l.before) + sign * flt_of(l.qty), 0))}</td>
+                <td style="text-align:right;">${(() => { const tv = lines.reduce((s, l) => s + val(l), 0); return tv ? format_currency(tv) : '—'; })()}</td>
+            </tr></tfoot></table>` : '';
     const who = frappe.session.user_fullname || frappe.session.user;
     const d = new frappe.ui.Dialog({
         title: o.title, size: 'large',
@@ -8210,7 +9108,13 @@ function of_show_request_list(so, opt, kind, on_done) {
             <table class="table table-sm table-bordered" style="font-size:12px;">
                 <thead><tr class="bg-light"><th class="text-center" style="width:32px;"></th><th>${__('Item')}</th>
                     <th>${kind === 'rm' ? __('Needed For') : __('Why')}</th><th class="text-right">${__('Request Qty')}</th></tr></thead>
-                <tbody>${body}</tbody></table>` }],
+                <tbody>${body}</tbody>
+                <tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+                    <td></td>
+                    <td>${__('Total')} · <span class="of-req-tfoot-cnt"></span></td>
+                    <td></td>
+                    <td class="text-right"><span class="of-req-tfoot-qty"></span></td>
+                </tr></tfoot></table>` }],
         primary_action_label: __('Create Material Request'),
         primary_action: () => {
             const items = []; let bad = false;
@@ -8238,6 +9142,17 @@ function of_show_request_list(so, opt, kind, on_done) {
             });
         }
     });
+    const update_req_total = () => {
+        let n = 0, tot = 0;
+        d.$wrapper.find('.of-req-pick:checked').each((idx, el) => {
+            n += 1;
+            tot += flt(d.$wrapper.find(`.of-req-qty[data-i="${$(el).data('i')}"]`).val());
+        });
+        d.$wrapper.find('.of-req-tfoot-cnt').text(__('{0} item(s)', [n]));
+        d.$wrapper.find('.of-req-tfoot-qty').text(fmt(tot));
+    };
+    d.$wrapper.on('change input', '.of-req-pick, .of-req-qty', update_req_total);
+    update_req_total();
     d.show();
 }
 
