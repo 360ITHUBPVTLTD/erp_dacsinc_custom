@@ -1787,6 +1787,15 @@ the invoice is subcontracted (`pi.is_subcontracted`); every other one is in **Su
 rule keeps a job-work bill out of Supplier Payables when the supplier's Is Jobber was never ticked.
 New subcontracted POs can no longer be raised on a non-jobber (`guard_subcontract_po_jobber`).
 
+## Finance tab: party reference on each invoice row
+
+Each invoice row shows the other party's own reference under the invoice number: a Sales Invoice
+carries the **customer's PO** (`si.po_no`, with `si.po_date` beside it when set, as "Cust PO: …"), a
+Purchase / Jobber Invoice the **supplier's own invoice number** (`pi.bill_no` / `pi.bill_date`, as
+"Supp. Inv: …"). Both are matched by the accounts search box — `get_accounts_flow` ORs `si.po_no`
+(Receivables) and `pi.bill_no` (Supplier / Jobber Payables) into the per-word search alongside the
+invoice number, party and Sales Order.
+
 ## Finance tab: draft invoices listed, totals submitted-only
 
 Receivables / Supplier Payables / Jobber Payables list draft and submitted invoices (`docstatus < 2`)

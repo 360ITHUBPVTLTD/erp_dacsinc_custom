@@ -2776,7 +2776,7 @@ class OrderFlow {
             stock: __('Search item code, item name…'),
             picklist: __('Search Pick List #, Customer, Sales Order, Item…'),
             billing: __('Search Sales Order #, Customer…'),
-            accounts: __('Search Invoice #, Customer, Supplier, Sales Order…'),
+            accounts: __('Search Invoice #, Customer, Supplier, Sales Order, Cust PO / Supplier Inv #…'),
             approval: __('Search Sales Order #, Customer…'),
             uniform: __('Search transfers…'),
             logistics: __('Search Sales Invoice #, Customer…'),
@@ -5540,7 +5540,7 @@ class OrderFlow {
             return `<tr class="of-doc-row">
                 <td><i class="fa fa-caret-right of-doc-items-toggle" data-doctype="Sales Invoice" data-docname="${of_esc(s.name)}" data-docstatus="${s.docstatus}" style="cursor:pointer;margin-right:4px;color:var(--text-light);"></i>
                     <a href="/app/sales-invoice/${encodeURIComponent(s.name)}" target="_blank" style="font-weight:700;">${of_esc(s.name)}</a>
-                    ${of_creator_html(s)}</td>
+                    ${of_creator_html(s)}${s.po_no ? `<div class="of-micro text-muted" title="${__('Customer PO No / Date')}">${__('Cust PO')}: ${of_esc(s.po_no)}${s.po_date ? ' · ' + of_date(s.po_date) : ''}</div>` : ''}</td>
                 <td style="text-align:left;">
                     <a href="/app/customer/${encodeURIComponent(s.customer)}" target="_blank" style="font-weight:600;">${of_customer_display(s.customer_name || s.customer, s.contact_person_name)}</a>
                     <div class="of-micro text-muted">${of_esc(s.customer || '')}</div>${of_remark_html(s.remarks)}
@@ -5573,7 +5573,7 @@ class OrderFlow {
             return `<tr class="of-doc-row">
                 <td><i class="fa fa-caret-right of-doc-items-toggle" data-doctype="Purchase Invoice" data-docname="${of_esc(p.name)}" data-docstatus="${p.docstatus}" style="cursor:pointer;margin-right:4px;color:var(--text-light);"></i>
                     <a href="/app/purchase-invoice/${encodeURIComponent(p.name)}" target="_blank" style="font-weight:700;">${of_esc(p.name)}</a>
-                    ${of_creator_html(p)}</td>
+                    ${of_creator_html(p)}${p.bill_no ? `<div class="of-micro text-muted" title="${__('Supplier Invoice No / Date')}">${__('Supp. Inv')}: ${of_esc(p.bill_no)}${p.bill_date ? ' · ' + of_date(p.bill_date) : ''}</div>` : ''}</td>
                 <td style="text-align:left;">
                     <a href="/app/supplier/${encodeURIComponent(p.supplier)}" target="_blank" style="font-weight:600;">${of_esc(p.supplier_name || p.supplier || '')}</a>${of_remark_html(p.remarks)}
                 </td>
@@ -5604,7 +5604,7 @@ class OrderFlow {
             return `<tr class="of-doc-row">
                 <td><i class="fa fa-caret-right of-doc-items-toggle" data-doctype="Purchase Invoice" data-docname="${of_esc(p.name)}" data-docstatus="${p.docstatus}" style="cursor:pointer;margin-right:4px;color:var(--text-light);"></i>
                     <a href="/app/purchase-invoice/${encodeURIComponent(p.name)}" target="_blank" style="font-weight:700;">${of_esc(p.name)}</a>
-                    ${of_creator_html(p)}</td>
+                    ${of_creator_html(p)}${p.bill_no ? `<div class="of-micro text-muted" title="${__('Supplier Invoice No / Date')}">${__('Supp. Inv')}: ${of_esc(p.bill_no)}${p.bill_date ? ' · ' + of_date(p.bill_date) : ''}</div>` : ''}</td>
                 <td style="text-align:left;">
                     <a href="/app/supplier/${encodeURIComponent(p.supplier)}" target="_blank" style="font-weight:600;">${of_esc(p.supplier_name || p.supplier || '')}</a>
                     <div class="of-micro text-muted"><span class="of-chip">Jobber</span></div>${of_remark_html(p.remarks)}
