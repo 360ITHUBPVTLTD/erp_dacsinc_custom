@@ -26,7 +26,7 @@
 	}
 
 	function add_b2cs_button(report) {
-		if (report.report_name !== "GSTR-1") return;
+		if (!report || !report.page || report.report_name !== "GSTR-1") return;
 		if (!has_access()) return;
 
 		// Skip if our "Export" group is already in the toolbar
@@ -76,11 +76,42 @@
 		return true;
 	}
 
+	// Wire whatever GSTR-1 report is CURRENTLY on screen. The prototype patch only catches FUTURE
+	// refresh_report calls; in dev (unbundled assets) the report's first load can finish before the
+	// patch lands, so the button is missed until a filter change. This catches that first load
+	// directly off frappe.query_report (the active instance, set in query_report.js). Idempotent.
+	function wire_current() {
+		add_b2cs_button(frappe.query_report);
+	}
+
 	function try_patch() {
-		if (!patch_query_report()) setTimeout(try_patch, 200);
+		if (patch_query_report()) {
+			wire_current();
+		} else {
+			setTimeout(try_patch, 200);
+		}
 	}
 
 	$(document).ready(try_patch);
+
+	// Re-wire whenever we navigate onto the GSTR-1 report (SPA route change), polling briefly until it
+	// has rendered — so the buttons are reliable on a direct open / hard reload too, not just after a
+	// filter change. All idempotent (add_b2cs_button skips when the "Export" group already exists).
+	if (frappe.router && frappe.router.on) {
+		frappe.router.on("change", function () {
+			var route = frappe.get_route() || [];
+			if (route[0] !== "query-report" || route[1] !== "GSTR-1") return;
+			var tries = 0;
+			(function poll() {
+				patch_query_report();
+				wire_current();
+				var r = frappe.query_report;
+				var done = r && r.page && r.report_name === "GSTR-1"
+					&& (r.page.get_inner_group_button(__("Export")) || []).length;
+				if (!done && tries++ < 30) setTimeout(poll, 200);
+			})();
+		});
+	}
 
 	// ---------------------------------------------------------------------------
 	// Export logic
