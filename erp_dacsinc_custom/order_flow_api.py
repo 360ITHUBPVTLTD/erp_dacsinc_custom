@@ -4150,7 +4150,8 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
         for idx, word in enumerate(search.strip().split()):
             param_key = f"q_{idx}"
             si_conditions.append(f"""(si.name LIKE %({param_key})s OR si.customer LIKE %({param_key})s
-                                     OR cust.customer_name LIKE %({param_key})s OR sii.sales_order LIKE %({param_key})s)""")
+                                     OR cust.customer_name LIKE %({param_key})s OR sii.sales_order LIKE %({param_key})s
+                                     OR si.po_no LIKE %({param_key})s)""")
             params[param_key] = f"%{word}%"
     # Same is_scoped_to_own_customers guard as every other tab (see
     # get_purchase_flow's comment for the full reasoning). A Sales Invoice
@@ -4171,7 +4172,7 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
 
     sales_invoices = _paged_query(f"""
         SELECT si.name, si.posting_date, si.due_date, si.status, si.docstatus,
-               si.customer, cust.customer_name, si.currency,
+               si.customer, cust.customer_name, si.currency, si.po_no, si.po_date,
                IF(IFNULL(si.rounded_total, 0) = 0, si.grand_total, si.rounded_total) AS grand_total,
                si.outstanding_amount, si.owner, NULLIF(TRIM(si.remarks), 'No Remarks') AS remarks,
                ((IF(IFNULL(si.rounded_total, 0) = 0, si.grand_total, si.rounded_total) - si.outstanding_amount)) AS paid_amount,
@@ -4181,7 +4182,7 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
         FROM {_si_from_join}
         WHERE {' AND '.join(_with_docstatus(si_conditions, "si.docstatus", sales_docstatus))}
         GROUP BY si.name, si.posting_date, si.due_date, si.status, si.docstatus,
-                 si.customer, cust.customer_name, si.currency, si.grand_total, si.rounded_total, si.outstanding_amount, si.owner, si.remarks
+                 si.customer, cust.customer_name, si.currency, si.po_no, si.po_date, si.grand_total, si.rounded_total, si.outstanding_amount, si.owner, si.remarks
         ORDER BY si.posting_date DESC, si.name DESC
     """, params, sales_page, sales_page_size)
 
@@ -4209,7 +4210,8 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
         for idx, word in enumerate(search.strip().split()):
             param_key = f"q_{idx}"
             pi_conditions.append(f"""(pi.name LIKE %({param_key})s OR pi.supplier LIKE %({param_key})s
-                                     OR sup.supplier_name LIKE %({param_key})s OR poi.sales_order LIKE %({param_key})s)""")
+                                     OR sup.supplier_name LIKE %({param_key})s OR poi.sales_order LIKE %({param_key})s
+                                     OR pi.bill_no LIKE %({param_key})s)""")
             pi_params[param_key] = f"%{word}%"
     # Same guard, applied transitively: a Purchase/Jobber Invoice is a
     # Supplier bill, not a Customer one, but a merchandiser scoped to their
@@ -4245,7 +4247,7 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
     def _purchase_invoice_sql(jobber_flag, docstatus=None):
         return f"""
             SELECT pi.name, pi.posting_date, pi.due_date, pi.status, pi.docstatus,
-                   pi.supplier, sup.supplier_name, pi.currency,
+                   pi.supplier, sup.supplier_name, pi.currency, pi.bill_no, pi.bill_date,
                    IFNULL(sup.custom_is_jobber, 0) AS is_jobber,
                    IF(IFNULL(pi.rounded_total, 0) = 0, pi.grand_total, pi.rounded_total) AS grand_total,
                    pi.outstanding_amount, pi.owner, IF(pi.remarks LIKE 'Against Supplier Invoice %%', NULL, NULLIF(TRIM(pi.remarks), 'No Remarks')) AS remarks,
@@ -4255,7 +4257,7 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
             FROM {_pi_from_join}
             WHERE {' AND '.join(_pi_conds(jobber_flag, docstatus))}
             GROUP BY pi.name, pi.posting_date, pi.due_date, pi.status, pi.docstatus,
-                     pi.supplier, sup.supplier_name, sup.custom_is_jobber, pi.currency, pi.grand_total, pi.rounded_total, pi.outstanding_amount, pi.owner, pi.remarks
+                     pi.supplier, sup.supplier_name, sup.custom_is_jobber, pi.currency, pi.bill_no, pi.bill_date, pi.grand_total, pi.rounded_total, pi.outstanding_amount, pi.owner, pi.remarks
             ORDER BY pi.posting_date DESC, pi.name DESC
         """
 
