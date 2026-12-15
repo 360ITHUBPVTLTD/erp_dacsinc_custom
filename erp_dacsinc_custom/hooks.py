@@ -57,7 +57,10 @@ app_include_js = [
     # Live "Total" under editable-qty tables (Send Qty / Qty to Receive …) — see live_total.js
     "/assets/erp_dacsinc_custom/js/live_total.js?v=1.0.0",
     # GSTR-1 → "B2CS Invoice Excel" + "B2CS Detail Report" buttons on the GSTR-1 report (gstr1_b2cs.py + gstr1_b2cs_export.js)
-    "/assets/erp_dacsinc_custom/js/gstr1_b2cs_export.js?v=1.0.5"
+    "/assets/erp_dacsinc_custom/js/gstr1_b2cs_export.js?v=1.0.5",
+    # SO / SI / DN / PO / PI / PR / PE: remove the standard Print icon + menu item until the doc is
+    # submitted (custom Print buttons are gated at source) — print_submitted_only.js
+    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.0.0"
 ]
 
 app_include_css = [

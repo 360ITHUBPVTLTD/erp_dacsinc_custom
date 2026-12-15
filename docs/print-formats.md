@@ -50,6 +50,20 @@ letter head and heading (with the copy chip) in `<div id="header-html">`. In a P
 (`frappe/utils/pdf.py › prepare_header_footer`) — so all four pages read "ORIGINAL". The master
 renames that block to `class="dacs-copy-head"` so each copy keeps its own header in the page body.
 
+## Print only once submitted (SO / SI / DN / PO / PI / PR / PE)
+
+These seven transaction doctypes print **only once submitted** (`docstatus === 1`), never as a draft.
+The custom **Print …** buttons on each form are gated to submitted at their source — `sales_order.js`,
+`sales_invoice.js`, `delivery_note.js`, `payment_entry.js`, and `purchase_invoice.js`; on a Purchase
+Order the submitted block already carries Print PO / Print SCO and the old draft-only *Print PO* block
+was removed; Purchase Receipt has no custom print button. Frappe's **standard** Print icon + "Print"
+menu item are shown only when submitted by `public/js/print_submitted_only.js` (wired in
+`app_include_js`) — it **toggles** them (inline display, not Frappe's "hide" class, which `toolbar.refresh()`
+would un-hide on any saved doc), so submitting a draft *in place* brings the button straight back without
+a reload. Deliberately **scoped to these seven**: the global *Allow Print for Draft* Print Setting is
+left ON, so Quotation and every other submittable doctype keep their draft printing. (The button is
+hidden, not the Ctrl+P shortcut.)
+
 ## Uniform layout (all the formats above)
 
 **Sizes:** heading strip 12pt title + 9pt No / Date (the copy chip on the right where there is one),

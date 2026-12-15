@@ -93,8 +93,8 @@ frappe.ui.form.on('Sales Invoice', {
 		dacs_load_return_actions(frm);
 		// Print with the copy choice — Original … Quadruplicate or All 4 (print_prompt.js ›
 		// dacs_print_copies); took over from the DB Client Script "sales invoice Form new"
-		// (patches/si_print_button_to_app.py). A Credit Note prints as such.
-		if (!frm.is_new()) {
+		// (patches/si_print_button_to_app.py). A Credit Note prints as such. Only once submitted.
+		if (frm.doc.docstatus === 1) {
 			frm.add_custom_button(cint(frm.doc.is_return) ? __('Print Credit Note') : __('Print Sales Invoice'), () =>
 				dacs_print_copies('Sales Invoice', frm.doc.name, { is_return: cint(frm.doc.is_return), docstatus: frm.doc.docstatus })
 			).css({ 'background-color': '#000', 'color': '#fff' });
