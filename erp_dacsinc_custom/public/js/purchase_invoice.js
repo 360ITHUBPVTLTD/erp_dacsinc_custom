@@ -34,8 +34,8 @@ frappe.ui.form.on('Purchase Invoice', {
         // A Debit Note (return): its own actions — Receive Refund / Adjust (public/js/return_actions.js).
         dacs_load_return_actions(frm);
         // Print with the copy choice (print_prompt.js › dacs_print_copies): "Purchase Invoice DAC", a return as
-        // "Debit Note DAC"; a draft prints as DRAFT COPY.
-        if (!frm.is_new()) {
+        // "Debit Note DAC". Only once submitted.
+        if (frm.doc.docstatus === 1) {
             frm.add_custom_button(cint(frm.doc.is_return) ? __('Print Debit Note') : __('Print Purchase Invoice'), () =>
                 dacs_print_copies('Purchase Invoice', frm.doc.name, { is_return: cint(frm.doc.is_return), docstatus: frm.doc.docstatus })
             ).css({ 'background-color': '#000', 'color': '#fff' });

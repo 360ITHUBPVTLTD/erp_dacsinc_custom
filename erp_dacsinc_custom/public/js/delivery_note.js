@@ -72,8 +72,8 @@ frappe.ui.form.on('Delivery Note', {
 		frm.trigger('make_linked_rows_read_only');
 		// Custom Print › With Amount / Without Amount (docs/print-formats.md), with the document's letter head.
 		// Moved here from the DB Client Script "Delivery Note" (patches/dn_print_buttons_to_app.py), whose
-		// buttons both opened the without-amount format.
-		if (!frm.is_new()) {
+		// buttons both opened the without-amount format. Only once submitted.
+		if (frm.doc.docstatus === 1) {
 			[['With Amount', 'Delivery Note Version 3'], ['Without Amount', 'Delivery Note Without Amount Version 3']]
 				.forEach(([label, format]) => frm.add_custom_button(__(label), () => window.open(
 					'/api/method/frappe.utils.print_format.download_pdf?'

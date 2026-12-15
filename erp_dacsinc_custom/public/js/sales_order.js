@@ -151,9 +151,9 @@ frappe.ui.form.on('Sales Order', {
             generate_sales_invoice_table(frm);
         }
 
-        // --- Print Sales Order button ---
+        // --- Print Sales Order button (only once submitted) ---
         frm.remove_custom_button(__('Print Sales Order'));
-        if (!frm.is_new()) {
+        if (frm.doc.docstatus === 1) {
             frm.add_custom_button(__('Print Sales Order'), () => {
                 window.open(
                     `/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Order&name=${frm.doc.name}&format=Sales%20Order%20Print%20Format%203&letterhead=DAC%20Letter%20Header`

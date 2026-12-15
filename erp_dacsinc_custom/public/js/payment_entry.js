@@ -10,9 +10,12 @@ frappe.ui.form.on('Payment Entry', {
     // the same PDF as the 🖨 under an invoice's payments on Order Flow › Finance.
     refresh(frm) {
         if (frm.is_new()) return;
-        // Receipt / Payment / Contra Voucher (print_format/payment_receipt_dac) — one label for all three
-        frm.add_custom_button(__('Print Voucher'), () => window.open(dacs_print_url('Payment Entry', frm.doc.name), '_blank'))
-            .css({ 'background-color': '#000', 'color': '#fff' });
+        // Receipt / Payment / Contra Voucher (print_format/payment_receipt_dac) — one label for all three.
+        // Only once submitted — a draft Payment Entry is not a voucher to print.
+        if (frm.doc.docstatus === 1) {
+            frm.add_custom_button(__('Print Voucher'), () => window.open(dacs_print_url('Payment Entry', frm.doc.name), '_blank'))
+                .css({ 'background-color': '#000', 'color': '#fff' });
+        }
         // part of a Bulk Payment: say so, and Cancel first shows what it will do — only this payment, or the whole
         // Bulk Payment (bulk_cancel.js), instead of Frappe's "Cancel All Documents"
         if (frm.doc.custom_bulk_payment) {
