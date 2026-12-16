@@ -118,6 +118,7 @@
   "purchase_tab",
   "buying_settings_section",
   "allow_over_collecting_of_fg",
+  "panel_receive_allowance_percent",
   "po_price_check_section",
   "po_price_check_roles",
   "pos_tab",
@@ -215,6 +216,13 @@
    "fieldname": "allow_over_collecting_of_fg",
    "fieldtype": "Percent",
    "label": "Allow Over Collecting of FG "
+  },
+  {
+   "fieldname": "panel_receive_allowance_percent",
+   "fieldtype": "Percent",
+   "label": "Panel Embroidery Receive Allowance (%)",
+   "default": "30",
+   "description": "Extra quantity you may receive back from a Panel embroidery jobber beyond what was sent, as a % of the sent qty (e.g. 30 = receive up to 130% of sent). Panel Job Work only; Full Piece receiving stays exact."
   },
   {
    "fieldname": "section_break_hbuh",

@@ -2823,11 +2823,20 @@ def get_linked_subcontracting_docs(purchase_order_name):
         attach_items(docs["pi"], "Purchase Invoice Item", ["item_code", "qty"])
 
     return docs
+def _panel_receive_allowance_pct():
+    """Admin Settings 'Panel Embroidery Receive Allowance (%)' — how much over the sent qty a Panel
+    jobber's return may be received (default 30). 0 means exact (no allowance). Read straight from the
+    Singles table so it is robust before the field is synced (e.g. between a deploy and its migrate)."""
+    row = frappe.db.sql(
+        "SELECT value FROM tabSingles WHERE doctype='Admin Settings' AND field='panel_receive_allowance_percent' LIMIT 1")
+    return flt(row[0][0]) if row and row[0][0] not in (None, "") else 30.0
+
+
 @frappe.whitelist()
 def get_ewo_details(name):
     """ Helper to get child table details for Receiving Dialog """
     doc = frappe.get_doc("Embroidery Work Order", name)
-    return {"items": doc.items}
+    return {"items": doc.items, "panel_receive_allowance_percent": _panel_receive_allowance_pct()}
 @frappe.whitelist()
 def receive_panel_items(name, items_data, notes=""):
     """
@@ -2844,24 +2853,35 @@ def receive_panel_items(name, items_data, notes=""):
     
     updated_any = False
     
+    # Panel jobbers can return a few extra panels — allow up to the Admin Settings
+    # "Panel Embroidery Receive Allowance (%)" over the sent qty (default 30%). Panel only; Full Piece
+    # and Stock Transfer receive by their own exact paths.
+    allow_pct = _panel_receive_allowance_pct()
+    over_notes = []
+
+    def _n(x):
+        return "%g" % flt(x, 2)
+
     # 1. Update Cumulative Received Qty
     for row_input in received_items:
         current_input_qty = float(row_input['qty'])
         if current_input_qty > 0:
             for doc_item in doc.items:
                 if doc_item.name == row_input['name']:
-                    # Add to existing. NOTE: Front end handles logic to send the DELTA (current input), not total.
-                    # Or simpler: Front end calculates total.
-                    # Let's assume input is "Qty receiving NOW".
+                    # Front end sends the qty receiving NOW; add to what was already received.
                     new_received_qty = (doc_item.received_qty or 0) + current_input_qty
 
-                    # Mirrors create_full_piece_receipt's own bound check —
-                    # without it, a partial receipt here can silently push
-                    # received_qty past ordered_qty with no error and no
-                    # way to undo it.
-                    if new_received_qty > doc_item.ordered_qty:
-                        frappe.throw(_("Cannot receive {0}. Max allowed is {1} for {2}").format(
-                            new_received_qty, doc_item.ordered_qty, doc_item.item_code))
+                    # Cap at the sent qty plus the Panel allowance %. Without a bound a partial
+                    # receipt here could silently push received_qty past the allowed max.
+                    max_allowed = flt(doc_item.ordered_qty) * (1 + allow_pct / 100.0)
+                    if new_received_qty - max_allowed > 0.0005:
+                        frappe.throw(_("Cannot receive {0} of {1}. Max is {2} — {3} sent + {4}% allowance.").format(
+                            _n(new_received_qty), doc_item.item_code, _n(max_allowed), _n(doc_item.ordered_qty), _n(allow_pct)))
+
+                    # Note it when the return exceeds what was sent (used the allowance).
+                    if new_received_qty - flt(doc_item.ordered_qty) > 0.0005:
+                        over_notes.append("{0}: {1} received vs {2} sent".format(
+                            doc_item.item_code, _n(new_received_qty), _n(doc_item.ordered_qty)))
 
                     doc_item.received_qty = new_received_qty
                     updated_any = True
@@ -2885,6 +2905,10 @@ def receive_panel_items(name, items_data, notes=""):
             # PARTIAL -> STAY ON SAME STAGE
             # doc.panel_stage remains "Sent to Panel Jobber"
             doc.notes = (doc.notes or "") + f"\n• {timestamp}: Partial Receipt logged. Workflow remains active for balance."
+
+        if over_notes:
+            doc.notes = (doc.notes or "") + "\n• {0}: Received over sent qty within the {1}% Panel allowance — {2}.".format(
+                timestamp, _n(allow_pct), "; ".join(over_notes))
         
         if notes:
             doc.notes += f" Comment: {notes}"
@@ -6544,17 +6568,20 @@ def ewo_items_progress_html(items):
         sent = flt(it.get("ordered_qty"))
         rec = flt(it.get("received_qty"))
         bal = max(0, sent - rec)
+        extra = max(0, rec - sent)   # Panel jobbers may return extra panels (within the allowance)
         if bal <= 0 and sent > 0:
             color, state = "#28a745", "Complete"
         elif rec > 0:
             color, state = "#e67e22", f"Bal {flt(bal, 2):g}"
         else:
             color, state = "#6c757d", "Awaiting"
+        extra_html = (f" <span style='color:#6f42c1;font-weight:700;'>(+{flt(extra, 2):g} extra)</span>"
+                      if extra > 0.0005 else "")
         parts.append(
             f"<div style='border-left:3px solid {color}; padding-left:6px; margin-bottom:3px;'>"
             f"<div style='font-weight:600;font-size:11px;'>{frappe.utils.escape_html(it.get('item_name') or '')}</div>"
             f"<div style='font-size:10px;color:#666;'>"
-            f"Sent {flt(sent, 2):g} &middot; Received <b style='color:{color};'>{flt(rec, 2):g}</b>"
+            f"Sent {flt(sent, 2):g} &middot; Received <b style='color:{color};'>{flt(rec, 2):g}</b>{extra_html}"
             f" &middot; <span style='color:{color};font-weight:700;'>{state}</span>"
             f"</div></div>"
         )
