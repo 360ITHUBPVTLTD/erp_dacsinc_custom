@@ -102,6 +102,35 @@ Received qty now follows qty. (PINV-26-00007, made before this, still carries -1
 
 A second return for goods already returned is refused ("Stock returned — …").
 
+## Non-POS Credit Note Approval (`si_return_approval.py`)
+
+Non-POS Sales Invoice returns (Credit Notes, `is_return=1 AND is_pos=0`) require approval before
+submission when users are configured in **Admin Settings › SI Return Approval** (Table MultiSelect,
+same pattern as Sales Order Final Approval). If that field is empty, any user with Submit permission
+can submit returns directly (backward-compatible default).
+
+**Who can approve**: the users listed in SI Return Approval; also Admin, System Manager, and
+Administrator bypass the guard. If the approver creates the return themselves, they can submit
+it directly.
+
+**How it works**:
+- `guard_si_return_approval` (Sales Invoice `before_submit` hook): non-POS returns with approvers
+  configured are blocked unless the submitting user is an approver. The approver's direct submit sets
+  `custom_si_return_approval_status = "Approved"`.
+- `approve_si_return(name)` (whitelisted API): validates approver, sets status to "Approved",
+  then submits the doc (which passes the before_submit guard).
+
+**Form**: a draft non-POS return shows a green **Approve Return** button to the approver
+(gated by `frappe.boot.si_return_approver`). Clicking it shows a dialog with the customer,
+the original invoice, the return total, and the line items; confirming calls `approve_si_return`.
+
+**Dashboard**: Order Flow › Finance › **Return Approvals** sub-tab (only visible to the approver).
+Lists all draft non-POS Credit Notes with customer, invoice they reverse, items returned, return
+total, and an **Approve** button. Approve shows the same items/rate dialog before submitting.
+
+**Field**: `custom_si_return_approval_status` (Select: blank / Pending Approval / Approved) on
+Sales Invoice — read-only, hidden on POS or non-return forms, `no_copy=1`, `print_hide=1`.
+
 ## Settlement (ERPNext v15)
 
 A return made against an invoice reduces **that invoice's** outstanding (its own outstanding stays

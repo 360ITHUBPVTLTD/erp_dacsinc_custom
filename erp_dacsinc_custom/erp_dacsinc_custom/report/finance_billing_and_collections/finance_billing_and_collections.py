@@ -1,0 +1,909 @@
+"""Finance Billing and Collections — billing register with KPI tiles and daily log.
+
+Sales side  : Sales Invoices (Normal / POS) and Credit Notes.
+Purchase side: Purchase Invoices and Debit Notes.
+Side, Doc Type, and Invoice Type filters adapt the entire report context.
+Tiles are display-only summaries; all filtering is via the filter bar.
+"""
+
+import json
+import frappe
+from frappe import _
+from frappe.utils import flt
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def execute(filters=None):
+    filters  = frappe._dict(filters or {})
+    side = filters.get("side") or "Sales"
+    if side == "Purchase":
+        doc_type = filters.get("doc_type_pi") or "Invoice"
+    else:
+        doc_type = filters.get("doc_type") or "Invoice"
+    filters["side"]     = side
+    filters["doc_type"] = doc_type
+
+    # Unpack DateRange → from_date / to_date
+    dr = filters.get("date_range") or []
+    if isinstance(dr, str):
+        try:
+            dr = json.loads(dr)
+        except Exception:
+            dr = []
+    if dr and len(dr) >= 2:
+        filters["from_date"] = dr[0] or None
+        filters["to_date"]   = dr[1] or None
+    else:
+        filters.setdefault("from_date", None)
+        filters.setdefault("to_date", None)
+
+    if side == "Purchase":
+        all_rows = get_purchase_data(filters)
+        cols     = get_purchase_columns(filters)
+    else:
+        all_rows = get_sales_data(filters)
+        cols     = get_sales_columns(filters)
+
+    message = get_summary_cards(all_rows, side, doc_type) + get_daily_billing_html(all_rows, side)
+    return cols, all_rows, message
+
+
+# ---------------------------------------------------------------------------
+# Columns
+# ---------------------------------------------------------------------------
+
+def get_sales_columns(filters):
+    is_cn = (filters.get("doc_type") or "Invoice") in ("Credit Note", "Debit Note")
+    cols = [
+        {"fieldname": "sales_invoice",     "label": _("CN No" if is_cn else "Invoice No"),
+         "fieldtype": "Link", "options": "Sales Invoice", "width": 150},
+        {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
+        {"fieldname": "invoice_type",      "label": _("Type"),              "fieldtype": "Data",     "width": 80},
+        {"fieldname": "customer_name",     "label": _("Customer"),          "fieldtype": "Data",     "width": 185},
+        {"fieldname": "rounded_total",
+         "label": _("Amount Reversed" if is_cn else "Invoice Amount"),
+         "fieldtype": "Currency", "width": 118},
+        {"fieldname": "outstanding_amount","label": _("Outstanding"),       "fieldtype": "Currency", "width": 108},
+        {"fieldname": "payment_status",    "label": _("Payment Status"),    "fieldtype": "Data",     "width": 108},
+        {"fieldname": "customer_group",    "label": _("Customer Group"),    "fieldtype": "Data",     "width": 100},
+        {"fieldname": "customer_gstin",    "label": _("Customer GSTIN"),    "fieldtype": "Data",     "width": 148},
+        {"fieldname": "merchandiser",      "label": _("Merchandiser"),      "fieldtype": "Data",     "width": 118},
+        {"fieldname": "sales_persons",     "label": _("Sales Person(s)"),   "fieldtype": "Data",     "width": 125},
+        {"fieldname": "po_no",             "label": _("Customer PO No"),    "fieldtype": "Data",     "width": 115},
+        {"fieldname": "po_date",           "label": _("PO Date"),           "fieldtype": "Date",     "width": 90},
+        {"fieldname": "billing_address",   "label": _("Billing Address"),   "fieldtype": "Data",     "width": 112},
+        {"fieldname": "shipping_address",  "label": _("Ship-to Address"),   "fieldtype": "Data",     "width": 112},
+    ]
+    if is_cn:
+        cols.append({"fieldname": "return_against", "label": _("Original Invoice"),
+                     "fieldtype": "Link", "options": "Sales Invoice", "width": 150})
+    else:
+        cols.append({"fieldname": "linked_credit_notes", "label": _("Credit Notes"),
+                     "fieldtype": "Data", "width": 115})
+    cols += [
+        {"fieldname": "so_no",             "label": _("SO No"),             "fieldtype": "Data",     "width": 115},
+        {"fieldname": "delivery_note",     "label": _("DC No"),             "fieldtype": "Data",     "width": 115},
+        {"fieldname": "mode_of_payment",   "label": _("Mode of Payment"),   "fieldtype": "Data",     "width": 112},
+        {"fieldname": "pos_profile",       "label": _("POS Profile"),       "fieldtype": "Link",
+         "options": "POS Profile", "width": 100},
+        {"fieldname": "remarks",           "label": _("Remarks"),           "fieldtype": "Data",     "width": 145},
+        # Hidden pass-throughs for JS formatters
+        {"fieldname": "customer",           "label": _("_cust_id"),         "fieldtype": "Data",     "width": 0, "hidden": 1},
+        {"fieldname": "mode_of_payment_raw","label": _("_mop_raw"),         "fieldtype": "Data",     "width": 0, "hidden": 1},
+        {"fieldname": "payment_entry",      "label": _("_pe_names"),        "fieldtype": "Data",     "width": 0, "hidden": 1},
+        {"fieldname": "linked_cn_raw",      "label": _("_cn_raw"),          "fieldtype": "Data",     "width": 0, "hidden": 1},
+        {"fieldname": "billing_addr_full",  "label": _("_bill_addr"),       "fieldtype": "Data",     "width": 0, "hidden": 1},
+        {"fieldname": "shipping_addr_full", "label": _("_ship_addr"),       "fieldtype": "Data",     "width": 0, "hidden": 1},
+    ]
+    return cols
+
+
+def get_purchase_columns(filters):
+    is_dn = (filters.get("doc_type") or "Invoice") in ("Credit Note", "Debit Note")
+    cols = [
+        {"fieldname": "purchase_invoice",  "label": _("DN No" if is_dn else "Bill No"),
+         "fieldtype": "Link", "options": "Purchase Invoice", "width": 150},
+        {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
+        {"fieldname": "supplier_name",     "label": _("Supplier"),          "fieldtype": "Data",     "width": 185},
+        {"fieldname": "rounded_total",
+         "label": _("Amount Reversed" if is_dn else "Bill Amount"),
+         "fieldtype": "Currency", "width": 118},
+        {"fieldname": "outstanding_amount","label": _("Outstanding"),       "fieldtype": "Currency", "width": 108},
+        {"fieldname": "payment_status",    "label": _("Payment Status"),    "fieldtype": "Data",     "width": 108},
+        {"fieldname": "supplier_group",    "label": _("Supplier Group"),    "fieldtype": "Data",     "width": 100},
+        {"fieldname": "supplier_gstin",    "label": _("Supplier GSTIN"),    "fieldtype": "Data",     "width": 148},
+        {"fieldname": "bill_no",           "label": _("Supplier Invoice No"),"fieldtype": "Data",    "width": 128},
+        {"fieldname": "bill_date",         "label": _("Supplier Inv Date"), "fieldtype": "Date",     "width": 100},
+        {"fieldname": "billing_address",   "label": _("Billing Address"),   "fieldtype": "Data",     "width": 112},
+        {"fieldname": "shipping_address",  "label": _("Ship-to Address"),   "fieldtype": "Data",     "width": 112},
+    ]
+    if is_dn:
+        cols.append({"fieldname": "return_against", "label": _("Original Invoice"),
+                     "fieldtype": "Link", "options": "Purchase Invoice", "width": 150})
+    else:
+        cols.append({"fieldname": "linked_debit_notes", "label": _("Debit Notes"),
+                     "fieldtype": "Data", "width": 115})
+    cols += [
+        {"fieldname": "mode_of_payment",   "label": _("Mode of Payment"),   "fieldtype": "Data",    "width": 112},
+        {"fieldname": "purchase_order",    "label": _("PO No"),              "fieldtype": "Data",    "width": 115},
+        {"fieldname": "remarks",           "label": _("Remarks"),            "fieldtype": "Data",    "width": 145},
+        # Hidden pass-throughs
+        {"fieldname": "supplier",           "label": _("_supp_id"),          "fieldtype": "Data",    "width": 0, "hidden": 1},
+        {"fieldname": "mode_of_payment_raw","label": _("_mop_raw"),          "fieldtype": "Data",    "width": 0, "hidden": 1},
+        {"fieldname": "payment_entry",      "label": _("_pe_names"),         "fieldtype": "Data",    "width": 0, "hidden": 1},
+        {"fieldname": "linked_dn_raw",      "label": _("_dn_raw"),           "fieldtype": "Data",    "width": 0, "hidden": 1},
+        {"fieldname": "billing_addr_full",  "label": _("_bill_addr"),        "fieldtype": "Data",    "width": 0, "hidden": 1},
+        {"fieldname": "shipping_addr_full", "label": _("_ship_addr"),        "fieldtype": "Data",    "width": 0, "hidden": 1},
+    ]
+    return cols
+
+
+# ---------------------------------------------------------------------------
+# Sales data query
+# ---------------------------------------------------------------------------
+
+def get_sales_data(filters):
+    _has_cust_gstin  = frappe.db.has_column("Sales Invoice", "billing_address_gstin")
+    _has_merch_field = frappe.db.has_column("Customer",      "custom_merchandiser_user")
+
+    conditions = ["si.docstatus = 1"]
+    params     = {}
+
+    if filters.get("from_date"):
+        conditions.append("si.posting_date >= %(from_date)s")
+        params["from_date"] = filters.from_date
+    if filters.get("to_date"):
+        conditions.append("si.posting_date <= %(to_date)s")
+        params["to_date"] = filters.to_date
+    if filters.get("customer"):
+        conditions.append("si.customer = %(customer)s")
+        params["customer"] = filters.customer
+    if filters.get("customer_group"):
+        conditions.append("si.customer_group = %(customer_group)s")
+        params["customer_group"] = filters.customer_group
+    if filters.get("po_no"):
+        conditions.append("si.po_no LIKE %(po_no)s")
+        params["po_no"] = "%" + filters.po_no + "%"
+    if _has_cust_gstin and filters.get("customer_gstin"):
+        conditions.append("si.billing_address_gstin LIKE %(customer_gstin)s")
+        params["customer_gstin"] = "%" + filters.customer_gstin + "%"
+    if _has_cust_gstin and filters.get("no_gstin"):
+        conditions.append("(si.billing_address_gstin IS NULL OR si.billing_address_gstin = '')")
+    if filters.get("sales_person"):
+        conditions.append(
+            "EXISTS (SELECT 1 FROM `tabSales Team` st"
+            " WHERE st.parent = si.name AND st.sales_person = %(sales_person)s)"
+        )
+        params["sales_person"] = filters.sales_person
+    if _has_merch_field and filters.get("merchandiser"):
+        conditions.append("cust.custom_merchandiser_user = %(merchandiser)s")
+        params["merchandiser"] = filters.merchandiser
+
+    doc_type = filters.get("doc_type") or "Invoice"
+    if doc_type in ("Credit Note", "Debit Note"):
+        conditions.append("si.is_return = 1")
+    else:
+        conditions.append("si.is_return = 0")
+
+    cust_join = (
+        "LEFT JOIN `tabCustomer` cust ON cust.name = si.customer"
+        if _has_merch_field else ""
+    )
+    merch_col  = (
+        "cust.custom_merchandiser_user AS merchandiser_user,"
+        if _has_merch_field else "NULL AS merchandiser_user,"
+    )
+    gstin_col  = "si.billing_address_gstin AS customer_gstin," if _has_cust_gstin else "NULL AS customer_gstin,"
+    where = " AND ".join(conditions)
+
+    rows = frappe.db.sql(f"""
+        SELECT
+            si.name             AS sales_invoice,
+            si.posting_date,
+            si.customer,
+            si.customer_name,
+            si.customer_group,
+            {gstin_col}
+            si.po_no,
+            si.po_date,
+            si.customer_address,
+            si.shipping_address_name,
+            si.remarks,
+            {merch_col}
+            IFNULL(NULLIF(si.rounded_total, 0), si.grand_total) AS rounded_total,
+            si.outstanding_amount,
+            si.is_pos,
+            si.pos_profile,
+            si.is_return,
+            si.return_against,
+            GROUP_CONCAT(DISTINCT sii.sales_order
+                ORDER BY sii.sales_order SEPARATOR ', ')   AS so_raw,
+            GROUP_CONCAT(DISTINCT sii.delivery_note
+                ORDER BY sii.delivery_note SEPARATOR ', ') AS delivery_note_raw,
+            GROUP_CONCAT(CONCAT(sip.mode_of_payment, '::', IFNULL(sip.amount, 0))
+                ORDER BY sip.mode_of_payment SEPARATOR '~~') AS pos_mop
+        FROM `tabSales Invoice` si
+        {cust_join}
+        LEFT JOIN `tabSales Invoice Item`    sii ON sii.parent = si.name
+        LEFT JOIN `tabSales Invoice Payment` sip ON sip.parent = si.name
+        WHERE {where}
+        GROUP BY si.name
+        ORDER BY si.posting_date DESC, si.name DESC
+    """, params, as_dict=True)
+
+    if not rows:
+        return rows
+
+    si_names = [r.sales_invoice for r in rows]
+
+    # Payment Entry MOP
+    pe_mop_map  = {}
+    pe_name_map = {}
+    for p in frappe.db.sql("""
+        SELECT
+            per.reference_name AS si,
+            GROUP_CONCAT(DISTINCT pe.name ORDER BY pe.name SEPARATOR ', ') AS pe_names,
+            GROUP_CONCAT(CONCAT(pe.mode_of_payment, '::', IFNULL(per.allocated_amount, 0))
+                ORDER BY pe.mode_of_payment SEPARATOR '~~') AS pe_mop
+        FROM `tabPayment Entry` pe
+        JOIN `tabPayment Entry Reference` per ON per.parent = pe.name
+        WHERE per.reference_doctype = 'Sales Invoice'
+          AND pe.docstatus = 1
+          AND per.reference_name IN %(names)s
+        GROUP BY per.reference_name
+    """, {"names": tuple(si_names)}, as_dict=True):
+        pe_mop_map[p.si]  = p.pe_mop   or ""
+        pe_name_map[p.si] = p.pe_names or ""
+
+    # Sales Team persons (batch)
+    sp_map = {}
+    for sp in frappe.db.sql("""
+        SELECT parent,
+               GROUP_CONCAT(DISTINCT sales_person ORDER BY sales_person SEPARATOR ', ') AS persons
+        FROM `tabSales Team`
+        WHERE parent IN %(names)s AND parenttype = 'Sales Invoice'
+        GROUP BY parent
+    """, {"names": tuple(si_names)}, as_dict=True):
+        sp_map[sp.parent] = sp.persons or ""
+
+    # Linked Credit Notes
+    cn_map = {}
+    if doc_type not in ("Credit Note", "Debit Note"):
+        ph = ", ".join(["%s"] * len(si_names))
+        for cn in frappe.db.sql(
+            f"SELECT name, return_against FROM `tabSales Invoice`"
+            f" WHERE return_against IN ({ph}) AND is_return = 1 AND docstatus = 1 ORDER BY name",
+            si_names, as_dict=True,
+        ):
+            cn_map.setdefault(cn.return_against, []).append(cn.name)
+
+    # Addresses
+    all_addr_names = list({
+        a for r in rows
+        for a in [r.get("customer_address"), r.get("shipping_address_name")]
+        if a
+    })
+    addr_map = _fetch_addresses(all_addr_names)
+
+    # Merchandiser display names (User.full_name)
+    merch_ids = list({r.merchandiser_user for r in rows if r.get("merchandiser_user")})
+    user_name_map = {}
+    if merch_ids:
+        ph2 = ", ".join(["%s"] * len(merch_ids))
+        for u in frappe.db.sql(
+            f"SELECT name, full_name FROM `tabUser` WHERE name IN ({ph2})",
+            merch_ids, as_dict=True,
+        ):
+            user_name_map[u.name] = u.full_name or u.name
+
+    for r in rows:
+        r.delivery_note  = r.delivery_note_raw or "—"
+        r.so_no          = r.so_raw or "—"
+        r.po_no          = r.po_no or "—"
+        r.po_date        = r.po_date or None
+        r.remarks        = r.remarks or ""
+        r.merchandiser   = user_name_map.get(r.merchandiser_user or "", r.merchandiser_user or "")
+        r.sales_persons  = sp_map.get(r.sales_invoice, "")
+        r.customer_gstin = r.customer_gstin or ""
+
+        raw_mop = (r.pos_mop or "").strip() or pe_mop_map.get(r.sales_invoice, "")
+        mop_dict = {}
+        for part in (raw_mop.split("~~") if raw_mop else []):
+            if "::" in part:
+                mode, _, amt_str = part.partition("::")
+                mode = mode.strip()
+                if mode:
+                    mop_dict[mode] = mop_dict.get(mode, 0.0) + flt(amt_str)
+        mop_names = list(mop_dict.keys())
+        r.mode_of_payment_raw = "~~".join(f"{m}::{mop_dict[m]}" for m in mop_names)
+        r.payment_entry       = pe_name_map.get(r.sales_invoice, "")
+        r.mode_of_payment     = (
+            "—" if not mop_names else
+            (mop_names[0] if len(mop_names) == 1 else f"{len(mop_names)} modes")
+        )
+
+        if r.is_return:
+            r.invoice_type = "CN · POS" if r.is_pos else "CN · Regular"
+        elif r.is_pos:
+            r.invoice_type = "POS"
+        else:
+            r.invoice_type = "Normal"
+
+        r.payment_status = _payment_status(
+            flt(r.outstanding_amount), flt(r.rounded_total), r.is_return
+        )
+
+        cns = cn_map.get(r.sales_invoice, [])
+        r.linked_cn_raw       = "|||".join(cns)
+        r.linked_credit_notes = (
+            "—" if not cns else
+            (cns[0] if len(cns) == 1 else f"{len(cns)} CNs ↗")
+        )
+
+        bill_name = r.get("customer_address") or ""
+        ship_name = r.get("shipping_address_name") or ""
+        r.billing_address    = addr_map[bill_name]["title"] if bill_name in addr_map else ""
+        r.shipping_address   = addr_map[ship_name]["title"] if ship_name in addr_map else ""
+        r.billing_addr_full  = addr_map[bill_name]["full"]  if bill_name in addr_map else ""
+        r.shipping_addr_full = addr_map[ship_name]["full"]  if ship_name in addr_map else ""
+
+    # Post-query filters (derived fields)
+    rows = _apply_list_filter(rows, "payment_status", filters.get("payment_status"))
+    if doc_type not in ("Credit Note", "Debit Note"):
+        rows = _apply_invoice_type_filter(rows, filters.get("invoice_type"))
+
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Purchase data query
+# ---------------------------------------------------------------------------
+
+def get_purchase_data(filters):
+    _has_supp_gstin = frappe.db.has_column("Purchase Invoice", "supplier_gstin")
+
+    conditions = ["pi.docstatus = 1"]
+    params     = {}
+
+    if filters.get("from_date"):
+        conditions.append("pi.posting_date >= %(from_date)s")
+        params["from_date"] = filters.from_date
+    if filters.get("to_date"):
+        conditions.append("pi.posting_date <= %(to_date)s")
+        params["to_date"] = filters.to_date
+    if filters.get("supplier"):
+        conditions.append("pi.supplier = %(supplier)s")
+        params["supplier"] = filters.supplier
+    if filters.get("supplier_group"):
+        conditions.append("pi.supplier_group = %(supplier_group)s")
+        params["supplier_group"] = filters.supplier_group
+    if filters.get("bill_no"):
+        conditions.append("pi.bill_no LIKE %(bill_no)s")
+        params["bill_no"] = "%" + filters.bill_no + "%"
+    if _has_supp_gstin and filters.get("supplier_gstin"):
+        conditions.append("pi.supplier_gstin LIKE %(supplier_gstin)s")
+        params["supplier_gstin"] = "%" + filters.supplier_gstin + "%"
+    if _has_supp_gstin and filters.get("no_gstin"):
+        conditions.append("(pi.supplier_gstin IS NULL OR pi.supplier_gstin = '')")
+
+    doc_type = filters.get("doc_type") or "Invoice"
+    if doc_type in ("Credit Note", "Debit Note"):
+        conditions.append("pi.is_return = 1")
+    else:
+        conditions.append("pi.is_return = 0")
+
+    where = " AND ".join(conditions)
+
+    rows = frappe.db.sql(f"""
+        SELECT
+            pi.name             AS purchase_invoice,
+            pi.posting_date,
+            pi.supplier,
+            pi.supplier_name,
+            pi.supplier_group,
+            {"pi.supplier_gstin," if _has_supp_gstin else "NULL AS supplier_gstin,"}
+            pi.bill_no,
+            pi.bill_date,
+            pi.supplier_address,
+            pi.shipping_address,
+            pi.remarks,
+            IFNULL(NULLIF(pi.rounded_total, 0), pi.grand_total) AS rounded_total,
+            pi.outstanding_amount,
+            pi.is_return,
+            pi.return_against,
+            GROUP_CONCAT(DISTINCT pii.purchase_order
+                ORDER BY pii.purchase_order SEPARATOR ', ') AS purchase_order_raw
+        FROM `tabPurchase Invoice` pi
+        LEFT JOIN `tabPurchase Invoice Item` pii ON pii.parent = pi.name
+        WHERE {where}
+        GROUP BY pi.name
+        ORDER BY pi.posting_date DESC, pi.name DESC
+    """, params, as_dict=True)
+
+    if not rows:
+        return rows
+
+    pi_names = [r.purchase_invoice for r in rows]
+
+    pe_mop_map  = {}
+    pe_name_map = {}
+    for p in frappe.db.sql("""
+        SELECT
+            per.reference_name AS pi,
+            GROUP_CONCAT(DISTINCT pe.name ORDER BY pe.name SEPARATOR ', ') AS pe_names,
+            GROUP_CONCAT(CONCAT(pe.mode_of_payment, '::', IFNULL(per.allocated_amount, 0))
+                ORDER BY pe.mode_of_payment SEPARATOR '~~') AS pe_mop
+        FROM `tabPayment Entry` pe
+        JOIN `tabPayment Entry Reference` per ON per.parent = pe.name
+        WHERE per.reference_doctype = 'Purchase Invoice'
+          AND pe.docstatus = 1
+          AND per.reference_name IN %(names)s
+        GROUP BY per.reference_name
+    """, {"names": tuple(pi_names)}, as_dict=True):
+        pe_mop_map[p.pi]  = p.pe_mop   or ""
+        pe_name_map[p.pi] = p.pe_names or ""
+
+    dn_map = {}
+    if doc_type not in ("Credit Note", "Debit Note"):
+        ph = ", ".join(["%s"] * len(pi_names))
+        for dn in frappe.db.sql(
+            f"SELECT name, return_against FROM `tabPurchase Invoice`"
+            f" WHERE return_against IN ({ph}) AND is_return = 1 AND docstatus = 1 ORDER BY name",
+            pi_names, as_dict=True,
+        ):
+            dn_map.setdefault(dn.return_against, []).append(dn.name)
+
+    all_addr_names = list({
+        a for r in rows
+        for a in [r.get("supplier_address"), r.get("shipping_address")]
+        if a
+    })
+    addr_map = _fetch_addresses(all_addr_names)
+
+    for r in rows:
+        r.purchase_order = r.purchase_order_raw or "—"
+        r.bill_no        = r.bill_no   or "—"
+        r.bill_date      = r.bill_date or None
+        r.remarks        = r.remarks   or ""
+        r.supplier_gstin = r.supplier_gstin or ""
+
+        raw_mop = pe_mop_map.get(r.purchase_invoice, "")
+        mop_dict = {}
+        for part in (raw_mop.split("~~") if raw_mop else []):
+            if "::" in part:
+                mode, _, amt_str = part.partition("::")
+                mode = mode.strip()
+                if mode:
+                    mop_dict[mode] = mop_dict.get(mode, 0.0) + flt(amt_str)
+        mop_names = list(mop_dict.keys())
+        r.mode_of_payment_raw = "~~".join(f"{m}::{mop_dict[m]}" for m in mop_names)
+        r.payment_entry       = pe_name_map.get(r.purchase_invoice, "")
+        r.mode_of_payment     = (
+            "—" if not mop_names else
+            (mop_names[0] if len(mop_names) == 1 else f"{len(mop_names)} modes")
+        )
+
+        r.payment_status = _payment_status(
+            flt(r.outstanding_amount), flt(r.rounded_total), r.is_return
+        )
+
+        dns = dn_map.get(r.purchase_invoice, [])
+        r.linked_dn_raw      = "|||".join(dns)
+        r.linked_debit_notes = (
+            "—" if not dns else
+            (dns[0] if len(dns) == 1 else f"{len(dns)} DNs ↗")
+        )
+
+        bill_name = r.get("supplier_address") or ""
+        ship_name = r.get("shipping_address") or ""
+        r.billing_address    = addr_map[bill_name]["title"] if bill_name in addr_map else ""
+        r.shipping_address   = addr_map[ship_name]["title"] if ship_name in addr_map else ""
+        r.billing_addr_full  = addr_map[bill_name]["full"]  if bill_name in addr_map else ""
+        r.shipping_addr_full = addr_map[ship_name]["full"]  if ship_name in addr_map else ""
+
+    rows = _apply_list_filter(rows, "payment_status", filters.get("payment_status"))
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+def _payment_status(out, total, is_return):
+    if is_return:
+        return "Return"
+    if out <= 0:
+        return "Paid"
+    if out < total:
+        return "Partly Paid"
+    return "Unpaid"
+
+
+def _parse_list_filter(val):
+    """Normalise a filter value that may be a list, a JSON string, or a plain string."""
+    if not val:
+        return []
+    if isinstance(val, list):
+        return [v for v in val if v]
+    if isinstance(val, str) and val.startswith("["):
+        try:
+            return [v for v in json.loads(val) if v]
+        except Exception:
+            pass
+    return [val] if val else []
+
+
+def _apply_list_filter(rows, field, val):
+    allowed = _parse_list_filter(val)
+    if not allowed:
+        return rows
+    return [r for r in rows if getattr(r, field, None) in allowed]
+
+
+def _apply_invoice_type_filter(rows, val):
+    allowed = _parse_list_filter(val)
+    if not allowed:
+        return rows
+    type_map = {
+        "Normal":      lambda r: not r.is_pos and not r.is_return,
+        "POS":         lambda r: bool(r.is_pos) and not r.is_return,
+        "CN · Regular":lambda r: r.is_return and not r.is_pos,
+        "CN · POS":    lambda r: r.is_return and bool(r.is_pos),
+    }
+    return [r for r in rows if any(type_map.get(t, lambda r: False)(r) for t in allowed)]
+
+
+def _fetch_addresses(names):
+    if not names:
+        return {}
+    ph = ", ".join(["%s"] * len(names))
+    result = {}
+    for a in frappe.db.sql(
+        f"SELECT name, address_title, address_line1, address_line2, city, state, pincode, country"
+        f" FROM `tabAddress` WHERE name IN ({ph})",
+        names, as_dict=True,
+    ):
+        parts = [
+            a.address_line1 or "",
+            a.address_line2 or "",
+            ", ".join(filter(None, [a.city, a.state])) + (f" - {a.pincode}" if a.pincode else ""),
+            a.country or "",
+        ]
+        result[a.name] = {
+            "title": a.address_title or a.name,
+            "full":  "\n".join(p for p in parts if p.strip()),
+        }
+    return result
+
+
+def _lakh_fmt(v):
+    if abs(v) >= 100000:
+        return "₹{:.1f}L".format(v / 100000)
+    return "₹{:,.0f}".format(v)
+
+
+# ---------------------------------------------------------------------------
+# KPI tiles (display-only, no click behaviour)
+# ---------------------------------------------------------------------------
+
+def get_summary_cards(data, side, doc_type):
+    is_purchase = side == "Purchase"
+    is_ret_view = doc_type in ("Credit Note", "Debit Note")
+
+    invoices    = [r for r in data if not r.is_return]
+    returns     = [r for r in data if r.is_return]
+
+    paid_rows   = [r for r in invoices if r.payment_status == "Paid"]
+    partly_rows = [r for r in invoices if r.payment_status == "Partly Paid"]
+    unpaid_rows = [r for r in invoices if r.payment_status == "Unpaid"]
+    pos_rows    = [r for r in invoices if getattr(r, "is_pos", False)]
+    reg_rows    = [r for r in invoices if not getattr(r, "is_pos", False)]
+
+    total_billed      = sum(flt(r.rounded_total)      for r in invoices)
+    total_outstanding = sum(flt(r.outstanding_amount) for r in invoices)
+    paid_amount       = sum(flt(r.rounded_total)      for r in paid_rows)
+    partly_due        = sum(flt(r.outstanding_amount) for r in partly_rows)
+    unpaid_due        = sum(flt(r.outstanding_amount) for r in unpaid_rows)
+    return_amount     = abs(sum(flt(r.rounded_total)  for r in returns))
+
+    out_ok    = total_outstanding == 0
+    out_color = "#15803d" if out_ok else "#b91c1c"
+    out_bg    = "#f0fdf4" if out_ok else "#fef2f2"
+    out_bdr   = "#bbf7d0" if out_ok else "#fecaca"
+    pending   = len(partly_rows) + len(unpaid_rows)
+
+    if is_ret_view:
+        cards = [
+            ("All Returns", len(returns), _lakh_fmt(return_amount) + " reversed",
+             "#374151", "#f9fafb", "#e5e7eb"),
+        ]
+        if not is_purchase:
+            pos_ret = [r for r in returns if getattr(r, "is_pos", False)]
+            reg_ret = [r for r in returns if not getattr(r, "is_pos", False)]
+            cards += [
+                ("POS Returns",     len(pos_ret),
+                 _lakh_fmt(abs(sum(flt(r.rounded_total) for r in pos_ret))),
+                 "#4338ca", "#eef2ff", "#c7d2fe"),
+                ("Regular Returns", len(reg_ret),
+                 _lakh_fmt(abs(sum(flt(r.rounded_total) for r in reg_ret))),
+                 "#6b7280", "#f3f4f6", "#d1d5db"),
+            ]
+    else:
+        all_label = "All Bills" if is_purchase else "All Invoices"
+        cards = [
+            (all_label,     len(invoices),   _lakh_fmt(total_billed) + " billed",   "#1d4ed8", "#eff6ff", "#bfdbfe"),
+            ("Paid",        len(paid_rows),  _lakh_fmt(paid_amount),                "#15803d", "#f0fdf4", "#bbf7d0"),
+            ("Partly Paid", len(partly_rows),_lakh_fmt(partly_due) + " still due",  "#b45309", "#fffbeb", "#fde68a"),
+            ("Unpaid",      len(unpaid_rows),_lakh_fmt(unpaid_due) + " due",        "#b91c1c", "#fef2f2", "#fecaca"),
+            ("Outstanding", _lakh_fmt(total_outstanding), f"{pending} invoices",    out_color, out_bg,    out_bdr),
+        ]
+        if not is_purchase:
+            cards += [
+                ("POS",     len(pos_rows), _lakh_fmt(sum(flt(r.rounded_total) for r in pos_rows)),
+                 "#4338ca", "#eef2ff", "#c7d2fe"),
+                ("Regular", len(reg_rows), _lakh_fmt(sum(flt(r.rounded_total) for r in reg_rows)),
+                 "#0e7490", "#ecfeff", "#a5f3fc"),
+            ]
+        if returns:
+            ret_label = "Debit Notes" if is_purchase else "Credit Notes"
+            cards.append(
+                (ret_label, len(returns), _lakh_fmt(return_amount) + " reversed",
+                 "#6b7280", "#f3f4f6", "#d1d5db")
+            )
+
+    tile_style = (
+        "flex:1 1 118px;max-width:190px;padding:14px 13px 12px;border-radius:10px;"
+        "position:relative;overflow:hidden;"
+        "box-shadow:0 2px 6px rgba(0,0,0,.07),0 5px 16px rgba(0,0,0,.08);"
+    )
+    html = ['<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 14px;padding:2px;">']
+    for label, main_val, sub_val, color, bg, bdr in cards:
+        html.append(
+            f'<div style="{tile_style}background:{bg};">'
+            f'<div style="position:absolute;top:0;left:0;right:0;height:4px;'
+            f'background:{color};border-radius:10px 10px 0 0;"></div>'
+            f'<div style="font-size:22px;font-weight:800;color:{color};line-height:1.1;">{main_val}</div>'
+            f'<div style="font-size:11px;font-weight:600;color:{color};opacity:.70;'
+            f'margin:3px 0 6px;">{sub_val}</div>'
+            f'<div style="font-size:10px;font-weight:700;color:#6b7280;letter-spacing:.4px;'
+            f'text-transform:uppercase;">{label}</div>'
+            f'</div>'
+        )
+    html.append("</div>")
+    return "".join(html)
+
+
+# ---------------------------------------------------------------------------
+# Daily Billing (last 30 days, collapsible)
+# ---------------------------------------------------------------------------
+
+def get_daily_billing_html(data, side):
+    from collections import defaultdict
+    from datetime import datetime as _dt
+    is_purchase = side == "Purchase"
+
+    def _empty():
+        return {"count": 0, "pos": 0, "regular": 0,
+                "value": 0.0, "outstanding": 0.0,
+                "n_paid": 0, "n_partly": 0, "n_unpaid": 0}
+
+    daily = defaultdict(_empty)
+    for r in data:
+        if r.is_return:
+            continue
+        d = str(r.posting_date)
+        daily[d]["count"] += 1
+        if not is_purchase:
+            if getattr(r, "is_pos", False):
+                daily[d]["pos"] += 1
+            else:
+                daily[d]["regular"] += 1
+        daily[d]["value"]       += flt(r.rounded_total)
+        daily[d]["outstanding"] += flt(r.outstanding_amount)
+        ps = getattr(r, "payment_status", "") or ""
+        if ps == "Paid":
+            daily[d]["n_paid"] += 1
+        elif ps == "Partly Paid":
+            daily[d]["n_partly"] += 1
+        else:
+            daily[d]["n_unpaid"] += 1
+
+    if not daily:
+        return ""
+
+    sorted_days = sorted(daily.keys(), reverse=True)[:90]
+
+    def _fmt_date(iso):
+        try:
+            return _dt.strptime(iso, "%Y-%m-%d").strftime("%d-%b-%Y")
+        except Exception:
+            return iso
+
+    uid   = "dac-daily-" + ("pi" if is_purchase else "si")
+    title = "Daily Purchase Billing" if is_purchase else "Daily Sales Billing"
+
+    # ── Period pill buttons ────────────────────────────────────────────────
+    periods = [
+        ("30",        "30 Days"),
+        ("week",      "This Week"),
+        ("month",     "This Month"),
+        ("lastmonth", "Last Month"),
+        ("90",        "3 Months"),
+        ("all",       "All"),
+    ]
+    S_ACT = ("padding:3px 11px;border:1px solid #3b82f6;background:#3b82f6;"
+             "color:#fff;border-radius:20px;font-size:0.76em;cursor:pointer;"
+             "font-weight:500;white-space:nowrap;")
+    S_IN  = ("padding:3px 11px;border:1px solid #d1d5db;background:#fff;"
+             "color:#6b7280;border-radius:20px;font-size:0.76em;cursor:pointer;"
+             "white-space:nowrap;")
+
+    btns = []
+    for p, label in periods:
+        style = S_ACT if p == "30" else S_IN
+        btns.append(
+            "<button id='" + uid + "-btn-" + p + "' style='" + style + "'"
+            " onclick=\"dacDailySet('" + uid + "','" + p + "')\">" + label + "</button>"
+        )
+    btns_html = "".join(btns)
+
+    # ── Table styles ───────────────────────────────────────────────────────
+    TH  = ("padding:9px 14px;background:#f1f5f9;color:#475569;font-weight:600;"
+           "font-size:0.78em;text-transform:uppercase;letter-spacing:.04em;"
+           "border-bottom:2px solid #e2e8f0;white-space:nowrap;")
+    TD  = "padding:8px 14px;font-size:0.84em;color:#374151;border-bottom:1px solid #f1f5f9;"
+    TDR = "padding:8px 14px;font-size:0.84em;text-align:right;border-bottom:1px solid #f1f5f9;"
+    TDC = "padding:8px 14px;font-size:0.84em;text-align:center;color:#64748b;border-bottom:1px solid #f1f5f9;"
+
+    def _badge(text, bg, fg):
+        return (
+            "<span style='display:inline-block;padding:1px 8px;background:" + bg + ";"
+            "color:" + fg + ";border-radius:10px;font-size:0.82em;font-weight:500;"
+            "white-space:nowrap;'>" + text + "</span>"
+        )
+
+    def _status_badges(v):
+        parts = []
+        if v["n_paid"]:
+            parts.append(_badge(str(v["n_paid"]) + " paid",   "#dcfce7", "#15803d"))
+        if v["n_partly"]:
+            parts.append(_badge(str(v["n_partly"]) + " part", "#fef3c7", "#b45309"))
+        if v["n_unpaid"]:
+            parts.append(_badge(str(v["n_unpaid"]) + " unpaid", "#fee2e2", "#b91c1c"))
+        return "&nbsp;".join(parts) if parts else \
+               "<span style='color:#9ca3af;font-size:0.82em;'>—</span>"
+
+    if is_purchase:
+        hdr = (
+            "<tr>"
+            "<th style='" + TH + "text-align:left;'>Date</th>"
+            "<th style='" + TH + "text-align:center;'>Bills</th>"
+            "<th style='" + TH + "text-align:right;'>Billed</th>"
+            "<th style='" + TH + "text-align:right;'>Paid</th>"
+            "<th style='" + TH + "text-align:right;'>Outstanding</th>"
+            "<th style='" + TH + "text-align:left;'>Status</th>"
+            "</tr>"
+        )
+    else:
+        hdr = (
+            "<tr>"
+            "<th style='" + TH + "text-align:left;'>Date</th>"
+            "<th style='" + TH + "text-align:center;'>Invoices</th>"
+            "<th style='" + TH + "text-align:center;'>POS / Regular</th>"
+            "<th style='" + TH + "text-align:right;'>Sales</th>"
+            "<th style='" + TH + "text-align:right;'>Collected</th>"
+            "<th style='" + TH + "text-align:right;'>Outstanding</th>"
+            "<th style='" + TH + "text-align:left;'>Status</th>"
+            "</tr>"
+        )
+
+    rows_html = []
+    for i, d in enumerate(sorted_days):
+        v       = daily[d]
+        coll    = v["value"] - v["outstanding"]
+        row_bg  = "#ffffff" if i % 2 == 0 else "#f8fafc"
+        out_sty = (TDR + "color:#dc2626;font-weight:600;") if v["outstanding"] > 0 \
+                  else (TDR + "color:#15803d;")
+        hover_out = row_bg
+        if is_purchase:
+            rows_html.append(
+                "<tr data-date='" + d + "' style='background:" + row_bg + ";'"
+                " onmouseover=\"this.style.background='#eff6ff'\""
+                " onmouseout=\"this.style.background='" + hover_out + "'\">"
+                "<td style='" + TD + "font-weight:500;color:#1e293b;'>" + _fmt_date(d) + "</td>"
+                "<td style='" + TDC + "'>" + str(v["count"]) + "</td>"
+                "<td style='" + TDR + "color:#1e293b;'>" + _lakh_fmt(v["value"]) + "</td>"
+                "<td style='" + TDR + "color:#15803d;font-weight:500;'>" + _lakh_fmt(coll) + "</td>"
+                "<td style='" + out_sty + "'>" + _lakh_fmt(v["outstanding"]) + "</td>"
+                "<td style='" + TD + "'>" + _status_badges(v) + "</td>"
+                "</tr>"
+            )
+        else:
+            rows_html.append(
+                "<tr data-date='" + d + "' style='background:" + row_bg + ";'"
+                " onmouseover=\"this.style.background='#eff6ff'\""
+                " onmouseout=\"this.style.background='" + hover_out + "'\">"
+                "<td style='" + TD + "font-weight:500;color:#1e293b;'>" + _fmt_date(d) + "</td>"
+                "<td style='" + TDC + "font-weight:600;color:#1e293b;'>" + str(v["count"]) + "</td>"
+                "<td style='" + TDC + "'>" + str(v["pos"]) + "&nbsp;/&nbsp;" + str(v["regular"]) + "</td>"
+                "<td style='" + TDR + "color:#1e293b;'>" + _lakh_fmt(v["value"]) + "</td>"
+                "<td style='" + TDR + "color:#15803d;font-weight:500;'>" + _lakh_fmt(coll) + "</td>"
+                "<td style='" + out_sty + "'>" + _lakh_fmt(v["outstanding"]) + "</td>"
+                "<td style='" + TD + "'>" + _status_badges(v) + "</td>"
+                "</tr>"
+            )
+
+    js = """<script>
+if (!window._dacDailyV2) {
+  window._dacDailyV2 = true;
+  var _SA = 'padding:3px 11px;border:1px solid #3b82f6;background:#3b82f6;color:#fff;border-radius:20px;font-size:0.76em;cursor:pointer;font-weight:500;white-space:nowrap;';
+  var _SI = 'padding:3px 11px;border:1px solid #d1d5db;background:#fff;color:#6b7280;border-radius:20px;font-size:0.76em;cursor:pointer;white-space:nowrap;';
+  var _PS = ['30','week','month','lastmonth','90','all'];
+  window.dacDailySet = function(uid, val) {
+    _PS.forEach(function(p) {
+      var b = document.getElementById(uid+'-btn-'+p);
+      if (b) b.style.cssText = (p===val) ? _SA : _SI;
+    });
+    var tbody = document.getElementById(uid+'-tbody');
+    if (!tbody) return;
+    var now = new Date(); now.setHours(0,0,0,0);
+    var from=null, to=null;
+    if (val!=='all') {
+      var n=parseInt(val);
+      if (!isNaN(n)) {
+        from=new Date(now); from.setDate(now.getDate()-n+1);
+        to=new Date(now);   to.setDate(now.getDate()+1);
+      } else {
+        var dow=now.getDay(), mon=new Date(now);
+        mon.setDate(now.getDate()-((dow+6)%7));
+        to=new Date(now); to.setDate(now.getDate()+1);
+        if (val==='week')      { from=mon; }
+        else if (val==='month'){ from=new Date(now.getFullYear(),now.getMonth(),1); }
+        else if (val==='lastmonth') {
+          from=new Date(now.getFullYear(),now.getMonth()-1,1);
+          to=new Date(now.getFullYear(),now.getMonth(),1);
+        }
+      }
+    }
+    tbody.querySelectorAll('tr[data-date]').forEach(function(tr){
+      var d=new Date(tr.getAttribute('data-date'));
+      tr.style.display=(!from||(d>=from&&d<to))?'':'none';
+    });
+  };
+}
+</script>"""
+
+    cid = uid + "-content"
+    return (
+        "<div style='margin:16px 0 24px;border:1px solid #e2e8f0;border-radius:10px;"
+        "overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.07);'>"
+        # Clickable header bar (collapsed by default)
+        "<div style='display:flex;align-items:center;justify-content:space-between;"
+        "padding:11px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;"
+        "flex-wrap:wrap;gap:8px;cursor:pointer;user-select:none;'"
+        " onclick=\"(function(el){"
+        "var c=document.getElementById('" + cid + "');"
+        "var open=c.style.display!=='none';"
+        "c.style.display=open?'none':'';"
+        "el.querySelector('.dac-chev').textContent=open?'▶':'▼';"
+        "})(this)\">"
+        "<span style='display:flex;align-items:center;gap:7px;"
+        "font-weight:600;font-size:0.88em;color:#1e293b;letter-spacing:-.01em;'>"
+        "<span class='dac-chev' style='font-size:0.7em;color:#94a3b8;'>▶</span>"
+        + title +
+        "</span>"
+        "<div style='display:flex;gap:5px;flex-wrap:wrap;' onclick='event.stopPropagation()'>"
+        + btns_html +
+        "</div>"
+        "</div>"
+        + js +
+        # Table — hidden by default
+        "<div id='" + cid + "' style='display:none;max-height:380px;overflow-y:auto;overflow-x:auto;'>"
+        "<table style='border-collapse:collapse;width:100%;'>"
+        "<thead>" + hdr + "</thead>"
+        "<tbody id='" + uid + "-tbody'>" + "".join(rows_html) + "</tbody>"
+        "</table></div></div>"
+    )

@@ -75,4 +75,6 @@ erp_dacsinc_custom.patches.stock_entry_source
 erp_dacsinc_custom.patches.sales_team_allow_on_submit #2026-12-11 commission_rate allow_on_submit + submitted-write DocPerm for all roles
 erp_dacsinc_custom.patches.sales_team_approved_state_edit #2026-12-11 Approved workflow state: PM + SOFA in allow_edit so grid is editable
 erp_dacsinc_custom.patches.sales_team_approved_all_edit #2026-12-11 Approved workflow state: All role so every user can edit sales_team
-erp_dacsinc_custom.patches.set_panel_receive_allowance #2026-12-16 default Admin Settings 'Panel Embroidery Receive Allowance (%)' to 30
+erp_dacsinc_custom.patches.set_embroidery_receive_allowance #2026-12-16 default Admin Settings 'Embroidery Receive Allowance (%)' (Panel + Full Piece) to 30
+erp_dacsinc_custom.patches.set_max_extra_rm_percent #2026-12-16 default Admin Settings 'Max Extra Raw Material to Jobber (%)' (Send Extra RM cap)
+erp_dacsinc_custom.patches.remove_bulk_production_plan #2026-12-16 drop the retired Bulk Production Plan doctype + its custom fields (superseded by bulk_order.py)

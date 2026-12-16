@@ -27,7 +27,11 @@ app_license = "mit"
 # include js, css files in header of desk.html
 # app_include_css = "/assets/erp_dacsinc_custom/css/erp_dacsinc_custom.css"
 # Customer form / list: may this user change POS Store / Industry / Merchandiser User (custom_customer.py)
-extend_bootinfo = "erp_dacsinc_custom.custom_customer.extend_bootinfo"
+# SI return approval: is_si_return_approver flag in frappe.boot (si_return_approval.py)
+extend_bootinfo = [
+    "erp_dacsinc_custom.custom_customer.extend_bootinfo",
+    "erp_dacsinc_custom.si_return_approval.extend_bootinfo",
+]
 
 app_include_js = [
     "/assets/erp_dacsinc_custom/js/workflow.js?v=1.0.8",
@@ -99,16 +103,16 @@ doctype_js = {
 	"Lead": "public/js/lead.js",
 	# a typed Price List Rate is kept on Qty / UOM / Customer change; a new Price List re-prices all lines
 	# (keep_price_list_rate.js, also on Quotation and Sales Invoice)
-	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js"],
+	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js"],
 	"Item": "public/js/item.js",
-	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js"],
+	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/item_rate_history.js"],
 	"Purchase Invoice": "public/js/purchase_invoice.js",
 	"Material Request": ["public/js/so_qty_cap.js", "public/js/material_request.js", "public/js/pos_stock.js"],
 	# "Material Transfer Challan" quick-print button (Material Transfer DAC format) — stock_entry_print.js
 	"Stock Entry": ["public/js/pos_stock.js", "public/js/stock_entry_type_filter.js", "public/js/stock_entry_embroidery.js", "public/js/stock_entry_print.js"],
 	"BOM": "public/js/bom.js",
-	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js"],
-	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js"],
+	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js"],
+	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/item_rate_history.js"],
 	# the "Merchant Export - GST 0.1%" tick (merchant_export.py)
 	"Quotation": ["public/js/merchant_export.js", "public/js/keep_price_list_rate.js"],
 	# Purchase Return: Debit Note status + "Make Debit Note" (return_goods.py)
@@ -444,11 +448,15 @@ doc_events = {
             "erp_dacsinc_custom.custom_script.sales_invoice_validate",
             # GST 0.1% lines only for a merchant exporter (merchant_export.py)
             "erp_dacsinc_custom.merchant_export.guard_merchant_export",
+            # stamp "Pending Approval" on draft non-POS returns (si_return_approval.py)
+            "erp_dacsinc_custom.si_return_approval.set_si_return_approval_status",
         ],
         "before_submit": [
             "erp_dacsinc_custom.custom_script.guard_so_fulfillment_route_lock",
             # stock held for another Sales Order can't go out (stock_hold.py)
             "erp_dacsinc_custom.stock_hold.guard_sales_invoice",
+            # non-POS returns need a configured approver (si_return_approval.py)
+            "erp_dacsinc_custom.si_return_approval.guard_si_return_approval",
         ],
         "before_cancel": [
             # a Credit Note's own Sales Return goes first (return_goods.py)

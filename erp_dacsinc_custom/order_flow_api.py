@@ -22,6 +22,7 @@ from frappe.utils import cint, cstr, flt, add_days, getdate, nowdate
 from erp_dacsinc_custom.order_flow_permissions import (
     OF_TABS,
     can_view_tab,
+    can_export,
     guard_tab as _guard_tab,
     guard_act as _guard_act,
     get_order_flow_permissions,
@@ -290,6 +291,11 @@ def _guard(tab=None):
 _NOT_DISABLED_SO = "(so.name IS NULL OR IFNULL(so.custom_old_record_item_is_disabled, 0) = 0)"
 _NOT_DISABLED_SO2 = "(so2.name IS NULL OR IFNULL(so2.custom_old_record_item_is_disabled, 0) = 0)"
 
+# Bulk / make-to-stock Sales Orders (custom_is_bulk_order) live only in the Bulk Production tab — they
+# never go through the merchandiser / final approval flow, the Sales Tracker, or the billing flow. Their
+# only approval is the one-step Bulk Approve transition. NULL-tolerant for the same reason as above.
+_NOT_BULK_SO = "(so.name IS NULL OR IFNULL(so.custom_is_bulk_order, 0) = 0)"
+
 
 def _date_range(days):
     """The page's date filter: "Last N days" (a number) or a custom range sent as
@@ -491,10 +497,14 @@ def _tri(col, submitted=None):
 
 
 def _add_po_filters(conditions, list_key):
-    """Purchase / Sub PO table: Received, Billed, Overdue (one dropdown per question)."""
+    """Purchase / Sub PO table: Received, Billed, Overdue, LR (one dropdown per question)."""
     _add_choice_filter(conditions, list_key, "received", _tri("po.per_received", "po.docstatus"))
     _add_choice_filter(conditions, list_key, "billed", _tri("po.per_billed", "po.docstatus"))
     _add_choice_filter(conditions, list_key, "overdue", {"yes": _STATUS_SQL["po"]["overdue"]})
+    # LR Number (po.custom_lr_number) filled vs not yet entered.
+    _add_choice_filter(conditions, list_key, "lr", {
+        "filled": "IFNULL(po.custom_lr_number, '') != ''",
+        "missing": "IFNULL(po.custom_lr_number, '') = ''"})
 
 
 def _add_status_filter(conditions, list_key, kind):
@@ -1062,6 +1072,7 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         # pending-approval orders belong in the SO Approvals tab.
         conditions = ["so.docstatus = 1", "so.transaction_date >= %(from_date)s AND so.transaction_date < %(to_next)s"]
     conditions.append(_NOT_DISABLED_SO)
+    conditions.append(_NOT_BULK_SO)   # bulk orders live only in the Bulk Production tab
     params = {"from_date": from_date, "to_next": _to_next(days)}
     list_key = "tracker.so" if tab == "tracker" else tab   # the table's own filters (_tf)
     _add_party_filter(conditions, params, customer="so.customer", list_key=list_key)
@@ -1685,6 +1696,12 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
 
     _attach_creator_names(page_rows, material_requests["rows"], ewo["ewo_fp"]["rows"], ewo["ewo_pn"]["rows"])
 
+    # Bulk / make-to-stock orders — their own Sales-Tracker sub-tab (full production tracking), keyed on the
+    # customer's Bulk Production flag (mirrored to the order as custom_is_bulk_order). These orders are kept
+    # out of every OTHER list/count here (_NOT_BULK_SO); this sub-tab is the one place they surface.
+    from erp_dacsinc_custom import bulk_order
+    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search)
+
     return {
         "rows": page_rows,
         "total": total,
@@ -1695,6 +1712,7 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
         "material_requests": material_requests,
         "ewo_fp": ewo["ewo_fp"],
         "ewo_pn": ewo["ewo_pn"],
+        "bulk": bulk,
     }
 
 
@@ -4294,6 +4312,12 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
     notes = _accounts_notes(days, search, scope, notes_page, notes_page_size, notes_docstatus)
 
     from erp_dacsinc_custom.dashboard_payment import can_record_payment
+    from erp_dacsinc_custom.si_return_approval import _is_approver, _get_approvers, _pending_si_returns
+
+    si_return_approvals = None
+    if _get_approvers() and _is_approver():
+        rows = _pending_si_returns()
+        si_return_approvals = {"rows": rows, "total": len(rows)}
 
     return {
         "can_pay": can_record_payment(),
@@ -4301,6 +4325,7 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
         "supplier_invoices": supplier_invoices,
         "jobber_invoices": jobber_invoices,
         "notes": notes,
+        "si_return_approvals": si_return_approvals,
         "metrics": {
             "sales_total": flt(sales_agg.total),
             "sales_received": flt(sales_agg.paid),
@@ -5779,7 +5804,7 @@ def get_pending_approvals(search=None, merchandiser=None, approval_stage=None, p
     _guard_tab("approval")
     setup_sales_order_workflow()
     
-    conditions = ["so.docstatus = 0", _NOT_DISABLED_SO]
+    conditions = ["so.docstatus = 0", _NOT_DISABLED_SO, _NOT_BULK_SO]
     params = {}
     _add_party_filter(conditions, params, customer="so.customer", list_key="approval")
     # The page's "Last N days" — by order date, like the Sales Tracker.
@@ -6275,7 +6300,7 @@ def setup_sales_order_workflow(force=False):
         role_doc.insert(ignore_permissions=True)
 
     # Ensure Workflow Actions exist in Workflow Action Master
-    for a in ["Submit for Merchandiser Approval", "Approve", "Reject"]:
+    for a in ["Submit for Merchandiser Approval", "Approve", "Reject", "Bulk Approve"]:
         if not frappe.db.exists("Workflow Action Master", a):
             action_doc = frappe.new_doc("Workflow Action Master")
             action_doc.workflow_action_name = a
@@ -6321,7 +6346,10 @@ def setup_sales_order_workflow(force=False):
         "action": "Submit for Merchandiser Approval",
         "next_state": "Pending Merchandiser Approval",
         "allowed": "All",
-        "allow_self_approval": 1
+        "allow_self_approval": 1,
+        # NOT for bulk / make-to-stock orders — those go Draft → Approved via "Bulk Approve" only, never through
+        # the merchandiser sales flow. A normal order (flag 0/NULL) still matches, so it is unchanged.
+        "condition": "doc.custom_is_bulk_order != 1"
     })
     workflow.append("transitions", {
         "state": "Draft",
@@ -6329,6 +6357,24 @@ def setup_sales_order_workflow(force=False):
         "next_state": "Rejected",
         "allowed": "All"
     })
+    # Bulk / make-to-stock orders: one-step Draft → Approved, and ONLY for an order carrying the bulk flag
+    # (the condition). A normal order never matches, so every other transition is left exactly as it was
+    # (see bulk_order.py). Allowed to the Bulk Order Approver bridge role (synced from Admin Settings > Bulk
+    # Production Approval) plus System Manager / Super Admin, same as the final-approval transition — a row
+    # per role is Frappe's way to allow any one of several roles. allow_self_approval=1: a bulk order has no
+    # customer/merchandiser, so whoever may approve it can.
+    bulk_roles = ["System Manager", "Super Admin"]
+    if frappe.db.exists("Role", "Bulk Order Approver"):
+        bulk_roles.append("Bulk Order Approver")
+    for bulk_role in bulk_roles:
+        workflow.append("transitions", {
+            "state": "Draft",
+            "action": "Bulk Approve",
+            "next_state": "Approved",
+            "allowed": bulk_role,
+            "condition": "doc.custom_is_bulk_order == 1",
+            "allow_self_approval": 1
+        })
     # allow_self_approval=1 on the Approve transition only (not Reject —
     # rejecting your own order needs no such exception): the creator of a
     # Sales Order may push it through the merchandiser-approval step
@@ -6844,3 +6890,57 @@ def get_bom_split(sales_orders):
                  "bom_no": d.get("bom_no") or ""} for d in doc.items]
         out[so] = {"customer": doc.customer_name or doc.customer, "rows": rows}
     return out
+
+
+# --------------------------------------------------------------------------
+# Export to Excel
+# --------------------------------------------------------------------------
+
+# A single xlsx can't be unbounded; the dashboard tables never approach this,
+# but a forged request could. Cap rows/cols/cell length so one call can't be
+# turned into a memory-exhaustion lever.
+_EXPORT_MAX_ROWS = 100000
+_EXPORT_MAX_COLS = 60
+_EXPORT_MAX_CELL = 2000
+
+
+@frappe.whitelist(methods=["POST"])
+def export_table_to_excel(data, title=None, sheet_name=None):
+    """
+    Turn a dashboard table (already rendered and already permission-scoped on the
+    server when it was fetched) into an .xlsx for download.
+
+    `data` is a 2-D array the client scraped from the painted table — the first
+    row is the header, the rest are data rows, all plain text. We only format it;
+    we do not re-query, so a user can never pull more than what the dashboard
+    already showed them. The one real gate is can_export() (Admin Settings ›
+    of_export_roles, empty = admins only) — re-checked here so a forged client
+    can't reach the button it was never shown.
+
+    Returns {"b64": <base64 xlsx>, "filename": "..."}.
+    """
+    if not can_export():
+        frappe.throw(_("You are not permitted to export dashboard tables."), frappe.PermissionError)
+
+    rows = frappe.parse_json(data) if isinstance(data, str) else data
+    if not isinstance(rows, (list, tuple)) or not rows:
+        frappe.throw(_("Nothing to export."))
+
+    clean = []
+    for r in list(rows)[:_EXPORT_MAX_ROWS]:
+        if not isinstance(r, (list, tuple)):
+            r = [r]
+        clean.append([cstr(c)[:_EXPORT_MAX_CELL] for c in list(r)[:_EXPORT_MAX_COLS]])
+
+    from frappe.utils.xlsxutils import make_xlsx
+    import base64
+
+    sheet = (cstr(sheet_name or title or "Export").strip() or "Export")[:31]
+    # Excel forbids these in a sheet name; strip rather than error.
+    for ch in "[]:*?/\\":
+        sheet = sheet.replace(ch, " ")
+    xlsx = make_xlsx(clean, sheet.strip() or "Export")
+    b64 = base64.b64encode(xlsx.getvalue()).decode()
+
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", cstr(title or "order-flow-export")).strip("_") or "order-flow-export"
+    return {"b64": b64, "filename": f"{base[:80]}.xlsx"}

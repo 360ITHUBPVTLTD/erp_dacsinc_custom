@@ -2449,3 +2449,41 @@ Together these cut the three heavy calls from ~5–6 s to ~1.4 s each on the cur
 indexes matter most under the growth and concurrency that a single warm timing doesn't show. The two
 heavy calls on a tracker refresh (`get_sales_tracker` + `get_summary`) are deliberately **not** merged
 or cross-request cached — that would risk showing stale counts — so keeping each call cheap is the lever.
+
+## Export to Excel (every table, all matching rows)
+
+Every data table on the dashboard — every tab and every sub-tab — carries an **Export** button at
+the right end of its card head, placed by `inject_export_buttons()`. The button is role-gated:
+it only appears when `get_order_flow_permissions().can_export` is true, which is
+`order_flow_permissions.can_export()` — Admin Settings › **Dashboard Export to Excel — Allowed
+Roles** (`of_export_roles`). That field empty means **Admins only** (a deliberately conservative
+default for a button that pulls a whole table to a file); Administrator and Admin always have it.
+
+The export is **what the table shows, in full** — not just the visible page:
+
+- Pressing Export re-fetches the active tab with the list's `page_size` blown open (100000), so
+  every matching row paints. All tabs return the complete set this way (`_paged_query` has no cap);
+  the Sales Tracker is bounded by its existing, surfaced `_TRACKER_ROW_CEILING` (5000), the same cap
+  the on-screen view already respects.
+- It then scrapes the freshly painted, fully-filtered table (`of_scrape_table`) rather than running a
+  parallel server-side exporter, so the file can never drift from the eleven tabs' displays. Scraping
+  routes through the one paint chokepoint (`paint_keeping_view`), which re-applies the client-only
+  "Only Bulk" filter; server-side filters (days / scope / search / category / docstatus / the
+  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search is
+  re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
+  file matches the filtered view — but every matching *row* is included (the page size is blown open
+  first), not just the visible page.
+- **Cells export in full, not truncated to the on-screen "+N more".** A collapsed link column keeps
+  its overflow in a hidden `.of-links-extra` div, which `of_cell_text` still reads (via `textContent`,
+  which ignores `display:none`), so the whole list lands in the file; only the "+N more" / "Show less"
+  toggle labels (`.of-links-toggle`, `.of-stage-more`) are stripped as control chrome. Separate
+  expansion **rows** (item-breakdown sub-tables behind a row's expander) stay out of the export — they
+  are a nested structure, not the row's own columns, and flattening them would garble the sheet.
+- The rows are POSTed to `order_flow_api.export_table_to_excel`, which **re-checks `can_export()`**
+  (so a forged client that never saw the button still can't export), builds the `.xlsx` with
+  `make_xlsx`, and returns it base64 for a browser download. The table then snaps back to its normal
+  page.
+
+Values export as the displayed text (₹-formatted, "Sent X · Received Y", etc.), faithful to the
+display but with each cell's full list rather than its collapsed form. The button is injected
+post-paint and touches no `of_card` call site, so no table's own rendering is disturbed.

@@ -685,6 +685,17 @@ frappe.ui.form.on('Purchase Order', {
                         }).addClass('btn-primary');
                     }
 
+                    // Send extra raw material to the jobber (e.g. for damage) before receiving FG.
+                    // Admin and Production Manager only (also enforced server-side in send_extra_rm).
+                    if (is_sub && sco_exists && items_pending) {
+                        const _xrmRoles = ['Administrator', 'System Manager', 'Super Admin', 'Admin', 'Production Manager'];
+                        if ((frappe.user_roles || []).some(r => _xrmRoles.includes(r))) {
+                            frm.add_custom_button(__('Send Extra RM'), function () {
+                                show_send_extra_rm_dialog(frm);
+                            });
+                        }
+                    }
+
                     if (is_sub) {
                         if (sco_exists) {
                             frm.add_custom_button(__('Print SCO'), () => {
@@ -1059,10 +1070,18 @@ function show_po_full_piece_dashboard(frm) {
                     callback: (res) => {
                         if (!res.message || !res.message.items) return;
 
-                        let receipt_table_html = `<table class="table table-sm table-bordered"><thead><tr class="bg-light"><th>Item</th><th class="text-right">Sent</th><th class="text-right">At Jobber</th><th width="120">Receiving Now</th></tr></thead><tbody>`;
+                        // Full Piece jobbers may return a few extra — "Receiving Now" can go above the balance
+                        // up to ordered × (1 + Admin Settings 'Full Piece Embroidery Receive Allowance %').
+                        const fp_allow_pct = flt(res.message.embroidery_receive_allowance_percent || 0, 2);
+                        const fp_mult = 1 + fp_allow_pct / 100;
+                        const fp_hint = fp_allow_pct > 0
+                            ? `<div style="margin-bottom:6px;font-size:12px;color:#6c757d;">Full Piece allowance: you may receive up to <b>${fp_allow_pct}%</b> over what was sent.</div>`
+                            : '';
+                        let receipt_table_html = `${fp_hint}<table class="table table-sm table-bordered"><thead><tr class="bg-light"><th>Item</th><th class="text-right">Sent</th><th class="text-right">At Jobber</th><th width="120">Receiving Now</th></tr></thead><tbody>`;
                         res.message.items.forEach(i => {
                             let ordered_qty = flt(i.ordered_qty, 2);
                             let balance = flt(ordered_qty - flt(i.received_qty || 0, 2), 2);
+                            let max_bal = flt(Math.max(0, ordered_qty * fp_mult - flt(i.received_qty || 0, 2)), 2);
                             receipt_table_html += `
                                 <tr data-row-name="${i.name}">
                                     <td>${i.item_code}</td>
@@ -1070,8 +1089,8 @@ function show_po_full_piece_dashboard(frm) {
                                     <td class="text-right font-weight-bold">${balance}</td>
                                     <td>
                                         <input type="number" class="form-control text-right receive-qty-input"
-                                               value="${balance}" min="0" max="${balance}" data-max="${balance}"
-                                               ${balance <= 0 ? 'disabled' : ''}>
+                                               value="${balance}" min="0" max="${max_bal}" data-max="${max_bal}"
+                                               ${max_bal <= 0 ? 'disabled' : ''}>
                                     </td>
                                 </tr>`;
                         });
@@ -1387,7 +1406,7 @@ function show_panel_process_dashboard(frm) {
                             // Panel jobbers may return a few extra panels — the Rx Qty can go above the
                             // balance up to ordered × (1 + Admin Settings 'Panel Embroidery Receive Allowance %').
                             // Default qty stays the balance; get_ewo_details returns the current allowance.
-                            const allow_pct = flt(res.message.panel_receive_allowance_percent || 0, 2);
+                            const allow_pct = flt(res.message.embroidery_receive_allowance_percent || 0, 2);
                             const mult = 1 + allow_pct / 100;
                             const hint = allow_pct > 0
                                 ? `<div style="margin-bottom:6px;font-size:12px;color:#6c757d;">Panel allowance: you may receive up to <b>${allow_pct}%</b> over what was sent.</div>`
@@ -2614,6 +2633,7 @@ async function show_stock_check_dialog(frm, materials, linked_subcontracting_doc
                     <th>${__('Raw Material for 1 piece')}</th>
                 </tr></thead>
                 <tbody>${rows}</tbody>
+                ${groups.length ? `<tfoot><tr style="font-weight:700; background:#f5f7fa;"><td colspan="2" class="text-right">${__('Total')} · ${groups.length}</td><td class="text-right">${flt(groups.reduce((s, g) => s + flt(g.fg_qty, 3), 0), 3)}</td><td colspan="2"></td></tr></tfoot>` : ''}
             </table>`;
     };
 
@@ -3235,7 +3255,8 @@ function render_linked_docs_html(frm, docs) {
 
             let tableRows = "";
             rowsData.forEach(doc => {
-                let badge = (doc.custom_extra_fg_collect_from_jobbers || doc.is_extra) ? `<span class="badge-extra">Extra</span>` : "";
+                let badge = doc.is_extra_rm ? `<span class="badge-extra">Extra RM</span>`
+                    : (doc.custom_extra_fg_collect_from_jobbers || doc.is_extra) ? `<span class="badge-extra">Extra</span>` : "";
                 const docTypeSlug = frappe.router.slug(conf.doctype);
                 // Embroidery Work Orders are internal — number only, no link.
                 let col1 = (conf.doctype === "Embroidery Work Order"
@@ -3647,15 +3668,33 @@ function render_smart_po_dialog(frm, raw_data) {
             </tr>`;
         });
 
-        html += `</tbody></table></div>`;
+        html += `</tbody><tfoot><tr style="font-weight:700;background:#f8fafc;">
+            <td></td>
+            <td colspan="3" class="text-right">${__('Total selected')} · <span id="po-planner-cnt">0</span> ${__('items')}</td>
+            <td class="text-right"><span id="po-planner-qty">0</span></td>
+        </tr></tfoot></table></div>`;
         d.get_field('table_html').$wrapper.html(html);
+
+        const update_planner_total = () => {
+            let cnt = 0, tot = 0;
+            d.$wrapper.find('.row-chk:checked:not(:disabled)').each(function () {
+                cnt += 1;
+                const k = $(this).data('key');
+                tot += flt(d.$wrapper.find(`.row-qty[data-key="${k}"]`).val());
+            });
+            d.$wrapper.find('#po-planner-cnt').text(cnt);
+            d.$wrapper.find('#po-planner-qty').text(flt(tot, 2));
+        };
 
         // Bind Row Handlers
         d.$wrapper.find('.row-chk').on('change', function () {
             let k = $(this).data('key');
             if (this.checked) d.selected_keys.add(k); else d.selected_keys.delete(k);
             $(this).closest('tr').toggleClass('row-selected', this.checked);
+            update_planner_total();
         });
+        d.$wrapper.find('.row-qty').on('input change', update_planner_total);
+        update_planner_total();
 
         d.$wrapper.find('#master-chk').on('change', function () {
             let active = this.checked;
@@ -3778,6 +3817,83 @@ frappe.ui.form.on('Purchase Order Item', {
 // comparing the wrong thing. Visibility is also role-gated server-side (see
 // can_see_po_price_check) — the endpoint returns nothing at all to a user
 // without the role, so the table cannot be reached by calling it directly.
+
+// "Send Extra RM" — a simple prompt to send extra raw material to the jobber for a
+// subcontracted PO's open SCO (one source + one jobber warehouse, both automatic). The
+// user types the extra qty per RM and a mandatory note; the server posts one
+// "Send to Subcontractor" transfer linked to the SCO + PO. See purchase_order.send_extra_rm.
+function show_send_extra_rm_dialog(frm) {
+    const esc = (v) => frappe.utils.escape_html(v == null ? '' : String(v));
+    const fmt = (n) => { const v = flt(n); return (Math.abs(v - Math.round(v)) < 0.0005) ? String(Math.round(v)) : v.toFixed(2); };
+    frappe.call({
+        method: 'erp_dacsinc_custom.purchase_order.get_extra_rm_context',
+        args: { purchase_order_name: frm.doc.name },
+        freeze: true,
+        callback: function (r) {
+            const ctx = r.message;
+            if (!ctx) return;
+            const rows = (ctx.items || []).map((it) => {
+                const maxe = flt(it.max_extra);
+                return `
+                <tr>
+                    <td>${esc(it.rm_item_code)}<div class="text-muted" style="font-size:11px;">${esc(it.item_name || '')}</div></td>
+                    <td class="text-right">${fmt(it.required_qty)}</td>
+                    <td class="text-right">${fmt(it.sent_qty)}</td>
+                    <td>${esc(it.stock_uom || '')}</td>
+                    <td class="text-right"><b>${fmt(maxe)}</b></td>
+                    <td style="width:110px;"><input type="number" class="form-control form-control-sm text-right xrm-qty" data-name="${esc(it.name)}" data-max="${maxe}" value="0" min="0" max="${maxe}" step="any" ${maxe > 0.0005 ? '' : 'disabled title="Nothing extra can be sent (limit reached)"'}></td>
+                </tr>`;
+            }).join('');
+            const html = `
+                <div class="text-muted" style="font-size:12px; margin-bottom:8px;">
+                    PO <b>${esc(ctx.po)}</b> &middot; SCO <b>${esc(ctx.sco)}</b> &middot; Jobber <b>${esc(ctx.supplier_name || ctx.supplier)}</b><br>
+                    From <b>${esc(ctx.source_warehouse)}</b> <i class="fa fa-long-arrow-right"></i> <b>${esc(ctx.jobber_warehouse)}</b>
+                    ${ctx.more_scos ? `<div style="color:var(--orange-600);">This PO has ${ctx.more_scos} more subcontracting order(s); this sends against <b>${esc(ctx.sco)}</b>.</div>` : ''}
+                </div>
+                <div style="overflow-x:auto;"><table class="table table-sm table-bordered" style="font-size:12px;">
+                    <thead><tr class="bg-light"><th>${__('Raw Material')}</th><th class="text-right">${__('Required')}</th><th class="text-right">${__('Already Sent')}</th><th>${__('UOM')}</th><th class="text-right">${__('Max Extra')}</th><th>${__('Extra Qty')}</th></tr></thead>
+                    <tbody>${rows || `<tr><td colspan="6" class="text-center text-muted">${__('No raw material on this Subcontracting Order.')}</td></tr>`}</tbody>
+                    <tfoot><tr style="font-weight:700;"><td colspan="5" class="text-right">${__('Total extra')}</td><td class="text-right cc-live-total" data-sum=".xrm-qty" data-dp="2">0</td></tr></tfoot>
+                </table></div>`;
+            const d = new frappe.ui.Dialog({
+                title: __('Send Extra Raw Material to Jobber'),
+                size: 'large',
+                fields: [
+                    { fieldtype: 'HTML', fieldname: 'tbl', options: html },
+                    { fieldtype: 'Small Text', fieldname: 'note', label: __('Note — reason (required)'), reqd: 1 },
+                ],
+                primary_action_label: __('Send Extra RM'),
+                primary_action: function (v) {
+                    const items = [];
+                    d.$wrapper.find('.xrm-qty').each(function () {
+                        const q = flt($(this).val());
+                        if (q > 0) items.push({ name: $(this).data('name'), qty: q });
+                    });
+                    if (!items.length) { frappe.msgprint(__('Enter an extra quantity for at least one raw material.')); return; }
+                    if (!v.note || !v.note.trim()) { frappe.msgprint(__('Please enter a Note (the reason).')); return; }
+                    d.get_primary_btn().attr('disabled', true);
+                    frappe.call({
+                        method: 'erp_dacsinc_custom.purchase_order.send_extra_rm',
+                        args: { purchase_order_name: frm.doc.name, items: JSON.stringify(items), note: v.note },
+                        freeze: true, freeze_message: __('Sending extra raw material…'),
+                        callback: function (res) {
+                            d.hide();
+                            frappe.show_alert({ message: __('Extra raw material sent: {0}', [(res.message || {}).ste]), indicator: 'green' });
+                            frm.reload_doc();
+                        },
+                    }).always(() => d.get_primary_btn().attr('disabled', false));
+                },
+            });
+            // Can't type more than each row's Max Extra.
+            d.$wrapper.on('input', '.xrm-qty', function () {
+                const mx = parseFloat($(this).data('max'));
+                if (!isNaN(mx) && (parseFloat($(this).val()) || 0) > mx) $(this).val(mx);
+            });
+            d.show();
+        },
+    });
+}
+window.show_send_extra_rm_dialog = show_send_extra_rm_dialog;
 
 function po_price_check_refresh(frm) {
     const wrapper = frm.fields_dict.custom_price_check_html
@@ -4079,4 +4195,64 @@ frappe.ui.form.on('Purchase Order', {
 frappe.ui.form.on('Purchase Order Item', {
     qty(frm) { clearTimeout(frm._mr_over_t); frm._mr_over_t = setTimeout(() => po_check_mr_limits(frm), 700); },
     items_remove(frm) { clearTimeout(frm._mr_over_t); frm._mr_over_t = setTimeout(() => po_check_mr_limits(frm), 700); },
+});
+
+// Pre-submit RM shortage check for Subcontract POs.
+// If Admin Settings allows a small shortfall (max_rm_shortage_on_submit %),
+// show a confirmation dialog instead of letting the server throw.
+frappe.ui.form.on('Purchase Order', {
+    before_submit(frm) {
+        if (!frm.doc.is_subcontracted) return;
+
+        // Second pass after user confirmed → let through
+        if (frm._rm_shortage_confirmed) {
+            frm._rm_shortage_confirmed = false;
+            return;
+        }
+
+        return frappe.xcall(
+            'erp_dacsinc_custom.purchase_order.get_po_submit_rm_shortfall',
+            { purchase_order_name: frm.doc.name }
+        ).then(data => {
+            if (!data.short_lines || !data.short_lines.length) return; // All RM available → proceed
+
+            frappe.validated = false; // Block current submit cycle
+
+            if (!data.can_submit_with_confirm) {
+                // Some lines exceed the tolerance — surface the error (server guard also blocks)
+                let msg = `<p>${__('Raw material shortfall exceeds the {0}% allowed tolerance:', [data.max_pct])}</p><ul>`;
+                data.short_lines.filter(l => !l.within_tolerance).forEach(l => {
+                    msg += `<li><b>${frappe.utils.escape_html(l.item_code)}</b>: needs ${l.required} ${l.uom}, can send ${l.can_send} (${l.shortfall_pct}% short)</li>`;
+                });
+                msg += `</ul><p>${__('Reduce or remove rows, or Request RM (Material Request) for their orders first.')}</p>`;
+                frappe.msgprint({ title: __('Raw Material Not Available'), message: msg, indicator: 'red' });
+                return;
+            }
+
+            // All shortfalls within tolerance → ask for confirmation
+            let msg = `<p>${__('Some raw materials have a small shortfall but are within the {0}% tolerance set in Admin Settings. The PO can still be submitted.', [data.max_pct])}</p>`;
+            msg += `<table class='table table-bordered table-sm' style='margin-top:8px;'>
+                <thead><tr class='small'>
+                    <th>${__('Item')}</th><th>${__('Required')}</th>
+                    <th>${__('Available')}</th><th>${__('Short by')}</th><th>${__('Short %')}</th>
+                </tr></thead><tbody>`;
+            data.short_lines.forEach(l => {
+                msg += `<tr>
+                    <td>${frappe.utils.escape_html(l.item_code)}</td>
+                    <td>${l.required} ${l.uom}</td>
+                    <td>${l.can_send} ${l.uom}</td>
+                    <td class='text-warning'>${l.shortfall_qty} ${l.uom}</td>
+                    <td class='text-warning'>${l.shortfall_pct}%</td>
+                </tr>`;
+            });
+            msg += `</tbody></table><p class='text-muted' style='font-size:12px;'>${__('Confirm to submit with this small shortfall. You can send the missing material later via "Send Extra RM".')}</p>`;
+
+            frappe.confirm(msg, () => {
+                frm._rm_shortage_confirmed = true;
+                frm.savesubmit();
+            });
+        }).catch(() => {
+            // Network/server error — let submit proceed; server guard will catch real issues
+        });
+    },
 });

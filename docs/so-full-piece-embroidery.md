@@ -35,18 +35,21 @@ on the Sales Tracker's or Job Work tab's Embroidery - FP subtab.
 
 Only Full Piece is sent from a Sales Order. Panel work stays on the PO side.
 
-## Panel receiving allows a configurable over-receipt
+## Embroidery receiving allows a configurable over-receipt (Panel and Full Piece)
 
-Full Piece receiving is exact (`create_full_piece_receipt` — received may not exceed sent). **Panel**
-receiving is different: a panel jobber often returns a few extra panels, so the **Received from Panel
-Jobber** dialog (Embroidery - Panel subtab → `purchase_order.receive_panel_items`) lets you receive up
-to `sent × (1 + allowance%)`. The allowance is **Admin Settings › "Panel Embroidery Receive Allowance
-(%)"** (`panel_receive_allowance_percent`, default 30; 0 = exact). The dialog shows the allowance and
-caps the input at the extended balance; the server enforces the same cap and records in the work
-order's notes whenever a line is received over what was sent. This is **Panel only** — Full Piece and
-Stock Transfer receiving are unchanged. (Note: the work order auto-advances to "Received from Panel
-Jobber" once every line reaches 100%, so the extra panels must be received in the same receipt, before
-the full balance is accepted.)
+An embroidery jobber often returns a few extra pieces, so both **Panel** and **Full Piece** receiving
+let you receive up to `sent × (1 + allowance%)`, governed by one shared Admin Settings field —
+**"Embroidery Receive Allowance (%)"** (`embroidery_receive_allowance_percent`, default 30; 0 = exact):
+
+- **Panel** — *Received from Panel Jobber* dialog (Embroidery - Panel subtab → `receive_panel_items`).
+- **Full Piece** — *Receive Back from Embroidery Jobber* dialog (Full Piece dashboard →
+  `create_full_piece_receipt`).
+
+Both read the one setting via `get_ewo_details`. Each dialog shows its allowance and caps the input at the extended balance; the server enforces the
+same cap and records in the work order's notes whenever a line is received over what was sent, and the
+progress shows the extra as `(+N extra)`. **Stock Transfer** receiving stays exact. (Note: a work order
+auto-advances to its "Received …" stage once every line reaches 100%, so extras must be received in the
+same receipt, before the full balance is accepted.)
 
 ## No stock moves — so the widget holds it back
 
