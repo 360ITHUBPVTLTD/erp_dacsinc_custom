@@ -1384,11 +1384,20 @@ function show_panel_process_dashboard(frm) {
                     frappe.call({
                         method: "erp_dacsinc_custom.purchase_order.get_ewo_details", args: { name: name },
                         callback: (res) => {
-                            let tbl = `<table class="table table-bordered table-sm" style="font-size:12px;"><thead><tr class="bg-light"><th>Item</th><th class="text-right">Sent</th><th class="text-right">Bal</th><th width="100">Rx Qty</th></tr></thead><tbody>`;
+                            // Panel jobbers may return a few extra panels — the Rx Qty can go above the
+                            // balance up to ordered × (1 + Admin Settings 'Panel Embroidery Receive Allowance %').
+                            // Default qty stays the balance; get_ewo_details returns the current allowance.
+                            const allow_pct = flt(res.message.panel_receive_allowance_percent || 0, 2);
+                            const mult = 1 + allow_pct / 100;
+                            const hint = allow_pct > 0
+                                ? `<div style="margin-bottom:6px;font-size:12px;color:#6c757d;">Panel allowance: you may receive up to <b>${allow_pct}%</b> over what was sent.</div>`
+                                : '';
+                            let tbl = `${hint}<table class="table table-bordered table-sm" style="font-size:12px;"><thead><tr class="bg-light"><th>Item</th><th class="text-right">Sent</th><th class="text-right">Bal</th><th width="100">Rx Qty</th></tr></thead><tbody>`;
                             res.message.items.forEach(i => {
                                 let ordered_qty = flt(i.ordered_qty, 2);
                                 let bal = flt(ordered_qty - flt(i.received_qty || 0, 2), 2);
-                                tbl += `<tr data-row="${i.name}"><td>${i.item_code}</td><td class="text-right">${ordered_qty}</td><td class="text-right">${bal}</td><td><input type="number" class="form-control form-control-sm i-q text-right" value="${bal}" min="0" max="${bal}" data-max="${bal}" ${bal <= 0 ? 'disabled' : ''}></td></tr>`;
+                                let max_bal = flt(Math.max(0, ordered_qty * mult - flt(i.received_qty || 0, 2)), 2);
+                                tbl += `<tr data-row="${i.name}"><td>${i.item_code}</td><td class="text-right">${ordered_qty}</td><td class="text-right">${bal}</td><td><input type="number" class="form-control form-control-sm i-q text-right" value="${bal}" min="0" max="${max_bal}" data-max="${max_bal}" ${max_bal <= 0 ? 'disabled' : ''}></td></tr>`;
                             });
                             const _pz = res.message.items;
                             const _pzSent = flt(_pz.reduce((s, i) => s + flt(i.ordered_qty, 2), 0), 2);
@@ -1415,7 +1424,7 @@ function show_panel_process_dashboard(frm) {
                                         if (q > 0) dt.push({ name: $(this).data('row'), qty: q });
                                     });
                                     if (has_error) {
-                                        frappe.msgprint(__('Please fix the quantities in red — they exceed the balance available to receive.'));
+                                        frappe.msgprint(__('Please fix the quantities in red — they exceed what may be received (sent + allowance).'));
                                         return;
                                     }
                                     if (!dt.length) return;
@@ -3326,7 +3335,10 @@ function render_linked_docs_html(frm, docs) {
         items.forEach(i => {
             // Correct quantity display based on field existence
             let qtyStr = flt(i.qty ? i.qty : (i.stock_qty || 0), 2);
-            let qtyInfo = (i.received_qty != null) ? `Ord:${flt(i.ordered_qty, 2) || qtyStr}, Rec:${flt(i.received_qty, 2)}` : `Qty: ${qtyStr}`;
+            let _extra = flt(flt(i.received_qty, 2) - flt(i.ordered_qty, 2), 2);
+            let qtyInfo = (i.received_qty != null)
+                ? `Ord:${flt(i.ordered_qty, 2) || qtyStr}, Rec:${flt(i.received_qty, 2)}${_extra > 0.0005 ? ` <span style="color:#6f42c1;font-weight:700;">(+${_extra} extra)</span>` : ''}`
+                : `Qty: ${qtyStr}`;
             h += `<div class="item-row"><span>${i.item_code}</span><span class="item-row__qty">${qtyInfo}</span></div>`;
         });
         return h + '</div>';

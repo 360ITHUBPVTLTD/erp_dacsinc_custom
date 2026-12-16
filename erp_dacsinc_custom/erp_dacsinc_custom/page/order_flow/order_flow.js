@@ -4747,15 +4747,23 @@ class OrderFlow {
             args: { name: name }
         }).then(res => {
             const items = (res.message && res.message.items) || [];
-            let tbl = `<div class="of-scroll"><table class="table table-bordered table-sm" style="font-size:12px;">
+            // Panel jobbers may return a few extra panels — the receive qty can go above the balance up to
+            // ordered × (1 + Admin Settings 'Panel Embroidery Receive Allowance %'). Default qty stays the balance.
+            const allow_pct = flt_of((res.message || {}).panel_receive_allowance_percent) || 0;
+            const mult = 1 + allow_pct / 100;
+            const hint = allow_pct > 0
+                ? `<div style="margin-bottom:6px;font-size:12px;color:var(--text-muted);">${__('Panel allowance: you may receive up to {0}% over what was sent.', [of_round2(allow_pct)])}</div>`
+                : '';
+            let tbl = `${hint}<div class="of-scroll"><table class="table table-bordered table-sm" style="font-size:12px;">
                 <thead><tr class="bg-light"><th>${__('Item')}</th><th class="text-right">${__('Sent')}</th><th class="text-right">${__('Balance')}</th><th width="120">${__('Receive Qty')}</th></tr></thead><tbody>`;
             items.forEach(i => {
                 const bal = of_round2(flt_of(i.ordered_qty) - flt_of(i.received_qty));
+                const max_bal = of_round2(Math.max(0, flt_of(i.ordered_qty) * mult - flt_of(i.received_qty)));
                 tbl += `<tr data-row="${i.name}">
                     <td>${of_esc(i.item_code)}</td>
                     <td class="text-right">${of_round2(i.ordered_qty)}</td>
                     <td class="text-right font-weight-bold">${bal}</td>
-                    <td><input type="number" class="form-control form-control-sm of-ewo-qty-in text-right" value="${bal}" min="0" max="${bal}" ${bal <= 0 ? 'disabled' : ''}></td>
+                    <td><input type="number" class="form-control form-control-sm of-ewo-qty-in text-right" value="${bal}" min="0" max="${max_bal}" ${max_bal <= 0 ? 'disabled' : ''}></td>
                 </tr>`;
             });
             tbl += `</tbody></table></div>`;
