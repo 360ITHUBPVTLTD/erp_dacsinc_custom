@@ -540,6 +540,25 @@ purpose Raw Material). Nothing to request → a plain "Nothing to request".
 must stay stable; `stage_label` is free text rendered as-is and safe to
 reword without touching any client-side logic.
 
+## ERPNext Close / Hold: Closed = Completed, On Hold = a label
+
+The standard **Close** and **Hold** on Sales Order / Purchase Order (Close on Purchase Receipt, Hold Invoice on
+Purchase Invoice) are used as they are — no extra counts or filters were built for them.
+
+- **Closed counts as Completed everywhere.** A Closed Sales Order gets the `completed` stage labelled **Closed**
+  (lock icon, no action, no secondary billing action, RM-ready / ready-to-ship indicators cleared), so every filter,
+  count and the Pending DN/SI "All" scope treat it as done; the "Open" scope SQL already leaves Closed out. PO table
+  filters Not / Partly received / billed leave a Closed PO out; the receipt filter "Completed" includes Closed.
+- **On Hold is shown, not acted on.** A held Sales Order gets stage `on_hold` (amber **On Hold**, no action, no
+  secondary action, indicators cleared) and is not counted as an open order or in any stage count; it stays in the
+  lists (ERPNext refuses to deliver / bill a held order anyway). `of_doc_status` paints "On Hold" amber on every
+  document table (PO, receipts, SCO…).
+- **Held Purchase Invoice** (`on_hold`): Finance › Supplier / Jobber Payables shows an amber **On Hold** (until the
+  release date) under its status and no **Pay** button; it still counts in what is owed.
+- **Reports:** Order Fulfilment shows stage / on-time **On Hold** (not Overdue, not in the on-time %), Closed as
+  before; PO & Vendor Performance shows **⏸ On Hold** instead of Overdue; Inward Register has a **Closed** status
+  and its **Completed** filter includes Closed receipts.
+
 ## Who can edit a draft Sales Order in each workflow state
 
 The Sales Order Workflow (`order_flow_api.setup_sales_order_workflow`) makes a draft read-only for everyone except

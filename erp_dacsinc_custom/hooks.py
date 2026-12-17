@@ -133,6 +133,8 @@ doctype_js = {
 	"Supplier": ["public/js/party_summary.js", "public/js/party_overview.js"],
 	# "Outstanding" → Group Outstanding page (party_group.py)
 	"Customer Group": "public/js/party_group_form.js",
+	# "Purchase Detail" › View / Export Excel: the purchases behind the form's 3.1(d), 4 and 5 (gstr3b_purchase.py)
+	"GSTR 3B Report": "public/js/gstr3b_purchase_button.js",
 	"Supplier Group": "public/js/party_group_form.js",
 	# job work is received from the Sub PO ("Receive Finished Goods"), not from the SCO
 	"Subcontracting Order": ["public/js/subcontracting_order.js", "public/js/bulk_flag_form.js"]
