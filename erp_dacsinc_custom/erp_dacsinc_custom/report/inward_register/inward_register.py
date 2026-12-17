@@ -113,8 +113,9 @@ def _get_pr_rows(filters):
     conditions, params = _common_conditions_params(filters, "pr", skip_draft)
 
     if filters.get("status"):
-        conditions.append("pr.status = %(pr_status)s")
-        params["pr_status"] = filters.status
+        # Closed counts as Completed: the "Completed" filter takes both
+        conditions.append("pr.status IN %(pr_status)s")
+        params["pr_status"] = ("Completed", "Closed") if filters.status == "Completed" else (filters.status,)
 
     receipt_type = filters.get("receipt_type") or ""
     if receipt_type == "Job Work":
@@ -183,8 +184,9 @@ def _get_scr_rows(filters):
     conditions, params = _common_conditions_params(filters, "scr", skip_draft)
 
     if filters.get("status"):
-        conditions.append("scr.status = %(scr_status)s")
-        params["scr_status"] = filters.status
+        # Closed counts as Completed: the "Completed" filter takes both
+        conditions.append("scr.status IN %(scr_status)s")
+        params["scr_status"] = ("Completed", "Closed") if filters.status == "Completed" else (filters.status,)
 
     receipt_type = filters.get("receipt_type") or ""
     if receipt_type == "Material Inward":

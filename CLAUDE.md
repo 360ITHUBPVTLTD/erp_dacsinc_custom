@@ -86,6 +86,9 @@ previously-buggy edge cases — are documented in `docs/`:
   can't be delivered, moved, reconciled or cancelled away by anything else.
 - `docs/tds-report.md` — TDS Register: every TDS deducted (bill Deduct rows, Pay-prompt TDS, Journal Entries) and
   deposited, read from the TDS ledgers' GL; section per ledger, PAN / No PAN, by ledger / month (due 7th) / supplier.
+- `docs/gstr3b-purchase.md` — GSTR-3B Purchase Detail page (and View / Export Excel on the GSTR 3B Report form): the
+  whole GSTR-3B form (India Compliance's get_data in memory), purchases by supplier category × GST rate, debit notes,
+  every invoice / item, Check Before Filing, Not in GSTR-3B; each row ties out to the form.
 - `docs/reports.md` — Script Reports: a blank Select option is labelled `<Filter>: All` and must mean All in the
   Python; Finance Billing and Collections (Doc Type All, GST / due / place-of-supply columns, POS payment modes
   without the row-multiplying join); Expense Claim Summary statuses and filters.

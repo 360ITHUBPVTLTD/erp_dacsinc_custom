@@ -349,6 +349,11 @@ def get_data(filters):
             r.delay_days  = 0
             r.on_time     = "✓ Closed"
             r.on_time_key = "Closed"
+        elif r.status == "On Hold":
+            # paused by the user — not counted as Overdue
+            r.delay_days  = 0
+            r.on_time     = "⏸ On Hold"
+            r.on_time_key = "On Hold"
         elif sched and sched < today:
             r.delay_days  = date_diff(today, sched)
             r.on_time     = "⚠ Overdue"

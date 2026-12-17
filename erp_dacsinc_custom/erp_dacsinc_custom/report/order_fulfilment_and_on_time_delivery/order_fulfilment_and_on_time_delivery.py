@@ -253,6 +253,8 @@ def get_data(filters):
                 r.stage = "Closed (Partial Dispatch)"
             else:
                 r.stage = "Closed (No Dispatch)"
+        elif r.status == "On Hold":
+            r.stage = "On Hold"
         elif r.status == "Completed" or (pd >= 100 and pb >= 100):
             r.stage = "Delivered & Billed"
         elif pd >= 100:
@@ -283,6 +285,9 @@ def get_data(filters):
         if r.status == "Closed" and not is_delivered:
             r.delay_days = None
             r.on_time = "Closed"
+        elif r.status == "On Hold" and not is_delivered:
+            r.delay_days = None
+            r.on_time = "On Hold"
         elif is_delivered:
             if committed and dispatch:
                 diff = date_diff(dispatch, committed)

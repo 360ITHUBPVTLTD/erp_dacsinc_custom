@@ -37,7 +37,7 @@ frappe.query_reports["Inward Register"] = {
             fieldname: "status",
             label: __("Status"),
             fieldtype: "Select",
-            options: [{ value: "", label: __("Status: All") }, "Draft", "To Bill", "Completed", "Return Issued"],
+            options: [{ value: "", label: __("Status: All") }, "Draft", "To Bill", "Completed", "Closed", "Return Issued"],
         },
         {
             // Driven by clicking a KPI tile; also usable as a normal dropdown.
@@ -164,6 +164,7 @@ frappe.query_reports["Inward Register"] = {
                 "Draft":          ["#6b7280", "#f9fafb"],
                 "To Bill":        ["#f59e0b", "#fffbeb"],
                 "Completed":      ["#16a34a", "#f0fdf4"],
+                "Closed":         ["#16a34a", "#f0fdf4"],
                 "Return Issued":  ["#7c3aed", "#f5f3ff"],
                 "Cancelled":      ["#dc2626", "#fef2f2"],
             };

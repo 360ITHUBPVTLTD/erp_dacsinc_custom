@@ -4411,7 +4411,9 @@ class OrderFlow {
             // material is ready shows nothing here (its Create Subcontract PO button sits below);
             // anything else names its stage, so a waiting order never reads as done.
             const no_action_html = st.stage_key === 'completed'
-                ? `<span class="of-micro" style="color:var(--of-green);font-weight:600;"><i class="fa fa-check-circle"></i> Completed</span>`
+                ? `<span class="of-micro" style="color:var(--of-green);font-weight:600;"><i class="fa fa-${st.closed ? 'lock' : 'check-circle'}"></i> ${st.closed ? 'Closed' : 'Completed'}</span>`
+                : st.stage_key === 'on_hold'
+                ? `<span class="of-micro" style="color:var(--of-amber);font-weight:600;"><i class="fa fa-pause-circle"></i> On Hold</span>`
                 : (st.rm_ready_stage || o.rm_ready_for_sco)
                     ? ''
                     : `<span class="of-micro text-muted">${of_esc(st.stage_label || '')}</span>`;
@@ -6551,7 +6553,7 @@ class OrderFlow {
                 <td style="color:${out > 0 ? 'var(--of-red)' : 'var(--text-muted)'};font-weight:700;">${of_money(out, p.currency)}</td>
                 <td>${status_pill}${of_return_chips(p.returns, 'Purchase Invoice')}</td>
                 <td><div class="of-po-actions">
-                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
+                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 && !cint(p.on_hold) ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
                         <i class="fa fa-inr"></i> ${__('Pay')}</button>` : ''}
 <button class="of-btn of-print-copies-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}" data-is-return="${flt_of(p.is_return) ? 1 : 0}" data-docstatus="${p.docstatus}" title="${__('Print — choose Original / Duplicate / Triplicate / Quadruplicate')}"><i class="fa fa-print"></i></button>
                     <a class="of-btn" href="/app/purchase-invoice/${encodeURIComponent(p.name)}" target="_blank">
@@ -6583,7 +6585,7 @@ class OrderFlow {
                 <td style="color:${out > 0 ? 'var(--of-red)' : 'var(--text-muted)'};font-weight:700;">${of_money(out, p.currency)}</td>
                 <td>${status_pill}${of_return_chips(p.returns, 'Purchase Invoice')}</td>
                 <td><div class="of-po-actions">
-                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
+                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 && !cint(p.on_hold) ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
                         <i class="fa fa-inr"></i> ${__('Pay')}</button>` : ''}
 <button class="of-btn of-print-copies-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}" data-is-return="${flt_of(p.is_return) ? 1 : 0}" data-docstatus="${p.docstatus}" title="${__('Print — choose Original / Duplicate / Triplicate / Quadruplicate')}"><i class="fa fa-print"></i></button>
                     <a class="of-btn" href="/app/purchase-invoice/${encodeURIComponent(p.name)}" target="_blank">
@@ -8562,7 +8564,8 @@ function of_doc_status(status) {
     if (!status) return '<span class="of-val--zero">—</span>';
     const s = String(status).toLowerCase();
     let kind = 'draft';
-    if (/(completed|closed|paid|received|delivered)/.test(s)) kind = 'ready';
+    if (/on hold/.test(s)) kind = 'warn';
+    else if (/(completed|closed|paid|received|delivered)/.test(s)) kind = 'ready';
     else if (/(overdue|cancelled|return|stopped)/.test(s))    kind = 'blocked';
     else if (/(to deliver|to receive|to bill|partly|pending)/.test(s)) kind = 'wait';
     else if (/(submitted|open|in progress|ordered|transferred)/.test(s)) kind = 'dn';
@@ -8992,7 +8995,11 @@ const OF_INVOICE_STATUS_PILL = {
 };
 function of_invoice_status_html(d) {
     const st = d.status || (flt_of(d.outstanding_amount) <= 0 ? 'Paid' : 'Unpaid');
-    const pill = `<span class="of-pill of-pill--${OF_INVOICE_STATUS_PILL[st] || 'wait'}">${of_esc(__(st))}</span>`;
+    let pill = `<span class="of-pill of-pill--${OF_INVOICE_STATUS_PILL[st] || 'wait'}">${of_esc(__(st))}</span>`;
+    // Purchase Invoice › Hold Invoice: payment blocked until the release date (no Pay button on the row)
+    if (cint(d.on_hold) && d.docstatus == 1 && flt_of(d.outstanding_amount) > 0) {
+        pill += `<div style="margin-top:4px;"><span class="of-pill of-pill--warn"><i class="fa fa-pause-circle"></i> ${__('On Hold')}</span>${d.release_date ? `<div class="of-micro text-muted">${__('until')} ${of_date(d.release_date)}</div>` : ''}</div>`;
+    }
     const g = d.goods_status;
     if (!g) return pill;
     const tone = /^(Delivered|Received)$/.test(g) ? 'var(--of-green)' : (/^Partly/.test(g) ? 'var(--of-orange)' : 'var(--text-muted)');
