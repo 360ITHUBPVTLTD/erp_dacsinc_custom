@@ -1,86 +1,90 @@
-# Bulk Production Plan — make-to-stock production
+# Bulk / make-to-stock production (Bulk Orders)
 
-A **Bulk Production Plan** is a standalone, submittable document for producing items **into our own stock**
-(a school / bulk run). It is **not a Sales Order** — there is no customer, GST, address, Pick List, Delivery
-Note or Sales Invoice anywhere, and nothing shows in any sales list or report. It runs the production side
-only: Material Request → Purchase / Subcontract PO → receipt into a warehouse, with the produced goods held
-as stock (optionally reserved).
+A **bulk order** is a school / bulk run produced **into our own stock**. It **is a Sales Order** —
+flagged `custom_is_bulk_order` and placed against a **Bulk Production customer** — so it gets the full
+**Item Stock & Action Plan** widget (production actions, RM table, incoming / stock) for free. Its sales side
+(Pick List / Delivery Note / Sales Invoice) is blocked: it only ever produces into stock, and the produced
+goods are then moved with **Transfer Stock**.
 
-Doctype: `erp_dacsinc_custom/doctype/bulk_production_plan` (+ child `Bulk Production Plan Item`).
-Server: `erp_dacsinc_custom/bulk_production.py`. Spec / design history: `.scratch/bulk-production-plan/spec.md`.
+Server: `erp_dacsinc_custom/bulk_order.py`. Form flag: `public/js/bulk_flag_form.js`. Dashboard: Order Flow ›
+**Bulk Production** tab (`order_flow.js`). Design history: `.scratch/bulk-production-plan/spec.md`.
 
-## The grid
+Everything is gated on the bulk flag — an ordinary Sales Order behaves exactly as before.
 
-Add items + target quantities. On picking an item the form auto-fills its **default BOM** and shows its
-**free stock** and **what's already on order** straight away (and again on *Refresh Stock & Availability*):
+## Fields (created on every migrate)
 
-- **In Stock** = free stock in the target warehouse = actual − ERPNext-reserved.
-- **On Order** = qty already coming in = ordered (POs / Subcontract POs) + indented (Material Requests).
-- **Produce** (per row, with a plan-level default): **Full** = the whole Required qty; **Only Shortage** =
-  `Required − In Stock − On Order`. Editable.
-- **Route** follows the BOM: a **BOM item → Subcontract PO** (jobber); a **no-BOM item → buy** (MR → PO).
-  (No in-house manufacture / Work Orders.)
-- **Reserve** (per row, default on): hold the produced stock — see Reserve below.
+- **Customer › Bulk Production Customer** (`custom_is_bulk_production`, Check, after Customer Type). Only
+  Admin (Administrator / System Manager / Super Admin / Admin) or Production Manager may tick it
+  (`guard_bulk_customer_flag`, Customer validate). There can be several such customers. The internal
+  **"Bulk Production (Stock)"** customer is created on first use (`ensure_bulk_customer`, from
+  `get_bulk_meta` / `create_bulk_so`), never at migrate.
+- **Sales Order › Bulk / Make-to-Stock Order** (`custom_is_bulk_order`, read-only) — mirrored from the
+  customer's flag on every save (`set_bulk_flag`, before_validate). 0 for every ordinary order.
+- **Sales Order › Bulk Produce Mode** (`custom_bulk_produce_mode`, hidden): **Full** = produce the whole
+  qty; **Only Shortfall** = produce only what is short of current stock. Set by `set_produce_mode`; the UI
+  locks the toggle once production has started.
 
-## Approval
+These are made by `bulk_order.setup` in **`after_migrate`**, not shipped as JSON. The Order Flow page reads
+`custom_is_bulk_order` on every load (`all_bulk_so_names`, and `_NOT_BULK_SO` in the tab queries), so a site
+without the field can't open the dashboard at all ("Unknown column … custom_is_bulk_order").
 
-The plan is **submittable**; approval = submit. Only a user in **Admin Settings › Bulk Production Approval**
-(a multi-user list) — or a System Manager / Administrator — may approve (`bulk_production.guard_approval`,
-`before_submit`). Production can only be raised **after** approval. The form's **Approve Plan** button (and
-`approve_bulk_production_plan`) submits it; a non-approver sees a note instead. One step — no merchandiser
-stage, no GST / address check.
+## Approval — one step, "Bulk Approve"
 
-## Raising production + the Internal Bulk Production flag
+Bulk orders skip the merchandiser / final-approval route. The Sales Order Workflow carries a
+**Draft → Approved "Bulk Approve"** transition (condition `doc.custom_is_bulk_order == 1`, self-approval
+allowed), one row each for System Manager, Super Admin and the **Bulk Order Approver** bridge role. The
+normal **Draft → Submit for Merchandiser Approval** row carries `doc.custom_is_bulk_order != 1`, so a bulk
+order can't take the sales route; ordinary orders (0 / NULL) still match it.
 
-**Create Production (Request Materials)** on an approved plan (`create_production`) raises **Material
-Requests**:
+**Bulk Order Approver** is kept assigned to exactly the users in **Admin Settings › Bulk Production
+Approval** (`sync_approver_role`, on Admin Settings update and on migrate — users on a Role Profile are
+skipped, as with the Sales Order Final Approver sync). `approve_bulk_so` applies the transition.
 
-- buy rows → a Purchase MR for the item;
-- BOM rows → a Purchase MR for the BOM's **raw materials** (the "Request RM" step; the Subcontract PO to the
-  jobber follows once the RM is in stock).
+`ensure_bulk_workflow` **adds** these rows only when missing. It never rebuilds the workflow:
+`setup_sales_order_workflow(force=True)` empties and re-creates every state / transition, which would wipe
+rows added once by patches (e.g. the Approved-state edit roles from `sales_team_approved_state_edit` /
+`sales_team_approved_all_edit`). Don't call the forced rebuild from setup / migrate code.
 
-Every procurement document raised from a plan carries the **Internal Bulk Production** flag
-(`custom_internal_bulk_production` + a `custom_bulk_production_plan` link) — created on **Material Request,
-Purchase Order, Subcontracting Order, Purchase Receipt, Subcontracting Receipt** (`setup_fields`,
-after_migrate). The flag **follows the whole chain automatically** (`propagate_flag`, on each doc's
-validate): a PO inherits it from its source MR, an SCO from its PO, a receipt from its PO / SCO. It is a
-**standard filter** on those lists, so the purchase & production teams can see / filter which requests are
-internal bulk vs customer orders.
+## No sales documents
 
-## Tracking + stages + completion
+`guard_no_sales_docs_for_bulk` (validate on **Pick List, Delivery Note, Sales Invoice**) refuses any line
+raised against a bulk order — the server backstop for the buttons the form already hides. Bulk orders are
+also kept out of the Sales Tracker and the approval queues (`_NOT_BULK_SO` in `order_flow_api.py`).
 
-The plan form shows a **Production Status** panel (`get_plan_progress`): per item, how much of the Produce
-Qty is now in stock (received), what's pending, and a progress bar — plus the native **Connections** to its
-Material Requests / POs / Subcontracting Orders / Receipts.
+## Producing
 
-Status advances automatically on each flagged receipt (`maybe_complete_plan`, on Purchase / Subcontracting
-Receipt submit / cancel): **Approved → In Production** (first goods in) → **Completed** (every item's Produce
-Qty received). "Received" = finished goods taken into the target warehouse on the plan's own flagged
-receipts (`_plan_received`).
+From the order's Item Plan (or the Bulk Production list):
 
-## Reserve / hold / release
+- **BOM items** are produced via Subcontract PO; the toolbar's **Raw Material MR · N** — `make_all_rm_mr` —
+  raises one Material Request for the short RM of every BOM item, aggregated per raw material (per item:
+  **Request Raw Material**).
+- **Non-BOM items** are bought: `make_item_mr` raises an MR for the remaining produce qty.
+- `get_bulk_order_plan` is the one data source for both the order form's widget and the dashboard;
+  `get_item_rm` / `get_item_stock` / `get_item_availability` feed the row expanders and the create prompt.
 
-Reserve holds produced stock so **no customer order or POS can take it**. It works by moving the stock to a
-separate **Bulk Reserved** warehouse (created by `ensure_reserved_warehouse`, with the target warehouse's
-inventory account) that POS and customer orders don't draw from — a genuine hold.
+Every document that belongs to a bulk order (MR, PO, PR, PI, SCO, DN, SI and the SO itself) shows a
+**BULK PRODUCTION** indicator and banner (`bulk_flag_form.js` → `doc_is_bulk`).
 
-- **Reserve Produced Stock** (`reserve_stock`): moves each reserve row's free stock from the target
-  warehouse to Bulk Reserved, up to its Produce Qty. Clamped to what is actually free and still unreserved.
-- **Release All Reserved** (`release_stock`): moves it back (all, one item, or a part). Clamped to what is
-  actually held. Cancelling the plan releases everything first (`release_all_on_cancel`).
-- `reserved_qty` on each row tracks how much is currently held.
-- **No reserve** = the produced stock simply stays in the target warehouse as **normal free stock** that any
-  order / POS can use. (Reserve is the switch that stops that.)
+## Completion and transfer
+
+- **Auto-close**: on every Purchase / Subcontracting Receipt submit, `maybe_autoclose` closes each open bulk
+  order that is now fully produced; on receipt cancel, `reopen_on_cancel` re-opens one that no longer is.
+  Ordinary receipts match no bulk order and touch nothing.
+- **Transfer Stock** (`transfer_stock`): a Material Transfer moving produced stock out of the order's
+  warehouse (default VV Puram - IND), each line clamped to the order's remaining required qty and to the free
+  stock on hand. `get_transfers` / `get_transfer_status` show the history.
 
 ## The dashboard
 
-Order Flow has a **Bulk Production** tab (next to Sales Tracker): every plan with its status, items, to-produce
-/ received / reserved quantities and overall progress, plus **New Bulk Production Plan**
-(`get_bulk_production_plans`). The flagged MR / PO / SCO still appear in the **Purchase & Job Work** tabs and
-their lists, marked with the flag.
+Order Flow › **Bulk Production** tab (`get_bulk_orders`): every flagged Sales Order with its stage, produced
+qty and item summary; **New Bulk Production Order** (`create_bulk_so`, items + optional BOM, produce-into warehouse,
+Bulk Production customer). Rows in the Purchase / Job Work tabs that belong to a bulk order are flagged
+using `all_bulk_so_names`.
 
 ## Deploy
 
-Pull + **migrate** + **build** + restart. The migrate creates the doctype + the Admin Settings field;
-after_migrate creates the flag fields and the Bulk Reserved warehouse (idempotent). Then add the approvers in
-**Admin Settings › Bulk Production Approval**. Add-only — no existing Sales Order / sales flow changes.
+Pull + **migrate** + **build** + restart. Migrate runs `bulk_order.setup` (fields, approver role, Bulk
+Approve rows, approver sync) — idempotent and add-only. Then add the approvers in **Admin Settings › Bulk
+Production Approval**, and tick **Bulk Production Customer** on the customers to produce for (or let the
+internal one be created on first use). The old standalone *Bulk Production Plan* doctype is gone
+(`patches/remove_bulk_production_plan.py`).
