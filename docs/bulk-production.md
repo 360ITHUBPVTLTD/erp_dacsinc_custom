@@ -63,7 +63,11 @@ From the order's Item Plan (or the Bulk Production list):
   `get_item_rm` / `get_item_stock` / `get_item_availability` feed the row expanders and the create prompt.
 
 Every document that belongs to a bulk order (MR, PO, PR, PI, SCO, DN, SI and the SO itself) shows a
-**BULK PRODUCTION** indicator and banner (`bulk_flag_form.js` → `doc_is_bulk`).
+**BULK PRODUCTION** indicator and banner (`bulk_flag_form.js` → `doc_is_bulk`). Each document is traced
+back to its Sales Order through fields ERPNext really has. MR, PO, PR and SI lines carry `sales_order`; DN lines
+carry `against_sales_order`. Purchase Invoice lines have no `sales_order`, so a PI goes through its lines'
+Purchase Order / Purchase Receipt. An SCO goes through its `purchase_order`, and a Subcontracting Receipt goes
+through its lines' Purchase Order / SCO.
 
 ## Completion and transfer
 
