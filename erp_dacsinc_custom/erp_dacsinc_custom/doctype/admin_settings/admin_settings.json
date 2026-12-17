@@ -6,6 +6,8 @@
  "engine": "InnoDB",
  "field_order": [
   "general_tab",
+  "export_section",
+  "export_letter_head",
   "sending_mails_for_sales_order_creation_section",
   "email_account",
   "send_email",
@@ -965,6 +967,18 @@
    "label": "General"
   },
   {
+   "fieldname": "export_section",
+   "fieldtype": "Section Break",
+   "label": "Exports"
+  },
+  {
+   "description": "Put on top of every report / list / dashboard export: Excel files and report / list Print and PDF. Empty = the company's default letter head, else the site default.",
+   "fieldname": "export_letter_head",
+   "fieldtype": "Link",
+   "label": "Letter Head on Exports",
+   "options": "Letter Head"
+  },
+  {
    "fieldname": "purchase_tab",
    "fieldtype": "Tab Break",
    "label": "Purchase"
@@ -997,7 +1011,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-16 19:30:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",

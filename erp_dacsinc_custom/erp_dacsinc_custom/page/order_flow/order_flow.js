@@ -7089,6 +7089,8 @@ class OrderFlow {
                     </div>
                 `
             },
+            // Rate vs last bill + "Compare rates" (workflow.js dacs_rate_compare, filled after the dialog opens)
+            { fieldtype: 'HTML', fieldname: 'rate_cmp' },
             {
                 fieldtype: 'Section Break',
                 label: __('Customer Profile')
@@ -7302,6 +7304,7 @@ class OrderFlow {
 
         of_enable_new_address_customer_prefill(dialog, res.customer);
         dialog.show();
+        dacs_rate_compare(dialog.fields_dict.rate_cmp.$wrapper, so);
     }
 
     uniform_html(data) {

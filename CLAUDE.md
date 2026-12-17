@@ -53,7 +53,11 @@ previously-buggy edge cases — are documented in `docs/`:
 - `docs/charges.md` — freight / packing / insurance as item lines at the goods' GST rate: the charge items
   (patch), "Add charges" on sales and purchase drafts, why not tax-template rows.
 - `docs/item-rate-history.md` — Previously Supplied Rate under the items of SO / SI / DN / PO: last 3 billed
-  rates per item for the customer / supplier, full date-wise history on click.
+  rates per item for the customer / supplier, full date-wise history on click; "Rate vs last bill" + Compare rates
+  in the SO approval dialogs, Last bill column in Final Approve (Sales Invoice readers only).
+- `docs/export-letter-head.md` — the letter head (Admin Settings › Letter Head on Exports) on every report / list /
+  dashboard export: Excel (Frappe's export endpoints overridden, app workbooks), report Print / PDF, statement
+  PDFs; CSV and document prints untouched.
 - `docs/rate-read-only.md` — item Rate is read-only on Quotation / SO / SI / PO / PI; users change
   the Price List Rate and the discount.
 - `docs/overall-discount.md` — overall (Additional) discount on Quotation / SO / DN / SI /

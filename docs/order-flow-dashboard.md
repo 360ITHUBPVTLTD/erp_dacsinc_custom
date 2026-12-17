@@ -572,8 +572,12 @@ Approval, `WorkflowOverride.show_actions`) and on the **Order Flow page** (SO Ap
 `handle_final_approval`): `dacs_final_approve_dialog` in `public/js/workflow.js` (loaded on every desk page;
 `hooks.py` › `app_include_js` version bumped when it changes). It shows:
 
-- the order's lines — item, qty, **Price List Rate (editable)**, discount, Rate, Amount, **BOM → Subcontract PO** or
-  **Normal item** — with Net / Grand Total;
+- the order's lines — item, qty, **Price List Rate (editable**; a discount shows under it as "less N% discount"),
+  Rate, **Last bill**, Amount, **BOM → Subcontract PO** or **Normal item** — with Net / Grand Total. Above them
+  "**Rate vs last bill:** N ▼ below last · N ▲ above last …" with **Compare rates**; the Last bill column is the last
+  billed rate to this customer, its date, this line against it and **All dates** (the item's history) — both follow
+  the Price List Rates typed here, and both are left out for a user who can't read Sales Invoices
+  (docs/item-rate-history.md › "In the Sales Order approval dialogs");
 - the tick "I have checked which rows have a BOM (Subcontract PO) and which are normal items" (required);
 - the customer's details (`wf_customer_verify_fields`, the same fields as Verify Customer Details below) and the skip
   comment.
@@ -601,8 +605,8 @@ In-State (CGST + SGST) and Out-State (IGST): ₹400 → ₹3,000 / ₹2,600 → 
 own save. With a **bill discount on Grand Total** near the slab ERPNext's save checks the slab before and after the
 discount and shows that alert itself — on the form too; the line still ends on the right template and GST.
 
-Unchanged: Bulk Final Approve (BOM check below, then approve), Reject, and the merchandiser approval (Verify
-Customer Details).
+Bulk Final Approve (BOM check below, then approve) and Reject are separate and show no rate comparison; the
+merchandiser approval (Verify Customer Details, below) has the "Rate vs last bill" line but no lines table.
 
 ## Final approval: BOM rows vs normal rows
 
@@ -631,6 +635,10 @@ call the same server methods and must be kept in sync when either changes. Final
 approval of one order uses the one-step Final Approve dialog instead (above).
 
 Backed by `verify_customer_details(sales_order)` in `order_flow_api.py`.
+
+- Under the notice, both copies show "**Rate vs last bill:** … **Compare rates**" (`dacs_rate_compare`, filled
+  after the dialog opens; nothing for a user who can't read Sales Invoices — Merchandiser Users and the Operations
+  Manager don't see it). docs/item-rate-history.md › "In the Sales Order approval dialogs".
 
 - **Billing/Shipping Address** are real `Address` Link fields (not flat
   Data fields), scoped to this Sales Order only — picking or creating an
@@ -2481,8 +2489,9 @@ The export is **what the table shows, in full** — not just the visible page:
   are a nested structure, not the row's own columns, and flattening them would garble the sheet.
 - The rows are POSTed to `order_flow_api.export_table_to_excel`, which **re-checks `can_export()`**
   (so a forged client that never saw the button still can't export), builds the `.xlsx` with
-  `make_xlsx`, and returns it base64 for a browser download. The table then snaps back to its normal
-  page.
+  `make_xlsx` — the letter head on top, the table's name as title, the header row bold, columns fitted
+  (`export_letter_head.xlsx_letter_head`, docs/export-letter-head.md) — and returns it base64 for a
+  browser download. The table then snaps back to its normal page.
 
 Values export as the displayed text (₹-formatted, "Sent X · Received Y", etc.), faithful to the
 display but with each cell's full list rather than its collapsed form. The button is injected

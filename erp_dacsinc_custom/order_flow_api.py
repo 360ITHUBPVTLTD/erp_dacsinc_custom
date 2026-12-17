@@ -6932,14 +6932,18 @@ def export_table_to_excel(data, title=None, sheet_name=None):
             r = [r]
         clean.append([cstr(c)[:_EXPORT_MAX_CELL] for c in list(r)[:_EXPORT_MAX_COLS]])
 
-    from frappe.utils.xlsxutils import make_xlsx
+    from frappe.utils import xlsxutils
     import base64
 
     sheet = (cstr(sheet_name or title or "Export").strip() or "Export")[:31]
     # Excel forbids these in a sheet name; strip rather than error.
     for ch in "[]:*?/\\":
         sheet = sheet.replace(ch, " ")
-    xlsx = make_xlsx(clean, sheet.strip() or "Export")
+    # letter head on top, the scraped header row bold, columns fitted (docs/export-letter-head.md);
+    # xlsxutils.make_xlsx looked up inside the block, where the letter head hook is installed
+    from erp_dacsinc_custom.export_letter_head import xlsx_letter_head
+    with xlsx_letter_head(cstr(title or sheet_name or _("Order Flow"))):
+        xlsx = xlsxutils.make_xlsx(clean, sheet.strip() or "Export")
     b64 = base64.b64encode(xlsx.getvalue()).decode()
 
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", cstr(title or "order-flow-export")).strip("_") or "order-flow-export"

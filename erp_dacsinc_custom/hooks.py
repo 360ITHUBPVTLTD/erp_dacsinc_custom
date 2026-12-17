@@ -31,10 +31,16 @@ app_license = "mit"
 extend_bootinfo = [
     "erp_dacsinc_custom.custom_customer.extend_bootinfo",
     "erp_dacsinc_custom.si_return_approval.extend_bootinfo",
+    # letter head for report / list Print and PDF (export_letter_head.py)
+    "erp_dacsinc_custom.export_letter_head.extend_bootinfo",
 ]
 
 app_include_js = [
-    "/assets/erp_dacsinc_custom/js/workflow.js?v=1.0.8",
+    # SO workflow buttons, Verify Customer Details / Final Approve dialogs (+ rate vs last bill, dacs_rate_compare)
+    "/assets/erp_dacsinc_custom/js/workflow.js?v=1.1.1",
+    # Previously Supplied Rate under the items of SO / SI / DN / PO, and the rate vs last bill line of the SO
+    # approval dialogs (item_rate_history.js — loaded here, not as doctype_js, so every page has one versioned copy)
+    "/assets/erp_dacsinc_custom/js/item_rate_history.js?v=1.1.3",
     # New-Address prompt: default the Address Title to the party NAME (address_quick_entry.js)
     "/assets/erp_dacsinc_custom/js/address_quick_entry.js?v=1.0.1",
     # ↻ refresh icon next to each fetched field (address text …) to re-pull it from its source (address_refresh.js)
@@ -64,7 +70,9 @@ app_include_js = [
     "/assets/erp_dacsinc_custom/js/gstr1_b2cs_export.js?v=1.0.5",
     # SO / SI / DN / PO / PI / PR / PE: remove the standard Print icon + menu item until the doc is
     # submitted (custom Print buttons are gated at source) — print_submitted_only.js
-    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.0.0"
+    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.0.0",
+    # report / list Print and PDF: "With Letter head" ticked with the export letter head (export_letter_head.py)
+    "/assets/erp_dacsinc_custom/js/export_letter_head.js?v=1.0.0",
 ]
 
 app_include_css = [
@@ -104,16 +112,16 @@ doctype_js = {
 	# a typed Price List Rate is kept on Qty / UOM / Customer change; a new Price List re-prices all lines
 	# (keep_price_list_rate.js, also on Quotation and Sales Invoice)
 	# bulk_flag_form.js: "BULK PRODUCTION" flag on documents that belong to a bulk / make-to-stock order (bulk_order.py)
-	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/bulk_flag_form.js"],
 	"Item": "public/js/item.js",
-	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/bulk_flag_form.js"],
 	"Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/bulk_flag_form.js"],
 	"Material Request": ["public/js/so_qty_cap.js", "public/js/material_request.js", "public/js/pos_stock.js", "public/js/bulk_flag_form.js"],
 	# "Material Transfer Challan" quick-print button (Material Transfer DAC format) — stock_entry_print.js
 	"Stock Entry": ["public/js/pos_stock.js", "public/js/stock_entry_type_filter.js", "public/js/stock_entry_embroidery.js", "public/js/stock_entry_print.js"],
 	"BOM": "public/js/bom.js",
-	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
-	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/bulk_flag_form.js"],
+	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/bulk_flag_form.js"],
 	# the "Merchant Export - GST 0.1%" tick (merchant_export.py)
 	"Quotation": ["public/js/merchant_export.js", "public/js/keep_price_list_rate.js"],
 	# Purchase Return: Debit Note status + "Make Debit Note" (return_goods.py)
@@ -1027,6 +1035,9 @@ override_whitelisted_methods = {
     "frappe.core.page.permission_manager.permission_manager.update": "erp_dacsinc_custom.access_reverse.rpm_update",
     "frappe.core.page.permission_manager.permission_manager.remove": "erp_dacsinc_custom.access_reverse.rpm_remove",
     "frappe.core.page.permission_manager.permission_manager.reset": "erp_dacsinc_custom.access_reverse.rpm_reset",
+    # Excel from any report / list / Report Builder carries the letter head (export_letter_head.py)
+    "frappe.desk.query_report.export_query": "erp_dacsinc_custom.export_letter_head.query_report_export_query",
+    "frappe.desk.reportview.export_query": "erp_dacsinc_custom.export_letter_head.reportview_export_query",
 }
 
 

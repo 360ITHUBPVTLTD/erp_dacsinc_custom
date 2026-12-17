@@ -32,7 +32,9 @@ own, **"DAC Letter Header Sales Invoice"** (same box, accounts contact: Mob.No. 
 created by `patches/si_letter_head.py`, not default): Sales Invoice Multi Copy Master prints it as the page header on
 every invoice, old ones too, whatever the invoice's Letter Head field says (the quotation one when it's missing or
 disabled). Its text is edited in Letter Head itself. Format 4 opened straight from the Print menu still shows the
-invoice's own Letter Head field.
+invoice's own Letter Head field. Report / list / dashboard exports (Excel, report Print / PDF, statement of account)
+use one letter head of their own, Admin Settings › Letter Head on Exports ("DAC Letter Header") —
+docs/export-letter-head.md; document prints are not affected by it.
 
 ## Copies (Original / Duplicate / Triplicate / Quadruplicate)
 
