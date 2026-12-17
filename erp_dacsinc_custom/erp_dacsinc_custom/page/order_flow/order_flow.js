@@ -5188,9 +5188,13 @@ class OrderFlow {
     // gate the PO form itself uses for its own "Receive Finished Goods"
     // button), and if so add that real action here instead of leaving the
     // user to go find it on the PO.
+    // Panel rows only: the Full Piece list offers just "Receive from Jobber" (the embroidery return) —
+    // the Sub PO's finished goods are received from the PO / Job Work › Sub POs, and a second receive
+    // button on a Full Piece row was confusing (user, 17-12-2026). Full Piece rows carry no data-po
+    // (ewo_rows_html), so nothing is injected there.
     load_ewo_receive_actions(data) {
         data = data || {};
-        const ewos = [...((data.ewo_fp || {}).rows || []), ...((data.ewo_pn || {}).rows || [])];
+        const ewos = (data.ewo_pn || {}).rows || [];
         // Only POs that still exist — a deleted one has nothing to receive.
         const unique_pos = Array.from(new Set(ewos.filter(e => of_num(e.po_exists) !== 0).map(e => e.purchase_order).filter(Boolean)));
         unique_pos.forEach(po_name => {
@@ -5254,45 +5258,23 @@ class OrderFlow {
             args: { name: name }
         }).then(res => {
             const items = (res.message && res.message.items) || [];
-            // Panel jobbers may return a few extra panels — the receive qty can go above the balance up to
-            // ordered × (1 + Admin Settings 'Panel Embroidery Receive Allowance %'). Default qty stays the balance.
-            const allow_pct = flt_of((res.message || {}).embroidery_receive_allowance_percent) || 0;
-            const mult = 1 + allow_pct / 100;
-            const hint = allow_pct > 0
-                ? `<div style="margin-bottom:6px;font-size:12px;color:var(--text-muted);">${__('Panel allowance: you may receive up to {0}% over what was sent.', [of_round2(allow_pct)])}</div>`
-                : '';
-            let tbl = `${hint}<div class="of-scroll"><table class="table table-bordered table-sm" style="font-size:12px;">
-                <thead><tr class="bg-light"><th>${__('Item')}</th><th class="text-right">${__('Sent')}</th><th class="text-right">${__('Balance')}</th><th width="120">${__('Receive Qty')}</th></tr></thead><tbody>`;
-            items.forEach(i => {
-                const bal = of_round2(flt_of(i.ordered_qty) - flt_of(i.received_qty));
-                const max_bal = of_round2(Math.max(0, flt_of(i.ordered_qty) * mult - flt_of(i.received_qty)));
-                tbl += `<tr data-row="${i.name}">
-                    <td>${of_esc(i.item_code)}</td>
-                    <td class="text-right">${of_round2(i.ordered_qty)}</td>
-                    <td class="text-right font-weight-bold">${bal}</td>
-                    <td><input type="number" class="form-control form-control-sm of-ewo-qty-in text-right" value="${bal}" min="0" max="${max_bal}" ${max_bal <= 0 ? 'disabled' : ''}></td>
-                </tr>`;
-            });
-            tbl += `</tbody><tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
-                <td>${__('Total')} · ${items.length} ${items.length === 1 ? __('item') : __('items')}</td>
-                <td class="text-right">${of_round2(items.reduce((s, i) => s + flt_of(i.ordered_qty), 0))}</td>
-                <td class="text-right">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</td>
-                <td class="text-right"><span class="of-ewo-panel-rx-total">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</span></td>
-            </tr></tfoot></table></div>`;
+            // Panel jobbers may return a few extra panels — up to the Embroidery Receive Allowance (of_ewo_rx_*).
+            const allow_pct = flt_of((res.message || {}).embroidery_receive_allowance_percent);
 
             const d = new frappe.ui.Dialog({
-                title: __('Receive from Panel Jobber'),
+                title: __('Receive from Panel Jobber — {0}', [name]),
+                size: 'large',
                 fields: [
-                    { fieldtype: 'HTML', options: tbl },
+                    { fieldtype: 'HTML', options: of_ewo_rx_html(items, allow_pct) },
                     { label: __('Note'), fieldname: 'n', fieldtype: 'Small Text' }
                 ],
                 primary_action_label: __('Receive'),
                 primary_action: (v) => {
-                    const items_data = [];
-                    d.$wrapper.find('tbody tr').each(function () {
-                        const qty = parseFloat($(this).find('.of-ewo-qty-in').val()) || 0;
-                        if (qty > 0) items_data.push({ name: $(this).data('row'), qty: qty });
-                    });
+                    const { rows: items_data, bad } = of_ewo_rx_collect(d);
+                    if (bad) {
+                        frappe.msgprint(__('Please fix the quantities in red — more than can be received (sent + allowance).'));
+                        return;
+                    }
                     if (!items_data.length) {
                         frappe.msgprint(__('Enter a quantity greater than 0 for at least one item.'));
                         return;
@@ -5308,11 +5290,7 @@ class OrderFlow {
                     });
                 }
             });
-            d.$wrapper.on('input change', '.of-ewo-qty-in', () => {
-                let t = 0;
-                d.$wrapper.find('.of-ewo-qty-in').each(function () { t += flt_of($(this).val()); });
-                d.$wrapper.find('.of-ewo-panel-rx-total').text(of_round2(t));
-            });
+            of_ewo_rx_bind(d);
             d.show();
         });
     }
@@ -5350,45 +5328,19 @@ class OrderFlow {
             args: { name: ewo_name }
         }).then(res => {
             const items = (res.message && res.message.items) || [];
-            let tbl = `<div class="of-scroll"><table class="table table-sm table-bordered">
-                <thead><tr class="bg-light"><th>${__('Item')}</th><th class="text-right">${__('Sent')}</th><th class="text-right">${__('At Jobber')}</th><th width="120">${__('Receiving Now')}</th></tr></thead><tbody>`;
-            items.forEach(i => {
-                const bal = of_round2(flt_of(i.ordered_qty) - flt_of(i.received_qty));
-                tbl += `<tr data-row-name="${i.name}">
-                    <td>${of_esc(i.item_code)}</td>
-                    <td class="text-right">${of_round2(i.ordered_qty)}</td>
-                    <td class="text-right font-weight-bold">${bal}</td>
-                    <td><input type="number" class="form-control text-right of-ewo-fp-qty-in" value="${bal}" min="0" max="${bal}" data-max="${bal}" ${bal <= 0 ? 'disabled' : ''}></td>
-                </tr>`;
-            });
-            tbl += `</tbody><tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
-                <td>${__('Total')} · ${items.length} ${items.length === 1 ? __('item') : __('items')}</td>
-                <td class="text-right">${of_round2(items.reduce((s, i) => s + flt_of(i.ordered_qty), 0))}</td>
-                <td class="text-right">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</td>
-                <td class="text-right"><span class="of-ewo-fp-rx-total">${of_round2(items.reduce((s, i) => s + Math.max(0, flt_of(i.ordered_qty) - flt_of(i.received_qty)), 0))}</span></td>
-            </tr></tfoot></table></div>`;
+            // Full Piece jobbers may return a few extra — up to the Embroidery Receive Allowance (of_ewo_rx_*);
+            // the server (create_full_piece_receipt) enforces the same cap.
+            const allow_pct = flt_of((res.message || {}).embroidery_receive_allowance_percent);
 
             const d = new frappe.ui.Dialog({
                 title: __('Receive Back from Embroidery Jobber — {0}', [ewo_name]),
-                fields: [{ fieldtype: 'HTML', options: tbl }],
+                size: 'large',
+                fields: [{ fieldtype: 'HTML', options: of_ewo_rx_html(items, allow_pct) }],
                 primary_action_label: __('Receive Back'),
                 primary_action: () => {
-                    const items_to_receive = [];
-                    let has_error = false;
-                    d.$wrapper.find('tbody tr').each(function () {
-                        const $input = $(this).find('.of-ewo-fp-qty-in');
-                        const qty = parseFloat($input.val()) || 0;
-                        const max = parseFloat($input.data('max'));
-                        if (qty < 0 || qty > max) {
-                            has_error = true;
-                            $input.addClass('is-invalid');
-                        } else {
-                            $input.removeClass('is-invalid');
-                        }
-                        if (qty > 0) items_to_receive.push({ name: $(this).data('row-name'), qty: qty });
-                    });
-                    if (has_error) {
-                        frappe.msgprint(__('Please fix the quantities in red.'));
+                    const { rows: items_to_receive, bad } = of_ewo_rx_collect(d);
+                    if (bad) {
+                        frappe.msgprint(__('Please fix the quantities in red — more than can be received (sent + allowance).'));
                         return;
                     }
                     if (!items_to_receive.length) {
@@ -5406,11 +5358,7 @@ class OrderFlow {
                     });
                 }
             });
-            d.$wrapper.on('input change', '.of-ewo-fp-qty-in', () => {
-                let t = 0;
-                d.$wrapper.find('.of-ewo-fp-qty-in').each(function () { t += flt_of($(this).val()); });
-                d.$wrapper.find('.of-ewo-fp-rx-total').text(of_round2(t));
-            });
+            of_ewo_rx_bind(d);
             d.show();
         });
     }
@@ -5629,7 +5577,7 @@ class OrderFlow {
                 <td>${of_qty(e.received_qty, flt_of(e.received_qty) > 0 ? 'pos' : null)}</td>
                 <td>${of_qty(pending, pending > 0 ? 'warn' : null)}</td>
                 <td><span class="of-pill of-pill--planned">${of_esc(of_to_title_case(stage || e.status || ''))}</span></td>
-                <td class="of-ewo-action" data-po="${of_esc(view_only || of_num(e.po_exists) === 0 ? '' : (e.purchase_order || ''))}">
+                <td class="of-ewo-action" data-po="${of_esc(view_only || of_num(e.po_exists) === 0 || e.work_type === 'Full Piece Job Work' ? '' : (e.purchase_order || ''))}">
                     <div class="of-ewo-actions">
                         ${action_html}
                         <button class="of-btn of-ewo-print-btn" data-name="${of_esc(e.name)}"
@@ -8181,6 +8129,102 @@ function of_num(v) { return flt_of(v) || 0; }
 // gets rounded early, so it can never compound into a calculation error.
 function of_round2(v) {
     return Math.round((flt_of(v) + Number.EPSILON) * 100) / 100;
+}
+
+// ── Embroidery receive prompts (Panel + Full Piece) ──────────────────────────
+// One table for every "receive back from the embroidery jobber" prompt — Panel and Full Piece, here and on
+// the PO form (public/js/purchase_order.js keeps the same layout). The jobber may return a few extra: per
+// line, in total, up to sent × (1 + Admin Settings › Embroidery Receive Allowance %) — the same cap the
+// server enforces (purchase_order.receive_panel_items / create_full_piece_receipt). A whole-number line is
+// capped at whole pieces (30% of 3 is 0.9 → no extra piece).
+function of_ewo_rx_line(row, allow_pct) {
+    const sent = flt_of(row.ordered_qty);
+    const received = flt_of(row.received_qty);
+    const cap = sent * (1 + flt_of(allow_pct) / 100);
+    const allowed = Number.isInteger(sent) ? Math.floor(cap + 1e-6) : of_round2(cap);
+    return {
+        sent, received, allowed,
+        at_jobber: of_round2(Math.max(0, sent - received)),
+        can_receive: of_round2(Math.max(0, allowed - received)),
+    };
+}
+
+function of_ewo_rx_html(items, allow_pct) {
+    const pct = of_round2(allow_pct);
+    const lines = (items || []).map(i => Object.assign({ row: i }, of_ewo_rx_line(i, pct)));
+    const sum = (k) => of_round2(lines.reduce((s, l) => s + l[k], 0));
+    const note = pct > 0
+        ? __('Receive allowance <b>{0}%</b> (Admin Settings › Embroidery Receive Allowance): the jobber may return up to {0}% more than was sent. <b>Allowed</b> is the most a line can receive in total; <b>Can Receive</b> is what is still open.', [pct])
+        : __('No receive allowance (Admin Settings › Embroidery Receive Allowance is 0) — at most what was sent can be received.');
+    let html = `<div style="margin-bottom:8px;padding:8px 10px;border-radius:6px;background:var(--subtle-accent,#f4f5f7);font-size:12px;line-height:1.5;">${note}</div>
+        <div class="of-scroll"><table class="table table-sm table-bordered" style="font-size:12px;">
+        <thead><tr class="bg-light">
+            <th>${__('Item')}</th>
+            <th class="text-right">${__('Sent')}</th>
+            <th class="text-right">${pct > 0 ? __('Allowed (+{0}%)', [pct]) : __('Allowed')}</th>
+            <th class="text-right">${__('Received')}</th>
+            <th class="text-right">${__('At Jobber')}</th>
+            <th class="text-right">${__('Can Receive')}</th>
+            <th width="110">${__('Receiving Now')}</th>
+        </tr></thead><tbody>`;
+    lines.forEach(l => {
+        const now = Math.min(l.at_jobber, l.can_receive);
+        html += `<tr data-row="${of_esc(l.row.name)}">
+            <td>${of_esc(l.row.item_code)}</td>
+            <td class="text-right">${of_round2(l.sent)}</td>
+            <td class="text-right">${of_round2(l.allowed)}</td>
+            <td class="text-right">${of_round2(l.received)}</td>
+            <td class="text-right font-weight-bold">${l.at_jobber}</td>
+            <td class="text-right">${l.can_receive}</td>
+            <td><input type="number" class="form-control form-control-sm text-right of-ewo-rx-in" value="${now}" min="0" max="${l.can_receive}"
+                data-max="${l.can_receive}" data-sent="${l.sent}" data-received="${l.received}" ${l.can_receive <= 0 ? 'disabled' : ''}></td>
+        </tr>`;
+    });
+    html += `</tbody><tfoot><tr style="font-weight:700;background:var(--subtle-fg,#f5f7fa);">
+            <td>${__('Total')} · ${lines.length} ${lines.length === 1 ? __('item') : __('items')}</td>
+            <td class="text-right">${sum('sent')}</td>
+            <td class="text-right">${sum('allowed')}</td>
+            <td class="text-right">${sum('received')}</td>
+            <td class="text-right">${sum('at_jobber')}</td>
+            <td class="text-right">${sum('can_receive')}</td>
+            <td class="text-right"><span class="of-ewo-rx-total"></span></td>
+        </tr></tfoot></table></div>
+        <div class="of-ewo-rx-extra" style="font-size:12px;margin-top:4px;"></div>`;
+    return html;
+}
+
+// Live "Receiving Now" total, the "more than was sent" line, and red on any qty above Can Receive.
+function of_ewo_rx_bind(d) {
+    const refresh = () => {
+        let total = 0, extra = 0;
+        d.$wrapper.find('.of-ewo-rx-in').each(function () {
+            const $i = $(this);
+            const q = flt_of($i.val());
+            const sent = flt_of($i.attr('data-sent')), rcv = flt_of($i.attr('data-received'));
+            total += q;
+            extra += Math.max(0, rcv + q - sent) - Math.max(0, rcv - sent);
+            $i.toggleClass('is-invalid', q < 0 || q - flt_of($i.attr('data-max')) > 0.0005);
+        });
+        d.$wrapper.find('.of-ewo-rx-total').text(of_round2(total));
+        d.$wrapper.find('.of-ewo-rx-extra').html(extra > 0.0005
+            ? `<span style="color:var(--orange-600,#c2410c);font-weight:600;">${__('Receiving {0} more than was sent (within the allowance).', [of_round2(extra)])}</span>`
+            : '');
+    };
+    d.$wrapper.on('input change', '.of-ewo-rx-in', refresh);
+    refresh();
+}
+
+// {rows: [{name, qty}] for qty > 0, bad: true if any qty is negative or above its Can Receive}
+function of_ewo_rx_collect(d) {
+    const rows = [];
+    let bad = false;
+    d.$wrapper.find('.of-ewo-rx-in').each(function () {
+        const $i = $(this);
+        const q = flt_of($i.val());
+        if (q < 0 || q - flt_of($i.attr('data-max')) > 0.0005) bad = true;
+        if (q > 0) rows.push({ name: $i.closest('tr').attr('data-row'), qty: q });
+    });
+    return { rows, bad };
 }
 
 /**

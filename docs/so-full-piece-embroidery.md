@@ -38,18 +38,30 @@ Only Full Piece is sent from a Sales Order. Panel work stays on the PO side.
 ## Embroidery receiving allows a configurable over-receipt (Panel and Full Piece)
 
 An embroidery jobber often returns a few extra pieces, so both **Panel** and **Full Piece** receiving
-let you receive up to `sent × (1 + allowance%)`, governed by one shared Admin Settings field —
-**"Embroidery Receive Allowance (%)"** (`embroidery_receive_allowance_percent`, default 30; 0 = exact):
+let a line receive, in total, up to `sent × (1 + allowance%)`, governed by one shared Admin Settings field —
+**"Embroidery Receive Allowance (%)"** (`embroidery_receive_allowance_percent`, default 30; 0 = exact).
+The server enforces that cap (`receive_panel_items` for Panel, `create_full_piece_receipt` for Full Piece)
+and records in the work order's notes whenever a line is received over what was sent; the progress shows
+the extra as `(+N extra)`. **Stock Transfer** receiving stays exact.
 
-- **Panel** — *Received from Panel Jobber* dialog (Embroidery - Panel subtab → `receive_panel_items`).
-- **Full Piece** — *Receive Back from Embroidery Jobber* dialog (Full Piece dashboard →
-  `create_full_piece_receipt`).
+All four receive prompts use the same table:
 
-Both read the one setting via `get_ewo_details`. Each dialog shows its allowance and caps the input at the extended balance; the server enforces the
-same cap and records in the work order's notes whenever a line is received over what was sent, and the
-progress shows the extra as `(+N extra)`. **Stock Transfer** receiving stays exact. (Note: a work order
-auto-advances to its "Received …" stage once every line reaches 100%, so extras must be received in the
-same receipt, before the full balance is accepted.)
+- Order Flow › **Embroidery - Panel** → *Receive from Panel Jobber* and › **Embroidery - Full Piece** →
+  *Receive Back from Embroidery Jobber* (`order_flow.js`, `of_ewo_rx_html` / `of_ewo_rx_bind` /
+  `of_ewo_rx_collect`);
+- the PO form's Panel *Step 3: Receive from Panel Jobber* and Full Piece *Receive Back from Embroidery
+  Jobber* (`purchase_order.js`, `po_ewo_rx_html` / `po_ewo_rx_bind` — a copy, since the page script isn't
+  loaded on the form).
+
+A note on top states the allowance %. Columns: **Sent · Allowed (+X%)** (the most the line can receive in
+total) **· Received** (so far) **· At Jobber** (sent − received) **· Can Receive** (allowed − received)
+**· Receiving Now** (defaults to At Jobber, input capped at Can Receive, red above it). Totals for every
+column, and a live "Receiving N more than was sent" line when the entry goes over what was sent. A
+**whole-number line is capped at whole pieces** — `floor(sent × (1 + %))`, so 30% of 3 (0.9) allows no
+extra piece — which never exceeds the server's cap. All read the one setting via `get_ewo_details`.
+
+(Note: a work order auto-advances to its "Received …" stage once every line reaches 100%, so extras must be
+received in the same receipt, before the full balance is accepted.)
 
 ## No stock moves — so the widget holds it back
 

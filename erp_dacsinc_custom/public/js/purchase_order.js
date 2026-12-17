@@ -1070,38 +1070,14 @@ function show_po_full_piece_dashboard(frm) {
                     callback: (res) => {
                         if (!res.message || !res.message.items) return;
 
-                        // Full Piece jobbers may return a few extra — "Receiving Now" can go above the balance
-                        // up to ordered × (1 + Admin Settings 'Full Piece Embroidery Receive Allowance %').
+                        // Full Piece jobbers may return a few extra — up to the Embroidery Receive Allowance
+                        // (po_ewo_rx_html; the server's create_full_piece_receipt enforces the same cap).
                         const fp_allow_pct = flt(res.message.embroidery_receive_allowance_percent || 0, 2);
-                        const fp_mult = 1 + fp_allow_pct / 100;
-                        const fp_hint = fp_allow_pct > 0
-                            ? `<div style="margin-bottom:6px;font-size:12px;color:#6c757d;">Full Piece allowance: you may receive up to <b>${fp_allow_pct}%</b> over what was sent.</div>`
-                            : '';
-                        let receipt_table_html = `${fp_hint}<table class="table table-sm table-bordered"><thead><tr class="bg-light"><th>Item</th><th class="text-right">Sent</th><th class="text-right">At Jobber</th><th width="120">Receiving Now</th></tr></thead><tbody>`;
-                        res.message.items.forEach(i => {
-                            let ordered_qty = flt(i.ordered_qty, 2);
-                            let balance = flt(ordered_qty - flt(i.received_qty || 0, 2), 2);
-                            let max_bal = flt(Math.max(0, ordered_qty * fp_mult - flt(i.received_qty || 0, 2)), 2);
-                            receipt_table_html += `
-                                <tr data-row-name="${i.name}">
-                                    <td>${i.item_code}</td>
-                                    <td class="text-right">${ordered_qty}</td>
-                                    <td class="text-right font-weight-bold">${balance}</td>
-                                    <td>
-                                        <input type="number" class="form-control text-right receive-qty-input"
-                                               value="${balance}" min="0" max="${max_bal}" data-max="${max_bal}"
-                                               ${max_bal <= 0 ? 'disabled' : ''}>
-                                    </td>
-                                </tr>`;
-                        });
-                        const _rcv = res.message.items;
-                        const _rcvSent = flt(_rcv.reduce((s, i) => s + flt(i.ordered_qty, 2), 0), 2);
-                        const _rcvBal = flt(_rcv.reduce((s, i) => s + flt(flt(i.ordered_qty, 2) - flt(i.received_qty || 0, 2), 2), 0), 2);
-                        receipt_table_html += `</tbody><tfoot><tr style="font-weight:700; background:#f5f7fa;"><td class="text-right">Total · ${_rcv.length} items</td><td class="text-right">${_rcvSent}</td><td class="text-right">${_rcvBal}</td><td class="text-right cc-live-total" data-sum=".receive-qty-input" data-dp="2">${_rcvBal}</td></tr></tfoot></table>`;
+                        const receipt_table_html = po_ewo_rx_html(res.message.items, fp_allow_pct, 'receive-qty-input', 'data-row-name');
 
-                        // --- FIX: This is the dialog where the error occurred ---
                         const d2 = new frappe.ui.Dialog({
                             title: __('Receive Back from Embroidery Jobber — {0}', [ewo_name]),
+                            size: 'large',
                             fields: [{ fieldtype: 'HTML', options: receipt_table_html }],
                             primary_action_label: __("Receive Back"),
                             primary_action: () => {
@@ -1122,7 +1098,7 @@ function show_po_full_piece_dashboard(frm) {
                                     }
 
                                     if (qty > 0) {
-                                        items_to_receive.push({ name: $(this).data('row-name'), qty: qty });
+                                        items_to_receive.push({ name: $(this).attr('data-row-name'), qty: qty });
                                     }
                                 });
 
@@ -1149,12 +1125,92 @@ function show_po_full_piece_dashboard(frm) {
                                 });
                             }
                         });
+                        po_ewo_rx_bind(d2, 'receive-qty-input');
                         d2.show();
                     }
                 });
             });
         }
     });
+}
+
+// Embroidery receive prompts (Panel + Full Piece) — the same table as the Order Flow dashboard
+// (order_flow.js of_ewo_rx_*): Sent | Allowed (+X%) | Received | At Jobber | Can Receive | Receiving Now.
+// A line may receive, in total, up to sent × (1 + Admin Settings › Embroidery Receive Allowance %) — the
+// cap the server enforces (receive_panel_items / create_full_piece_receipt). A whole-number line is capped
+// at whole pieces (30% of 3 is 0.9 → no extra piece). `input_class` / `row_attr` keep each dialog's own
+// submit code working (it reads data-max and the row attribute).
+function po_ewo_rx_html(items, allow_pct, input_class, row_attr) {
+    const esc = (v) => frappe.utils.escape_html(v == null ? '' : String(v));
+    const r2 = (v) => flt(v, 2);
+    const pct = r2(allow_pct);
+    const lines = (items || []).map(i => {
+        const sent = flt(i.ordered_qty), received = flt(i.received_qty);
+        const cap = sent * (1 + pct / 100);
+        const allowed = Number.isInteger(sent) ? Math.floor(cap + 1e-6) : r2(cap);
+        return { row: i, sent, received, allowed,
+                 at_jobber: r2(Math.max(0, sent - received)), can_receive: r2(Math.max(0, allowed - received)) };
+    });
+    const sum = (k) => r2(lines.reduce((s, l) => s + l[k], 0));
+    const note = pct > 0
+        ? __('Receive allowance <b>{0}%</b> (Admin Settings › Embroidery Receive Allowance): the jobber may return up to {0}% more than was sent. <b>Allowed</b> is the most a line can receive in total; <b>Can Receive</b> is what is still open.', [pct])
+        : __('No receive allowance (Admin Settings › Embroidery Receive Allowance is 0) — at most what was sent can be received.');
+    let html = `<div style="margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#f4f5f7;font-size:12px;line-height:1.5;">${note}</div>
+        <div style="overflow-x:auto;"><table class="table table-sm table-bordered" style="font-size:12px;">
+        <thead><tr class="bg-light">
+            <th>${__('Item')}</th>
+            <th class="text-right">${__('Sent')}</th>
+            <th class="text-right">${pct > 0 ? __('Allowed (+{0}%)', [pct]) : __('Allowed')}</th>
+            <th class="text-right">${__('Received')}</th>
+            <th class="text-right">${__('At Jobber')}</th>
+            <th class="text-right">${__('Can Receive')}</th>
+            <th width="110">${__('Receiving Now')}</th>
+        </tr></thead><tbody>`;
+    lines.forEach(l => {
+        const now = Math.min(l.at_jobber, l.can_receive);
+        html += `<tr ${row_attr}="${esc(l.row.name)}">
+            <td>${esc(l.row.item_code)}</td>
+            <td class="text-right">${l.sent}</td>
+            <td class="text-right">${l.allowed}</td>
+            <td class="text-right">${l.received}</td>
+            <td class="text-right font-weight-bold">${l.at_jobber}</td>
+            <td class="text-right">${l.can_receive}</td>
+            <td><input type="number" class="form-control form-control-sm text-right ${input_class}" value="${now}" min="0" max="${l.can_receive}"
+                data-max="${l.can_receive}" data-sent="${l.sent}" data-received="${l.received}" ${l.can_receive <= 0 ? 'disabled' : ''}></td>
+        </tr>`;
+    });
+    html += `</tbody><tfoot><tr style="font-weight:700;background:#f5f7fa;">
+            <td>${__('Total')} · ${lines.length} ${lines.length === 1 ? __('item') : __('items')}</td>
+            <td class="text-right">${sum('sent')}</td>
+            <td class="text-right">${sum('allowed')}</td>
+            <td class="text-right">${sum('received')}</td>
+            <td class="text-right">${sum('at_jobber')}</td>
+            <td class="text-right">${sum('can_receive')}</td>
+            <td class="text-right"><span class="po-ewo-rx-total"></span></td>
+        </tr></tfoot></table></div>
+        <div class="po-ewo-rx-extra" style="font-size:12px;margin-top:4px;"></div>`;
+    return html;
+}
+
+// Live "Receiving Now" total, the "more than was sent" line, and red on any qty above Can Receive.
+function po_ewo_rx_bind(d, input_class) {
+    const refresh = () => {
+        let total = 0, extra = 0;
+        d.$wrapper.find('.' + input_class).each(function () {
+            const $i = $(this);
+            const q = flt($i.val());
+            const sent = flt($i.attr('data-sent')), rcv = flt($i.attr('data-received'));
+            total += q;
+            extra += Math.max(0, rcv + q - sent) - Math.max(0, rcv - sent);
+            $i.toggleClass('is-invalid', q < 0 || q - flt($i.attr('data-max')) > 0.0005);
+        });
+        d.$wrapper.find('.po-ewo-rx-total').text(flt(total, 2));
+        d.$wrapper.find('.po-ewo-rx-extra').html(extra > 0.0005
+            ? `<span style="color:#c2410c;font-weight:600;">${__('Receiving {0} more than was sent (within the allowance).', [flt(extra, 2)])}</span>`
+            : '');
+    };
+    d.$wrapper.on('input change', '.' + input_class, refresh);
+    refresh();
 }
 
 function show_panel_process_dashboard(frm) {
@@ -1403,27 +1459,13 @@ function show_panel_process_dashboard(frm) {
                     frappe.call({
                         method: "erp_dacsinc_custom.purchase_order.get_ewo_details", args: { name: name },
                         callback: (res) => {
-                            // Panel jobbers may return a few extra panels — the Rx Qty can go above the
-                            // balance up to ordered × (1 + Admin Settings 'Panel Embroidery Receive Allowance %').
-                            // Default qty stays the balance; get_ewo_details returns the current allowance.
+                            // Panel jobbers may return a few extra panels — up to the Embroidery Receive Allowance
+                            // (po_ewo_rx_html; the server's receive_panel_items enforces the same cap).
                             const allow_pct = flt(res.message.embroidery_receive_allowance_percent || 0, 2);
-                            const mult = 1 + allow_pct / 100;
-                            const hint = allow_pct > 0
-                                ? `<div style="margin-bottom:6px;font-size:12px;color:#6c757d;">Panel allowance: you may receive up to <b>${allow_pct}%</b> over what was sent.</div>`
-                                : '';
-                            let tbl = `${hint}<table class="table table-bordered table-sm" style="font-size:12px;"><thead><tr class="bg-light"><th>Item</th><th class="text-right">Sent</th><th class="text-right">Bal</th><th width="100">Rx Qty</th></tr></thead><tbody>`;
-                            res.message.items.forEach(i => {
-                                let ordered_qty = flt(i.ordered_qty, 2);
-                                let bal = flt(ordered_qty - flt(i.received_qty || 0, 2), 2);
-                                let max_bal = flt(Math.max(0, ordered_qty * mult - flt(i.received_qty || 0, 2)), 2);
-                                tbl += `<tr data-row="${i.name}"><td>${i.item_code}</td><td class="text-right">${ordered_qty}</td><td class="text-right">${bal}</td><td><input type="number" class="form-control form-control-sm i-q text-right" value="${bal}" min="0" max="${max_bal}" data-max="${max_bal}" ${max_bal <= 0 ? 'disabled' : ''}></td></tr>`;
-                            });
-                            const _pz = res.message.items;
-                            const _pzSent = flt(_pz.reduce((s, i) => s + flt(i.ordered_qty, 2), 0), 2);
-                            const _pzBal = flt(_pz.reduce((s, i) => s + flt(flt(i.ordered_qty, 2) - flt(i.received_qty || 0, 2), 2), 0), 2);
-                            tbl += `</tbody><tfoot><tr style="font-weight:700; background:#f5f7fa;"><td class="text-right">Total · ${_pz.length} items</td><td class="text-right">${_pzSent}</td><td class="text-right">${_pzBal}</td><td class="text-right cc-live-total" data-sum=".i-q" data-dp="2">${_pzBal}</td></tr></tfoot></table>`;
+                            const tbl = po_ewo_rx_html(res.message.items, allow_pct, 'i-q', 'data-row');
                             const rx_dlg = new frappe.ui.Dialog({
-                                title: 'Step 3: Panel Receipt confirmation',
+                                title: __('Step 3: Receive from Panel Jobber — {0}', [name]),
+                                size: 'large',
                                 fields: [{ fieldtype: 'HTML', options: tbl }, { label: 'Note', fieldname: 'n', fieldtype: 'Small Text' }],
                                 primary_action: (v) => {
                                     let dt = [];
@@ -1440,7 +1482,7 @@ function show_panel_process_dashboard(frm) {
                                             $input.removeClass('is-invalid');
                                         }
 
-                                        if (q > 0) dt.push({ name: $(this).data('row'), qty: q });
+                                        if (q > 0) dt.push({ name: $(this).attr('data-row'), qty: q });
                                     });
                                     if (has_error) {
                                         frappe.msgprint(__('Please fix the quantities in red — they exceed what may be received (sent + allowance).'));
@@ -1455,6 +1497,7 @@ function show_panel_process_dashboard(frm) {
                                     });
                                 }
                             });
+                            po_ewo_rx_bind(rx_dlg, 'i-q');
                             rx_dlg.show();
                         }
                     });
