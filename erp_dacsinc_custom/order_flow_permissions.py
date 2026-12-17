@@ -201,6 +201,28 @@ def get_tab_roles():
     return roles
 
 
+def can_export(user=None):
+    """
+    Whether `user` may use the "Export to Excel" button on the dashboard tables.
+
+    Gated by Admin Settings › of_export_roles. Empty (or unreadable, or the
+    field not yet migrated) means Admins only — a deliberate conservative
+    default for a button that pulls every matching row to a file. Admins always
+    have it, like every other tab gate here.
+    """
+    if is_admin(user):
+        return True
+    user = user or frappe.session.user
+    try:
+        settings = frappe.get_cached_doc("Admin Settings")
+        allowed = [d.role for d in (settings.get("of_export_roles") or []) if d.role]
+    except Exception:
+        return False
+    if not allowed:
+        return False
+    return bool(set(frappe.get_roles(user)) & set(allowed))
+
+
 def can_view_tab(tab, user=None, tab_roles=None):
     """
     Whether `user` (session user by default) may see `tab`.
@@ -381,6 +403,11 @@ def set_show_pos_docs(value):
     return {"show_pos_docs": show_pos_docs()}
 
 
+def _get_si_return_approver_flag(admin):
+    from erp_dacsinc_custom.si_return_approval import _is_approver
+    return _is_approver()
+
+
 @frappe.whitelist()
 def get_order_flow_permissions():
     """
@@ -411,6 +438,10 @@ def get_order_flow_permissions():
     return {
         "user": frappe.session.user,
         "is_admin": admin,
+        # Whether the "Export to Excel" button is shown on every dashboard table
+        # (Admin Settings › of_export_roles; empty = admins only). The server
+        # re-checks this in export_table_to_excel, so a forged client can't export.
+        "can_export": can_export(),
         "is_merchandiser": "Merchandiser User" in roles,
         # scoped merchandiser: own SOs by default, "Show my customers' orders" adds their customers'
         "scoped_merchandiser": is_scoped_to_own_customers("tracker"),
@@ -421,6 +452,7 @@ def get_order_flow_permissions():
         # Admins keep access so the approval workflow is never unadministrable.
         "is_final_approver": bool(admin or frappe.session.user in final_users),
         "final_approvers": final_users,
+        "is_si_return_approver": _get_si_return_approver_flag(admin),
         "tabs": tabs,
         "allowed_tabs": allowed_tabs,
         # {tab: [sub-tab keys]} — the page hides every other sub-tab button.

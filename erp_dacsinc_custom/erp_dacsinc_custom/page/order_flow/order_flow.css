@@ -430,6 +430,17 @@
     font-size: 11px;
 }
 
+/* Export to Excel — compact, sits at the right end of a card head */
+.of-export-btn {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11px;
+    flex: 0 0 auto;
+}
+.of-export-btn i {
+    color: #1d6f42;
+}
+
 .of-btn--primary {
     background: var(--of-blue);
     border-color: var(--of-blue-d);

@@ -52,6 +52,8 @@ previously-buggy edge cases — are documented in `docs/`:
   deductions, cancel / delete / amend rules, receipt.
 - `docs/charges.md` — freight / packing / insurance as item lines at the goods' GST rate: the charge items
   (patch), "Add charges" on sales and purchase drafts, why not tax-template rows.
+- `docs/item-rate-history.md` — Previously Supplied Rate under the items of SO / SI / DN / PO: last 3 billed
+  rates per item for the customer / supplier, full date-wise history on click.
 - `docs/rate-read-only.md` — item Rate is read-only on Quotation / SO / SI / PO / PI; users change
   the Price List Rate and the discount.
 - `docs/overall-discount.md` — overall (Additional) discount on Quotation / SO / DN / SI /

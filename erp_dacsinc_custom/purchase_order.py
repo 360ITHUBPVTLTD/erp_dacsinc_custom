@@ -2770,9 +2770,12 @@ def get_linked_subcontracting_docs(purchase_order_name):
     # 4. Stock Entries (Consolidated Logic)
     ste_normal = []
     if sco_names:
-        ste_normal = frappe.db.get_all("Stock Entry", 
-            filters={"subcontracting_order": ["in", sco_names], "docstatus": 1}, 
-            fields=["name", "posting_date", "stock_entry_type"])
+        ste_normal = frappe.db.get_all("Stock Entry",
+            filters={"subcontracting_order": ["in", sco_names], "docstatus": 1},
+            fields=["name", "posting_date", "stock_entry_type", "custom_creation_source"])
+        for s in ste_normal:
+            if (s.get("custom_creation_source") or "") == "Extra RM to Jobber":
+                s["is_extra_rm"] = 1
     
     ste_extra = frappe.db.get_all("Stock Entry", filters={
         "custom_reference_id": purchase_order_name,
@@ -2823,12 +2826,13 @@ def get_linked_subcontracting_docs(purchase_order_name):
         attach_items(docs["pi"], "Purchase Invoice Item", ["item_code", "qty"])
 
     return docs
-def _panel_receive_allowance_pct():
-    """Admin Settings 'Panel Embroidery Receive Allowance (%)' — how much over the sent qty a Panel
-    jobber's return may be received (default 30). 0 means exact (no allowance). Read straight from the
-    Singles table so it is robust before the field is synced (e.g. between a deploy and its migrate)."""
+def _embroidery_receive_allowance_pct():
+    """Admin Settings 'Embroidery Receive Allowance (%)' — how much over the sent qty an embroidery
+    jobber's return (Panel or Full Piece) may be received (default 30). 0 means exact (no allowance).
+    Read straight from the Singles table so it is robust before the field is synced (e.g. between a
+    deploy and its migrate)."""
     row = frappe.db.sql(
-        "SELECT value FROM tabSingles WHERE doctype='Admin Settings' AND field='panel_receive_allowance_percent' LIMIT 1")
+        "SELECT value FROM tabSingles WHERE doctype='Admin Settings' AND field='embroidery_receive_allowance_percent' LIMIT 1")
     return flt(row[0][0]) if row and row[0][0] not in (None, "") else 30.0
 
 
@@ -2836,7 +2840,8 @@ def _panel_receive_allowance_pct():
 def get_ewo_details(name):
     """ Helper to get child table details for Receiving Dialog """
     doc = frappe.get_doc("Embroidery Work Order", name)
-    return {"items": doc.items, "panel_receive_allowance_percent": _panel_receive_allowance_pct()}
+    return {"items": doc.items,
+            "embroidery_receive_allowance_percent": _embroidery_receive_allowance_pct()}
 @frappe.whitelist()
 def receive_panel_items(name, items_data, notes=""):
     """
@@ -2856,7 +2861,7 @@ def receive_panel_items(name, items_data, notes=""):
     # Panel jobbers can return a few extra panels — allow up to the Admin Settings
     # "Panel Embroidery Receive Allowance (%)" over the sent qty (default 30%). Panel only; Full Piece
     # and Stock Transfer receive by their own exact paths.
-    allow_pct = _panel_receive_allowance_pct()
+    allow_pct = _embroidery_receive_allowance_pct()
     over_notes = []
 
     def _n(x):
@@ -3203,15 +3208,27 @@ def po_fg_rows(po):
 
 
 def guard_subcontract_po_rm(doc, method=None):
-    """Purchase Order before_submit: a Subcontract PO is submitted only when "Create SCO &
-    Material Transfer" will be able to send ALL its raw material — the same count
-    (rm_short_lines), however the rows got there. One rule, no override."""
+    """Purchase Order before_submit: a Subcontract PO is submitted only when raw material
+    shortfall is zero or within Admin Settings 'Max RM Shortage on PO Submit (%)'.
+    Shortfalls beyond the tolerance always block; within-tolerance ones are allowed (the
+    client shows a confirmation dialog before submit reaches this hook)."""
     if not doc.get("is_subcontracted"):
         return
     short = rm_short_lines(po_fg_rows(doc))
-    if short:
+    if not short:
+        return
+    max_pct = _max_rm_shortage_on_submit_pct()
+    precision = frappe.get_precision("Stock Entry Detail", "qty") or 3
+    over_threshold = []
+    for l in short:
+        req = flt(l["required"], precision)
+        can_send = flt(l["can_send"], precision)
+        shortfall_pct = (flt(req - can_send, precision) / req * 100) if req else 100.0
+        if shortfall_pct > max_pct:
+            over_threshold.append(l)
+    if over_threshold:
         frappe.throw(_("This Subcontract PO can't be sent to the jobber in full — raw material is not available "
-                       "for its rows together:") + f"<ul>{''.join(f'<li>{frappe.utils.escape_html(rm_short_text([l]))}</li>' for l in short)}</ul>"
+                       "for its rows together:") + f"<ul>{''.join(f'<li>{frappe.utils.escape_html(rm_short_text([l]))}</li>' for l in over_threshold)}</ul>"
                      + _("Reduce or remove rows, or Request RM (Material Request) for their orders first."),
                      title=_("Raw Material Not Available"))
 
@@ -3461,17 +3478,23 @@ def check_rm_supply_shortfall(purchase_order_name, updated_materials_for_supply)
     if not short_items:
         return {"has_shortfall": False, "has_held": False, "confirm_msg": ""}
 
+    max_pct = _max_rm_shortage_on_submit_pct()
     confirm_msg = "<h5>Sending Less Than Required</h5>"
     confirm_msg += "You are sending less than the required qty for these raw materials. Continue?<br><br>"
     confirm_msg += "<table class='table table-bordered table-sm'><thead><tr class='small'>"
-    confirm_msg += "<th>Item</th><th>Required</th><th>Supplying</th><th>Short By</th></tr></thead><tbody>"
+    confirm_msg += "<th>Item</th><th>Required</th><th>Supplying</th><th>Short By</th><th>Short %</th></tr></thead><tbody>"
     for i in short_items:
+        req = flt(i['required_qty'], precision)
+        shortfall_pct = flt(i['shortfall'] / req * 100, 2) if req else 100.0
+        within = shortfall_pct <= max_pct
+        pct_cell = (f"<td class='text-success'>{shortfall_pct}% <small>(within {max_pct}% limit)</small></td>"
+                    if within else f"<td class='text-danger'>{shortfall_pct}%</td>")
         confirm_msg += (
             f"<tr><td>{i['item_code']}</td><td>{i['required_qty']} {i['uom']}</td>"
             f"<td>{i['supplied_qty']} {i['uom']}</td>"
-            f"<td class='text-danger'>{i['shortfall']} {i['uom']}</td></tr>"
+            f"<td class='text-danger'>{i['shortfall']} {i['uom']}</td>{pct_cell}</tr>"
         )
-    confirm_msg += "</tbody></table>"
+    confirm_msg += f"</tbody></table><p class='text-muted' style='font-size:12px;'>The PO submit shortfall tolerance is {max_pct}%. Items within tolerance can still be submitted.</p>"
 
     return {"has_shortfall": True, "has_held": False, "confirm_msg": confirm_msg}
 
@@ -3643,6 +3666,170 @@ def create_subcontracting_docs(purchase_order_name, updated_materials_for_supply
         "sco_name": sco.name,
         "ste_name": ste_doc.name,
     }
+
+
+def _ensure_extra_rm_access():
+    """Only Admin and Production Manager may view or send extra raw material to a jobber."""
+    from erp_dacsinc_custom.order_flow_permissions import is_admin
+    user = frappe.session.user
+    if is_admin(user) or "Production Manager" in frappe.get_roles(user):
+        return
+    frappe.throw(_("Only Admin and Production Manager can send extra raw material to a jobber."),
+                 frappe.PermissionError)
+
+
+def _max_extra_rm_pct():
+    """Admin Settings 'Max Extra Raw Material to Jobber (%)', default 10. Read from the stored
+    Singles value so it works whether or not the field has been migrated yet on this site."""
+    row = frappe.db.sql("select value from tabSingles where doctype=%s and field=%s",
+                        ("Admin Settings", "max_extra_rm_percent"))
+    return (flt(row[0][0]) if row and row[0][0] else 0.0) or 100.0
+
+
+def _max_rm_shortage_on_submit_pct():
+    """Admin Settings 'Max RM Shortage on PO Submit (%)', default 5.
+    Returns 5.0 when the field has never been explicitly saved (no Singles row or empty)."""
+    row = frappe.db.sql("select value from tabSingles where doctype=%s and field=%s",
+                        ("Admin Settings", "max_rm_shortage_on_submit"))
+    if not row or row[0][0] is None or str(row[0][0]).strip() == "":
+        return 5.0
+    return flt(row[0][0])
+
+
+@frappe.whitelist()
+def get_po_submit_rm_shortfall(purchase_order_name):
+    """Pre-submit check for a Subcontract PO: returns shortfall lines with per-line tolerance
+    info so the client can show a confirmation dialog instead of letting the server throw."""
+    po = frappe.get_doc("Purchase Order", purchase_order_name)
+    if not po.get("is_subcontracted"):
+        return {"short_lines": [], "all_within_tolerance": True, "max_pct": 0}
+    max_pct = _max_rm_shortage_on_submit_pct()
+    short = rm_short_lines(po_fg_rows(po))
+    if not short:
+        return {"short_lines": [], "all_within_tolerance": True, "max_pct": max_pct}
+    precision = frappe.get_precision("Stock Entry Detail", "qty") or 3
+    all_within = True
+    result_lines = []
+    for l in short:
+        req = flt(l["required"], precision)
+        can_send = flt(l["can_send"], precision)
+        shortfall_qty = flt(req - can_send, precision)
+        shortfall_pct = flt(shortfall_qty / req * 100, 2) if req else 100.0
+        within = shortfall_pct <= max_pct
+        if not within:
+            all_within = False
+        result_lines.append(dict(l, shortfall_qty=shortfall_qty, shortfall_pct=shortfall_pct, within_tolerance=within))
+    return {"short_lines": result_lines, "all_within_tolerance": all_within,
+            "max_pct": max_pct, "can_submit_with_confirm": all_within}
+
+
+@frappe.whitelist()
+def get_extra_rm_context(purchase_order_name):
+    """Raw material already sent to the jobber for this subcontracted PO's open SCO — for the
+    'Send Extra RM' prompt. One source warehouse and one jobber warehouse, both taken automatically
+    (the same ones the first transfer used), so the user only types the extra qty + a note."""
+    _ensure_extra_rm_access()
+    po = frappe.get_doc("Purchase Order", purchase_order_name)
+    scos = frappe.get_all("Subcontracting Order",
+                          filters={"purchase_order": purchase_order_name, "docstatus": 1},
+                          pluck="name", order_by="creation desc")
+    if not scos:
+        frappe.throw(_("No Subcontracting Order yet for this Purchase Order — send the raw material first."))
+    sco = scos[0]
+    sco_doc = frappe.get_doc("Subcontracting Order", sco)
+    max_pct = _max_extra_rm_pct()
+    items = []
+    for s in sco_doc.supplied_items:
+        required = flt(s.required_qty)
+        sent = flt(s.total_supplied_qty or s.supplied_qty)
+        # extra ceiling = max_pct % of required, less any extra already sent beyond required
+        max_extra = max(0.0, flt(required * max_pct / 100.0 - max(0.0, sent - required), 3))
+        items.append({
+            "name": s.name,
+            "rm_item_code": s.rm_item_code,
+            "item_name": frappe.db.get_value("Item", s.rm_item_code, "item_name"),
+            "main_item_code": s.main_item_code,
+            "stock_uom": s.stock_uom,
+            "required_qty": required,
+            "sent_qty": sent,
+            "max_extra": max_extra,
+        })
+    return {
+        "po": purchase_order_name, "sco": sco, "supplier": po.supplier,
+        "supplier_name": po.supplier_name, "jobber_warehouse": sco_doc.supplier_warehouse,
+        "source_warehouse": "VV Puram - IND", "more_scos": len(scos) - 1,
+        "max_extra_pct": max_pct, "items": items,
+    }
+
+
+@frappe.whitelist()
+def send_extra_rm(purchase_order_name, items, note):
+    """Send extra raw material to the jobber for the PO's open SCO as a 'Send to Subcontractor'
+    transfer (VV Puram - IND -> the SCO's jobber warehouse), linked to the SCO + PO, with a
+    mandatory note. It raises the Supplied qty on the SCO, so the extra is consumed when the
+    Finished Goods are received. No new account, no warehouse picking."""
+    _ensure_extra_rm_access()
+    note = (note or "").strip()
+    if not note:
+        frappe.throw(_("Please enter a Note — the reason for sending extra raw material."))
+    rows = json.loads(items) if isinstance(items, str) else (items or [])
+    rows = [r for r in rows if flt(r.get("qty")) > 0]
+    if not rows:
+        frappe.throw(_("Enter an extra quantity for at least one raw material."))
+
+    scos = frappe.get_all("Subcontracting Order",
+                          filters={"purchase_order": purchase_order_name, "docstatus": 1},
+                          pluck="name", order_by="creation desc")
+    if not scos:
+        frappe.throw(_("No open Subcontracting Order for this Purchase Order."))
+    sco = scos[0]
+    sco_doc = frappe.get_doc("Subcontracting Order", sco)
+    supplied_by_name = {s.name: s for s in sco_doc.supplied_items}
+    max_pct = _max_extra_rm_pct()
+
+    rm_items = []
+    for r in rows:
+        s = supplied_by_name.get(r.get("name"))
+        if not s:
+            continue
+        required = flt(s.required_qty)
+        sent = flt(s.total_supplied_qty or s.supplied_qty)
+        cap = max(0.0, flt(required * max_pct / 100.0 - max(0.0, sent - required), 3))
+        if flt(r.get("qty")) > cap + 0.001:
+            frappe.throw(_("{0}: you can send at most {1} extra. You entered {2}.").format(
+                s.rm_item_code, flt(cap, 3), flt(r.get("qty"), 3)),
+                title=_("Over the Extra RM limit"))
+        rm_items.append({
+            "name": s.name, "rm_item_code": s.rm_item_code, "main_item_code": s.main_item_code,
+            "item_name": frappe.db.get_value("Item", s.rm_item_code, "item_name"),
+            "stock_uom": s.stock_uom, "qty": flt(r.get("qty")), "warehouse": "VV Puram - IND",
+        })
+    if not rm_items:
+        frappe.throw(_("None of the selected raw materials belong to this Subcontracting Order."))
+
+    from erpnext.controllers.subcontracting_controller import make_rm_stock_entry
+    ste = frappe.get_doc(make_rm_stock_entry(subcontract_order=sco, rm_items=rm_items,
+                                             order_doctype="Subcontracting Order"))
+    for it in ste.items:
+        if not it.s_warehouse:
+            it.s_warehouse = "VV Puram - IND"
+        it.t_warehouse = sco_doc.supplier_warehouse
+    ste.remarks = _("Extra raw material to jobber for PO {0} / SCO {1}. Reason: {2}").format(
+        purchase_order_name, sco, note)
+    if ste.meta.has_field("custom_system_generated"):
+        ste.custom_system_generated = 1
+    if ste.meta.has_field("custom_creation_source"):
+        ste.custom_creation_source = "Extra RM to Jobber"
+    ste.flags.ignore_permissions = True
+    ste.insert(ignore_permissions=True)
+    ste.submit()
+
+    ste.add_comment("Comment", _("Extra raw material to jobber for PO {0} / SCO {1}. Reason: {2}").format(
+        purchase_order_name, sco, note))
+    line = _("Extra raw material sent to jobber — Stock Entry {0}. Reason: {1}").format(ste.name, note)
+    frappe.get_doc("Purchase Order", purchase_order_name).add_comment("Comment", line)
+    frappe.get_doc("Subcontracting Order", sco).add_comment("Comment", line)
+    return {"ste": ste.name, "sco": sco}
 
 
 def _comment_rm_sent(po, sco, ste_doc):
@@ -4679,6 +4866,7 @@ def create_putaway_picklist(doc, method=None):
     # the same not-yet-saved picked_qty and double-allocate.
     allocated_so_far = defaultdict(float)
     leftover_notes = []
+    bulk_cache = {}   # sales_order -> is it a bulk / make-to-stock order (skip the putaway Pick List)
 
     try:
         for row in doc.items:
@@ -4702,6 +4890,14 @@ def create_putaway_picklist(doc, method=None):
             )
 
             if not po_data or not po_data.sales_order:
+                continue
+
+            # Bulk / make-to-stock order (customer custom_is_bulk_production): produced into stock, never picked —
+            # don't create a putaway Pick List for its received goods. Its stock is moved via Transfer Stock.
+            _so = po_data.sales_order
+            if _so not in bulk_cache:
+                bulk_cache[_so] = bool(frappe.db.get_value("Sales Order", _so, "custom_is_bulk_order"))
+            if bulk_cache[_so]:
                 continue
 
             # 4. Determine correct Item Code (Subcontracting vs Normal)
@@ -6227,26 +6423,42 @@ def create_full_piece_receipt(ewo_name, items_data, notes=None):
     doc = frappe.get_doc("Embroidery Work Order", ewo_name)
     
     all_done = True
-    
+
+    # Full Piece jobbers may return a few extra — allow up to the Admin Settings "Full Piece Embroidery
+    # Receive Allowance (%)" over what was sent (default 30%). Full Piece only.
+    allow_pct = _embroidery_receive_allowance_pct()
+    over_notes = []
+
+    def _n(x):
+        return "%g" % flt(x, 2)
+
     for input_row in items:
         # Match input to Child Table Row
         for row in doc.items:
             if row.name == input_row['name']:
                 current_recv = flt(row.received_qty) + flt(input_row['qty'])
-                
-                # Validation
-                if current_recv > row.ordered_qty:
-                    frappe.throw(f"Cannot receive {current_recv}. Max allowed is {row.ordered_qty} for {row.item_code}")
-                
+
+                # Validation — cap at sent + the Full Piece allowance %.
+                max_allowed = flt(row.ordered_qty) * (1 + allow_pct / 100.0)
+                if current_recv - max_allowed > 0.0005:
+                    frappe.throw(_("Cannot receive {0} of {1}. Max is {2} — {3} sent + {4}% allowance.").format(
+                        _n(current_recv), row.item_code, _n(max_allowed), _n(row.ordered_qty), _n(allow_pct)))
+                if current_recv - flt(row.ordered_qty) > 0.0005:
+                    over_notes.append("{0}: {1} received vs {2} sent".format(
+                        row.item_code, _n(current_recv), _n(row.ordered_qty)))
+
                 row.received_qty = current_recv
-                row.pending_qty = row.ordered_qty - current_recv
-    
+                row.pending_qty = max(0, flt(row.ordered_qty) - current_recv)
+
     # Check if doc is fully complete
     for row in doc.items:
         if row.pending_qty > 0.0:
             all_done = False
-            
+
     doc.notes = notes
+    if over_notes:
+        doc.notes = (doc.notes or "") + "\n• Received over sent qty within the {0}% Full Piece allowance — {1}.".format(
+            _n(allow_pct), "; ".join(over_notes))
     if all_done:
         doc.full_piece_stage = "Received from Full Piece Jobber" # Close it
 

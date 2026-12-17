@@ -1,0 +1,584 @@
+/* so-* design system — the Sales Order "Item Stock & Action Plan" widget styles.
+   SINGLE SOURCE. Loaded globally via app_include_css so BOTH the Sales Order form
+   AND the Order Flow dashboard (Bulk Production expand) render the identical so-*
+   markup. Extracted verbatim from sales_order.js inject_so_styles() (now a no-op).
+   Do not fork these rules back into JS — edit them here. */
+
+        .so-card, .so-modal {
+            --so-blue:   #3498DB;   /* headers, primary action */
+            --so-blue-d: #2980b9;
+            --so-info:   #007bff;   /* picked / delivered */
+            --so-green:  #28a745;   /* available, covered */
+            --so-teal:   #17a2b8;   /* completed */
+            --so-orange: #fd7e14;   /* partial, held by others */
+            --so-amber:  #ff9800;   /* awaiting stock */
+            --so-red:    #dc3545;   /* shortfall, conflict */
+            --so-purple: #6f42c1;   /* planned, subcontract */
+            --so-gray:   #6c757d;   /* draft */
+        }
+
+        /* ── Card ────────────────────────────────────────────────── */
+        .so-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            margin-bottom: 18px;
+            overflow: hidden;
+        }
+        .so-card__head {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 12px; flex-wrap: wrap; padding: 12px 14px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .so-card__title { margin: 0; font-size: 14px; font-weight: 600; color: var(--heading-color); }
+        .so-card__sub { display: block; font-size: 11px; color: var(--text-muted); margin-top: 2px; font-weight: 400; }
+        /* Wraps at ANY width, not only on a narrow screen: this header can
+           hold a search box plus Refresh, Pick Lists, Create Pick List and two
+           Material Request buttons, and without wrapping the last of them was
+           simply cut off at the card edge. */
+        .so-card__actions {
+            display: flex; align-items: center; gap: 8px;
+            flex-wrap: wrap; row-gap: 8px; justify-content: flex-end;
+        }
+        /* The bulk-action holder is one flex ITEM in the row above, so its own
+           buttons need to wrap inside it too — otherwise the group overflows
+           as a single unrelenting block. */
+        #bulk-pick-action-btn {
+            display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+        }
+        /* margin-left on the individual buttons fought the flex gap once they
+           started wrapping, leaving ragged first-in-row indents. */
+        #bulk-pick-action-btn > .so-btn { margin-left: 0 !important; }
+        .so-scroll { overflow-x: auto; }
+        /* Bulk / make-to-stock order: no picking, so the two Picked columns are hidden (the header + every
+           body cell carries .so-col-pick). Normal orders never get .so-table--bulk, so they are untouched. */
+        .so-table--bulk .so-col-pick { display: none; }
+        /* A make-to-stock order is never delivered — hide the Delivered column too (same mechanism). */
+        .so-table--bulk .so-col-delivered { display: none; }
+        /* Full / Only-Shortfall segmented toggle (bulk only). */
+        .so-bulk-mode { display: inline-flex; border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; }
+        .so-bulk-mode-btn {
+            display: inline-flex; align-items: center; gap: 5px; border: none; background: var(--control-bg);
+            color: var(--text-muted); font-size: 11px; font-weight: 600; padding: 6px 10px; cursor: pointer; white-space: nowrap;
+        }
+        .so-bulk-mode-btn + .so-bulk-mode-btn { border-left: 1px solid var(--border-color); }
+        .so-bulk-mode-btn.is-on { background: var(--so-blue, #2490ef); color: #fff; }
+        /* Card that holds stat tiles + sections rather than a single full-bleed table */
+        .so-card--padded { padding: 12px; }
+        .so-card--padded .so-modal__section { margin-top: 16px; }
+        .so-card--padded .so-modal__section:first-of-type { margin-top: 0; }
+
+        .so-section { margin-top: 18px; }
+        .so-section__title {
+            display: flex; align-items: center; gap: 7px;
+            font-size: 13px; font-weight: 600; color: var(--heading-color); margin: 0 0 8px 0;
+        }
+
+        /* ── Buttons ─────────────────────────────────────────────── */
+        .so-btn {
+            display: inline-flex; align-items: center; gap: 5px;
+            font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap;
+            padding: 6px 10px; border-radius: 4px; cursor: pointer;
+            border: 1px solid var(--border-color);
+            background: var(--control-bg); color: var(--text-color);
+        }
+        .so-btn:hover:not(:disabled) { background: var(--fg-hover-color, var(--subtle-fg)); color: var(--text-color); }
+        .so-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .so-btn--primary { background: var(--so-blue); border-color: var(--so-blue-d); color: #fff; }
+        .so-btn--primary:hover:not(:disabled) { background: var(--so-blue-d); color: #fff; }
+        /* Sourcing actions (raise a request for what is short) — deliberately
+           distinct from the blue "move it forward" actions. */
+        .so-btn--warning { background: var(--so-orange); border-color: var(--so-orange); color: #fff; }
+        /* Every coloured .so-btn modifier hover MUST restate its background,
+           not just its colour. .so-btn:hover above has the same specificity
+           and supplies a LIGHT background, so a modifier setting only
+           color:#fff inherits that light background and its label turns
+           white-on-white — invisible on hover. A brightness() filter did not
+           save it either, since the background being dimmed was already the
+           light one. (No backticks in this comment: the whole stylesheet is a
+           JS template literal.) */
+        .so-btn--warning:hover:not(:disabled) {
+            background: #e8590c; border-color: #e8590c; color: #fff;
+        }
+        /* Used by "Create DN" but never defined, so it rendered as a plain
+           button and its hover fell through to the light base style. */
+        .so-btn--success { background: var(--so-green); border-color: var(--so-green); color: #fff; }
+        .so-btn--success:hover:not(:disabled) {
+            background: #1e7e34; border-color: #1e7e34; color: #fff;
+        }
+        /* Small "View" button — one control for every detail popup. */
+        .so-btn--view {
+            padding: 3px 9px; font-size: 11px; color: var(--so-info);
+            border-color: var(--border-color); background: var(--card-bg);
+        }
+        .so-btn--view:hover:not(:disabled) { background: var(--so-blue); border-color: var(--so-blue-d); color: #fff; }
+        /* Bulk production action buttons get .so-btn--view added so the Order Flow dashboard's view-only
+           button-stripper (which spares .so-btn--view) cannot delete them — but they must still LOOK like
+           normal action buttons, which .so-keep restores (two classes → beats .so-btn--view's one). */
+        .so-btn--view.so-keep {
+            padding: 6px 10px; font-size: 11px; color: var(--text-color);
+            background: var(--control-bg); border-color: var(--border-color);
+        }
+        .so-btn--view.so-keep:hover:not(:disabled) { background: var(--fg-hover-color, var(--subtle-fg)); color: var(--text-color); }
+        .so-btn--warning.so-keep { background: var(--so-orange); border-color: var(--so-orange); color: #fff; }
+        .so-btn--warning.so-keep:hover:not(:disabled) { background: #e8590c; border-color: #e8590c; color: #fff; }
+        .so-btn--success.so-keep { background: var(--so-green); border-color: var(--so-green); color: #fff; }
+        /* Primary last → wins for a button that is primary + view + keep. */
+        .so-btn--primary.so-keep { background: var(--so-blue); border-color: var(--so-blue-d); color: #fff; }
+        .so-btn--primary.so-keep:hover:not(:disabled) { background: var(--so-blue-d); color: #fff; }
+
+        /* ── Table: full grid, centred columns; only the first column is left-aligned ── */
+        .so-table { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--text-color); margin-top: 5px; }
+        .so-table th {
+            background: var(--so-blue); color: #fff;
+            font-size: 11px; font-weight: 600;
+            padding: 8px 10px; text-align: center;
+            border: 1px solid #2980b9;
+        }
+        .so-table td {
+            padding: 6px 8px; text-align: center; vertical-align: middle;
+            border: 1px solid #d1d8dd;
+        }
+        [data-theme="dark"] .so-table td {
+            border: 1px solid #434c56;
+        }
+        .so-table th:first-child, .so-table td:first-child { text-align: left; }
+        .so-table tbody tr:hover td { background: var(--subtle-fg); }
+        .so-table tfoot td { background: var(--subtle-fg); font-weight: 600; font-size: 11px; }
+        /* The item a details modal was opened for, singled out in a list of
+           its Pick List siblings so it never reads as just another row. */
+        .so-table tr.is-highlighted td { background: rgba(52, 152, 219, 0.12); }
+        .so-table .so-num { text-align: right; }   /* totals rows only */
+
+        /* ── "About to create" preview table (so_show_mapped_doc_preview) ──
+           Deliberately independent of --so-blue etc. above: those are scoped
+           to .so-card/.so-modal, but this table renders inside a plain
+           frappe.ui.Dialog with neither class, so the variables (and the
+           header background/border built from them) silently resolved to
+           nothing there — a blue-bordered box with invisible white-on-
+           nothing header text. Literal colours for the header accent side-
+           step that entirely; everything else still follows the active
+           theme via Frappe's own global tokens. */
+        .doc-preview-wrap {
+            border: 1px solid #b9c1c8; border-radius: 8px;
+            overflow: hidden; max-height: 320px; overflow-y: auto;
+        }
+        [data-theme="dark"] .doc-preview-wrap { border-color: #4a5560; }
+        .doc-preview-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .doc-preview-table thead th {
+            position: sticky; top: 0;
+            background: #3498db; color: #fff;
+            font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em;
+            text-align: left; padding: 9px 12px; white-space: nowrap;
+        }
+        .doc-preview-table thead th.text-right { text-align: right; }
+        .doc-preview-table tbody td {
+            padding: 9px 12px; border-top: 1px solid #d1d8dd;
+            color: var(--text-color); vertical-align: middle;
+            /* Some uses of this table set table-layout:fixed, where content
+               that cannot wrap is clipped rather than widening its column. */
+            word-break: break-word; overflow-wrap: anywhere;
+        }
+        .doc-preview-table thead th { word-break: break-word; }
+        /* Compact label/value breakdown inside a cell — replaces a nested
+           <table>, which fought the outer column widths. */
+        .doc-preview-calc { font-size: 11px; line-height: 1.6; }
+        .doc-preview-calc div { display: flex; justify-content: space-between; gap: 8px; }
+        .doc-preview-calc .is-total {
+            border-top: 1px solid var(--border-color); margin-top: 3px; padding-top: 3px;
+            font-weight: 700;
+        }
+        [data-theme="dark"] .doc-preview-table tbody td { border-top: 1px solid #434c56; }
+        .doc-preview-table tbody tr:first-child td { border-top: none; }
+        .doc-preview-table tbody tr:hover td { background: var(--subtle-fg); }
+        .doc-preview-table tbody td.text-right { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .doc-preview-table tfoot td { padding: 9px 12px; border-top: 1px solid #d1d8dd; background: var(--subtle-fg, #f5f7fa); font-weight: 700; color: var(--text-color); font-variant-numeric: tabular-nums; }
+        [data-theme="dark"] .doc-preview-table tfoot td { border-top-color: #434c56; }
+        .doc-preview-table tfoot td.text-right { text-align: right; }
+        .doc-preview-item-name { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+        .doc-preview-hint { font-size: 12px; color: var(--text-muted); margin: 10px 2px 0; }
+        .doc-preview-src__meta {
+            font-size: 11px; color: var(--text-muted); margin-top: 2px; line-height: 1.5;
+        }
+        .doc-preview-src__lines { margin-top: 5px; }
+        .doc-preview-src__lines:empty { display: none; }
+        .doc-preview-src__line {
+            font-size: 11px; line-height: 1.6; padding-left: 8px;
+            border-left: 2px solid var(--border-color);
+        }
+        .doc-preview-src__item { font-weight: 600; }
+        .doc-preview-src__qty { font-weight: 700; margin-left: 6px; font-variant-numeric: tabular-nums; }
+        .doc-preview-src__from { color: var(--text-muted); margin-left: 6px; }
+        /* frappe.format() wraps a Currency value in its own right-aligned
+           block — inside this one-line caption that broke the amount onto a
+           line of its own, right-aligned, stranding the separator before it
+           at the end of the previous line. Force anything it returns inline. */
+        .doc-preview-src__meta > * {
+            display: inline !important; text-align: inherit !important; margin: 0 !important;
+        }
+        .doc-preview-src__sep { opacity: .5; padding: 0 2px; }
+        .doc-preview-cust__name { font-weight: 600; margin-bottom: 1px; }
+
+        /* ── Source picker ───────────────────────────────────────── */
+        /* Deliberately minimal: the picker reuses .doc-preview-table (bordered,
+           blue header) so it matches every other dialog here, and native
+           checkboxes so the tick can never disagree with the selection. Only
+           the toolbar above it needs styling of its own. */
+        .so-pick-toolbar {
+            display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+            margin: 0 2px 8px;
+        }
+        .so-pick-toolbar__count {
+            margin-left: auto; font-size: 12px; color: var(--text-muted);
+        }
+        .doc-preview-note {
+            margin: 10px 0 0; padding: 8px 10px; border-radius: 6px;
+            background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3;
+            font-size: 12px; line-height: 1.5;
+        }
+        .doc-preview-note:empty { display: none; }
+        /* An open RM detail row belongs to the row above — drop the divider between
+           them. A collapsed row keeps its border so the grid stays intact. */
+        .so-table--rows tbody tr.so-row-main.is-open td { border-bottom-color: transparent; }
+
+        /* ── Expand / collapse ───────────────────────────────────── */
+        .so-row-main.is-toggleable { cursor: pointer; }
+        .so-row-main.is-toggleable:hover td { background: var(--subtle-fg); }
+        .so-caret {
+            color: var(--text-light); font-size: 12px; margin-right: 4px;
+            transition: transform 0.15s ease; display: inline-block;
+        }
+        .so-row-main.is-open .so-caret { transform: rotate(90deg); color: var(--so-blue); }
+
+        /* ── Search ──────────────────────────────────────────────── */
+        .so-search {
+            display: inline-flex; align-items: center; gap: 6px;
+            border: 1px solid var(--border-color); border-radius: 4px;
+            background: var(--card-bg); padding: 0 8px; height: 28px;
+        }
+        .so-search:focus-within { border-color: var(--so-blue); box-shadow: 0 0 0 2px rgba(52,152,219,0.18); }
+        .so-search .fa { color: var(--text-light); font-size: 11px; }
+        .so-search input {
+            border: none; outline: none; background: none; color: var(--text-color);
+            font-size: 12px; width: 190px; height: 100%; padding: 0;
+        }
+        .so-search input::placeholder { color: var(--text-light); }
+
+        /* ── Numbers ─────────────────────────────────────────────── */
+        .so-val { font-size: 13px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
+        .so-val--lg   { font-size: 15px; }
+        .so-val--zero { font-weight: 400; color: var(--text-light); }
+        .so-val--pos  { color: var(--so-green); }
+        .so-val--info { color: var(--so-info); }
+        .so-val--warn { color: var(--so-orange); }
+        .so-val--bad  { color: var(--so-red); }
+
+        /* ── Text ────────────────────────────────────────────────── */
+        .so-meta  { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+        .so-micro { font-size: 11px; color: var(--text-light); line-height: 1.4; }
+        .so-truncate { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 auto; }
+        a.so-truncate { display: inline-block; vertical-align: bottom; max-width: 100%; }
+        td:first-child .so-truncate { margin: 0; }
+        .so-stack > * + * { margin-top: 4px; }
+        .so-link { color: var(--so-info); font-weight: 500; text-decoration: none; }
+        .so-link:hover { color: var(--so-blue-d); text-decoration: underline; }
+        /* #007bff is too dark on the dark theme's near-black surfaces */
+        [data-theme="dark"] .so-card, [data-theme="dark"] .so-modal { --so-info: #5aa9f8; }
+
+        /* ── Chips ───────────────────────────────────────────────── */
+        .so-chip {
+            display: inline-block; font-size: 10px; font-weight: 600; line-height: 1.5;
+            padding: 1px 6px; border-radius: 3px; white-space: nowrap; text-decoration: none;
+            max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
+        }
+        .so-chip + .so-chip { margin-left: 4px; }
+        .so-chip--bom  { background: var(--so-blue) !important; color: #fff !important; }
+        a.so-chip--bom:hover { background: var(--so-blue-d) !important; color: #fff !important; }
+        .so-chip--sc   { background: var(--so-purple) !important; color: #fff !important; }
+        .so-chip--ok   { border: 1px solid var(--so-green);  color: var(--so-green); }
+        .so-chip--warn { border: 1px solid var(--so-orange); color: var(--so-orange); }
+        .so-chip--bad  { border: 1px solid var(--so-red);    color: var(--so-red); }
+
+        /* ── Status pill: solid fill, white text (as before) ─────── */
+        .so-pill {
+            display: inline-block; font-size: 11px; font-weight: 600; line-height: 1.4;
+            padding: 3px 10px; border-radius: 12px; color: #fff;
+            /* Wrap on word boundaries only — never nowrap (cuts off long
+               labels) and never word-break:break-word (splits a single word
+               like "Received" into "Rece"/"ived"). */
+            white-space: normal;
+            max-width: 100%;
+        }
+        /* A pill sitting directly against a following note/chip on the same
+           line (no whitespace in the source) must not read as glued together. */
+        .so-pill + .so-chip, .so-pill + .so-micro { margin-left: 6px; }
+        .so-pill--done    { background: var(--so-teal); }
+        .so-pill--ready   { background: var(--so-green); }
+        .so-pill--dn      { background: var(--so-info); }
+        .so-pill--partial { background: var(--so-orange); }
+        .so-pill--wait    { background: var(--so-amber); }
+        .so-pill--draft   { background: var(--so-gray); }
+        .so-pill--blocked { background: var(--so-red); }
+        .so-pill--planned { background: var(--so-purple); }
+
+        /* ── Next action ─────────────────────────────────────────── */
+        .so-action { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+        .so-action__note { font-size: 11px; color: var(--text-muted); }
+        .so-shortfall { font-size: 12px; font-weight: 700; color: var(--so-red); }
+        /* Labels here carry a qty suffix ("Create Delivery Note (400)") that
+           .so-btn's own base nowrap would otherwise force past the column's
+           width — wrap at word boundaries (never mid-word) instead of
+           letting the button overflow and read as cut off, on any screen
+           size, not just the narrow-viewport case below. */
+        .so-action .so-btn {
+            white-space: normal;
+            height: auto;
+            line-height: 1.3;
+            text-align: center;
+        }
+        /* Only shown when a cell offers 2+ real actions (so_build_action_html) —
+           a lone action never needs "this is the one to pick" or "or" against
+           nothing. Recommended sits directly above the primary button it labels. */
+        .so-action__tag {
+            font-size: 9px; font-weight: 700; color: var(--so-blue);
+            text-transform: uppercase; letter-spacing: .04em; line-height: 1;
+        }
+        .so-action__or {
+            font-size: 9px; font-weight: 700; color: var(--text-light);
+            text-transform: uppercase; letter-spacing: .06em; line-height: 1;
+        }
+        /* The non-recommended actions, side by side on one wrapped row
+           rather than one per line — see so_build_action_html. They are
+           deliberately smaller than the recommended button: at the full
+           .so-btn size two of them ("Open Pick List", "Pick 5 more") do not
+           fit this 200px column and wrap back to one per line, which is the
+           tall stack this exists to avoid. Labels stay — the point is to fit
+           every action in, not to hide any behind an icon or a menu. */
+        .so-action__alts {
+            display: flex; flex-wrap: wrap; gap: 4px; justify-content: center;
+            width: 100%;
+        }
+        .so-action__alts .so-btn {
+            font-size: 10px; padding: 3px 6px; gap: 0;
+        }
+        /* Icons go, labels stay: the icon costs ~12px a button, which is the
+           difference between two secondary actions sharing a line and each
+           taking its own. The recommended button above keeps its icon. */
+        .so-action__alts .so-btn i { display: none; }
+
+        /* ── Cell breakdown (POs / EWOs) ─────────────────────────── */
+        .so-brk { font-size: 11px; line-height: 1.5; }
+        .so-brk__label { font-weight: 600; color: var(--text-color); }
+        .so-brk__sub { color: var(--text-muted); }
+        .so-brk + .so-brk { margin-top: 6px; }
+
+        /* ── Nested RM pipeline: fills the row, marked by a left accent ── */
+        .so-rm-row > td { padding: 0 !important; }
+        .so-rm { border-left: 3px solid var(--so-blue); }
+        .so-rm__head {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            padding: 8px 12px; background: var(--subtle-fg);
+        }
+        .so-rm__title { font-size: 12px; font-weight: 600; color: var(--so-blue); }
+        .so-rm__spacer { flex: 1 1 auto; }
+        .so-rm__note { font-size: 11px; color: var(--text-muted); }
+        .so-rm__head .so-chip { max-width: 240px; }
+        /* A visible frame around the whole table — border-collapse merges
+           into it cleanly, so the RM card never looks like it bleeds
+           straight into the page at its own right/bottom edge. */
+        .so-rm table {
+            width: 100%; border-collapse: collapse; font-size: 12px;
+            border: 1px solid var(--border-color);
+            /* Six columns. With table-layout:fixed at width:100% the
+               table can never exceed its container, so on a narrow screen it
+               silently squeezed every column instead of scrolling — which is
+               what made the Status pill and the calc line run out of room in
+               the first place, and left the "scroll sideways" hint above it
+               with nothing to scroll. A floor means the .so-scroll wrapper
+               actually scrolls when there isn't room, and the percentage
+               widths apply as intended when there is. */
+            min-width: 820px;
+        }
+        /* Grey header, not a second blue bar — one blue header per card. */
+        .so-rm th {
+            background: var(--subtle-fg); color: var(--text-muted);
+            font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em;
+            padding: 10px 12px; text-align: center;
+            border: 1px solid var(--border-color);
+        }
+        .so-rm td {
+            padding: 12px 10px; text-align: center; vertical-align: middle;
+            border: 1px solid var(--border-color); line-height: 1.5;
+            /* table-layout is fixed, so anything that cannot wrap gets
+               visually cut off instead of widening its column. break-word
+               (not anywhere) so wrapping prefers spaces and only splits
+               inside a word when a single word genuinely cannot fit —
+               "anywhere" was chopping document ids like PUR-ORD-2026-00109
+               mid-token even when there was a space to break at. The
+               value+uom pairs that must stay on one line opt out with their
+               own nowrap span. */
+            overflow-wrap: break-word; white-space: normal;
+        }
+        .so-rm th { overflow-wrap: break-word; }
+        /* A status pill must WRAP rather than clip — "In Process at Jobber"
+           does not fit one line in this column at any sensible width, and
+           nowrap made it lose its last characters. It wraps as a block with
+           its own line-height so it still reads as one pill. */
+        .so-rm td .so-pill {
+            display: inline-block; max-width: 100%;
+            white-space: normal; line-height: 1.35; text-align: center;
+        }
+        .so-rm th:first-child, .so-rm td:first-child { text-align: left; }
+        /* Consistent vertical rhythm for a cell stacking several pieces
+           (a calc line, a value, a uom, a hint, a button) — one rule here
+           instead of an inline margin-top on every individual piece. */
+        .so-rm td > * + * { margin-top: 6px; }
+        .so-rm tbody tr:nth-child(even) td { background: var(--subtle-fg); }
+        .so-rm tbody tr:hover td { background: rgba(52, 152, 219, 0.07); }
+        /* "Why is none of it usable here?" — the claim ledger behind the
+           Usable Here figure. It is real detail people occasionally need,
+           but printing all of it on every row is what made this table
+           unreadable: each cell became five stacked numbers with no
+           hierarchy. Closed by default — the cell states the answer and one
+           plain-language reason; the arithmetic is one click away. */
+        .so-rm__why { margin-top: 4px; }
+        .so-rm__why > summary {
+            cursor: pointer; font-size: 11px; color: var(--so-blue);
+            list-style: none; display: inline-block;
+        }
+        .so-rm__why > summary::-webkit-details-marker { display: none; }
+        .so-rm__why > summary:hover { text-decoration: underline; }
+        .so-rm__ledger { margin-top: 4px; font-size: 11px; line-height: 1.7; text-align: left; }
+        .so-rm__ledger > div { display: flex; justify-content: space-between; gap: 10px; }
+        .so-rm__ledger > div.is-total {
+            border-top: 1px solid var(--border-color);
+            margin-top: 3px; padding-top: 3px; font-weight: 600;
+        }
+
+        /* ── Modal ───────────────────────────────────────────────── */
+        .so-modal { font-size: 13px; color: var(--text-color); }
+        .so-modal__lead { font-size: 12px; color: var(--text-muted); margin: 0 0 14px 0; }
+        .so-stats {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+            border: 1px solid var(--border-color); border-radius: 6px;
+            overflow: hidden; margin-bottom: 16px;
+        }
+        .so-stat { padding: 10px 12px; border-right: 1px solid var(--border-color); }
+        .so-stat:last-child { border-right: none; }
+        .so-stat__label { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+        .so-stat__value { font-size: 18px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+        .so-stat__unit { font-size: 11px; font-weight: 400; color: var(--text-muted); margin-left: 3px; }
+        .so-modal__section { margin-top: 18px; }
+        .so-modal__section:first-child { margin-top: 0; }
+        .so-modal__h {
+            font-size: 12px; font-weight: 600; color: var(--heading-color); margin-bottom: 8px;
+        }
+        .so-modal__h small { font-weight: 400; color: var(--text-muted); font-size: 11px; margin-left: 6px; }
+        .so-modal .so-table { border: 1px solid var(--border-color); }
+        .so-hint { font-size: 11px; color: var(--text-muted); margin: 12px 0 0 0; }
+
+        /* ── Alert callout ───────────────────────────────────────────
+           A proper card (icon badge + title + body + optional action
+           row), not just a tinted line of text — used wherever a dialog
+           needs to actually stop the reader (an existing draft, a
+           partial/excluded-lines note) rather than just footnote it. */
+        .so-alert {
+            display: flex; gap: 10px; align-items: flex-start;
+            padding: 12px 14px; border-radius: 8px; margin: 0 0 14px 0;
+            font-size: 12px; line-height: 1.5;
+        }
+        .so-alert__icon {
+            flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12px; color: #fff;
+        }
+        .so-alert__body { flex: 1 1 auto; min-width: 0; }
+        .so-alert__title { font-weight: 700; font-size: 12.5px; color: var(--heading-color); margin-bottom: 3px; }
+        .so-alert__text { color: var(--text-color); }
+        .so-alert__text b { font-weight: 700; }
+        .so-alert__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+        .so-alert--warning { background: rgba(253, 126, 20, 0.10); border: 1px solid rgba(253, 126, 20, 0.35); }
+        .so-alert--warning .so-alert__icon { background: var(--so-orange); }
+
+        .so-alert--info { background: rgba(52, 152, 219, 0.08); border: 1px solid rgba(52, 152, 219, 0.25); }
+        .so-alert--info .so-alert__icon { background: var(--so-blue); }
+
+        .so-alert--muted { background: var(--subtle-fg); border: 1px solid var(--border-color); }
+        .so-alert--muted .so-alert__icon { background: var(--so-gray); }
+
+        .so-draft-link {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 6px 11px; border-radius: 6px;
+            background: var(--card-bg); border: 1px solid var(--so-orange);
+            color: var(--so-orange) !important; font-weight: 600; font-size: 12px;
+            text-decoration: none !important; transition: background .12s, color .12s;
+        }
+        .so-draft-link:hover { background: var(--so-orange); color: #fff !important; }
+        /* Editable quantity on a draft Pick List row */
+        .so-qty-in {
+            width: 80px; padding: 4px 6px; text-align: right;
+            font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+            border: 1px solid var(--so-blue); border-radius: 4px;
+            background: var(--card-bg); color: var(--text-color);
+        }
+        .so-qty-in:focus { outline: none; box-shadow: 0 0 0 2px rgba(52,152,219,0.25); }
+
+        /* ── Empty states ────────────────────────────────────────── */
+        .so-empty { padding: 24px 16px; text-align: center; color: var(--text-muted); font-size: 12px; }
+        .so-empty--sm { padding: 12px 0; text-align: left; }
+
+        /* This table genuinely scrolls sideways on a narrow screen (see the
+           768px media query below), but a phone hides its scrollbar until you
+           touch it — with nothing else on screen, a table cut off at the edge
+           just looks broken. This line says outright that there's more to see
+           and which way to find it. Hidden on desktop, where it already fits. */
+        .so-scroll-hint { display: none; }
+
+        /* ── Responsive: tablet ──────────────────────────────────── */
+        @media (max-width: 768px) {
+            /* The header row (title + search/refresh/bulk-pick actions) already
+               wraps as two flex items via .so-card__head's flex-wrap; let the
+               actions themselves wrap too instead of overflowing the card. */
+            .so-card__actions { flex-wrap: wrap; row-gap: 8px; }
+            .so-search input { width: 130px; }
+
+            /* A long Next-Action label ("Create Sales Invoice", "Subcontract PO")
+               inside a table cell should wrap onto a second line rather than
+               force the column — and the table's own .so-scroll — wider than
+               it needs to be. */
+            .so-table td .so-btn {
+                white-space: normal;
+                height: auto;
+                line-height: 1.3;
+                word-break: break-word;
+            }
+
+            .so-scroll-hint {
+                display: flex;
+                align-items: center;
+                gap: 4px;
+                font-size: 10px;
+                font-weight: 700;
+                color: var(--so-blue);
+                padding: 6px 16px;
+                border-bottom: 1px solid var(--border-color);
+                background: var(--subtle-fg);
+            }
+        }
+
+        /* ── Responsive: phone ───────────────────────────────────── */
+        @media (max-width: 480px) {
+            .so-card__actions {
+                flex-direction: column;
+                align-items: stretch;
+                width: 100%;
+            }
+            .so-search { width: 100%; box-sizing: border-box; }
+            .so-search input { width: 100%; }
+
+            /* Chips are normally short enough to stay on one line, but a
+               longer label must still be able to wrap instead of forcing an
+               even wider horizontal scroll on its table. */
+            .so-chip { white-space: normal; font-size: 9px; }
+        }

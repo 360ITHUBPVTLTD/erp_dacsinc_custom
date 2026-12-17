@@ -91,6 +91,55 @@ frappe.ui.form.on('Sales Invoice', {
 		dacs_hide_create_buttons(frm, ['Payment Request', 'Invoice Discounting', 'Maintenance Schedule',
 			'Delivery Note', 'Dunning', 'Quality Inspection(s)', 'Payment']);
 		dacs_load_return_actions(frm);
+		// Approve Return button: only for draft non-POS returns, only for the configured approver.
+		if (cint(frm.doc.is_return) && !cint(frm.doc.is_pos) && frm.doc.docstatus === 0 && frappe.boot.si_return_approver) {
+			frm.add_custom_button(__('Approve Return'), () => {
+				const items = (frm.doc.items || []).map(it => ({
+					item_code: it.item_code, item_name: it.item_name,
+					qty: it.qty, rate: it.rate, amount: it.amount, uom: it.uom,
+				}));
+				const items_html = items.length
+					? `<table style="width:100%;border-collapse:collapse;margin-top:8px;">
+						<thead><tr>
+							<th style="text-align:left;padding:4px 8px;border-bottom:1px solid #ddd;">${__('Item')}</th>
+							<th style="text-align:right;padding:4px 8px;border-bottom:1px solid #ddd;">${__('Qty')}</th>
+							<th style="text-align:right;padding:4px 8px;border-bottom:1px solid #ddd;">${__('Rate')}</th>
+							<th style="text-align:right;padding:4px 8px;border-bottom:1px solid #ddd;">${__('Amount')}</th>
+						</tr></thead>
+						<tbody>${items.slice(0, 10).map(it =>
+							`<tr>
+								<td style="padding:4px 8px;">${frappe.utils.escape_html(it.item_name || it.item_code)}</td>
+								<td style="text-align:right;padding:4px 8px;">${Math.abs(flt(it.qty))} ${frappe.utils.escape_html(it.uom || '')}</td>
+								<td style="text-align:right;padding:4px 8px;">${format_currency(it.rate, frm.doc.currency)}</td>
+								<td style="text-align:right;padding:4px 8px;">${format_currency(Math.abs(flt(it.amount)), frm.doc.currency)}</td>
+							</tr>`
+						).join('')}${items.length > 10 ? `<tr><td colspan="4" style="padding:4px 8px;color:#0070ff;">+${items.length - 10} more</td></tr>` : ''}
+						</tbody></table>`
+					: `<div class="text-muted" style="margin-top:8px;">${__('No items')}</div>`;
+				const against = frm.doc.return_against
+					? `<div><b>${__('Against Invoice')}:</b> ${frappe.utils.escape_html(frm.doc.return_against)}</div>` : '';
+				const msg = `<div>
+					<div><b>${__('Customer')}:</b> ${frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer)}</div>
+					${against}
+					<div><b>${__('Return Total')}:</b> ${format_currency(frm.doc.grand_total, frm.doc.currency)}</div>
+					${items_html}
+				</div>`;
+				frappe.confirm(
+					`<b>${__('Approve Credit Note {0}?', [frm.doc.name])}</b>${msg}`,
+					() => {
+						frappe.call({
+							method: 'erp_dacsinc_custom.si_return_approval.approve_si_return',
+							args: { name: frm.doc.name },
+							callback: () => {
+								frappe.show_alert({ message: __('Credit Note approved and submitted.'), indicator: 'green' });
+								frm.reload_doc();
+							},
+						});
+					},
+					__('Approve Credit Note')
+				);
+			}).addClass('btn-success');
+		}
 		// Print with the copy choice — Original … Quadruplicate or All 4 (print_prompt.js ›
 		// dacs_print_copies); took over from the DB Client Script "sales invoice Form new"
 		// (patches/si_print_button_to_app.py). A Credit Note prints as such. Only once submitted.
