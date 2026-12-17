@@ -3,13 +3,16 @@
 Sales side  : Sales Invoices (Normal / POS) and Credit Notes.
 Purchase side: Purchase Invoices and Debit Notes.
 Side, Doc Type, and Invoice Type filters adapt the entire report context.
+Doc Type blank ("Doc Type: All") = invoices and credit / debit notes together.
 Tiles are display-only summaries; all filtering is via the filter bar.
 """
 
 import json
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import date_diff, flt, getdate, today
+
+RETURNS = ("Credit Note", "Debit Note")
 
 
 # ---------------------------------------------------------------------------
@@ -19,10 +22,11 @@ from frappe.utils import flt
 def execute(filters=None):
     filters  = frappe._dict(filters or {})
     side = filters.get("side") or "Sales"
+    # blank Doc Type = All (invoices + credit / debit notes), not a silent "Invoice"
     if side == "Purchase":
-        doc_type = filters.get("doc_type_pi") or "Invoice"
+        doc_type = filters.get("doc_type_pi") or "All"
     else:
-        doc_type = filters.get("doc_type") or "Invoice"
+        doc_type = filters.get("doc_type") or "All"
     filters["side"]     = side
     filters["doc_type"] = doc_type
 
@@ -56,36 +60,47 @@ def execute(filters=None):
 # ---------------------------------------------------------------------------
 
 def get_sales_columns(filters):
-    is_cn = (filters.get("doc_type") or "Invoice") in ("Credit Note", "Debit Note")
+    doc_type = filters.get("doc_type") or "All"
+    is_cn, is_all = doc_type in RETURNS, doc_type == "All"
     cols = [
-        {"fieldname": "sales_invoice",     "label": _("CN No" if is_cn else "Invoice No"),
+        {"fieldname": "sales_invoice",
+         "label": _("CN No" if is_cn else "Invoice / CN No" if is_all else "Invoice No"),
          "fieldtype": "Link", "options": "Sales Invoice", "width": 150},
         {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
         {"fieldname": "invoice_type",      "label": _("Type"),              "fieldtype": "Data",     "width": 80},
         {"fieldname": "customer_name",     "label": _("Customer"),          "fieldtype": "Data",     "width": 185},
+        {"fieldname": "taxable_value",     "label": _("Taxable Value"),     "fieldtype": "Currency", "width": 115},
+        {"fieldname": "gst_amount",        "label": _("GST"),               "fieldtype": "Currency", "width": 100},
         {"fieldname": "rounded_total",
-         "label": _("Amount Reversed" if is_cn else "Invoice Amount"),
+         "label": _("Amount Reversed" if is_cn else "Amount" if is_all else "Invoice Amount"),
          "fieldtype": "Currency", "width": 118},
         {"fieldname": "outstanding_amount","label": _("Outstanding"),       "fieldtype": "Currency", "width": 108},
         {"fieldname": "payment_status",    "label": _("Payment Status"),    "fieldtype": "Data",     "width": 108},
+        {"fieldname": "due_date",          "label": _("Due Date"),          "fieldtype": "Date",     "width": 90},
+        {"fieldname": "overdue_days",      "label": _("Overdue (Days)"),    "fieldtype": "Int",      "width": 95},
+        {"fieldname": "place_of_supply",   "label": _("Place of Supply"),   "fieldtype": "Data",     "width": 140},
         {"fieldname": "customer_group",    "label": _("Customer Group"),    "fieldtype": "Data",     "width": 100},
         {"fieldname": "customer_gstin",    "label": _("Customer GSTIN"),    "fieldtype": "Data",     "width": 148},
+        {"fieldname": "gst_category",      "label": _("GST Category"),      "fieldtype": "Data",     "width": 130},
         {"fieldname": "merchandiser",      "label": _("Merchandiser"),      "fieldtype": "Data",     "width": 118},
         {"fieldname": "sales_persons",     "label": _("Sales Person(s)"),   "fieldtype": "Data",     "width": 125},
+        {"fieldname": "order_category",    "label": _("Order Category"),    "fieldtype": "Data",     "width": 110},
         {"fieldname": "po_no",             "label": _("Customer PO No"),    "fieldtype": "Data",     "width": 115},
         {"fieldname": "po_date",           "label": _("PO Date"),           "fieldtype": "Date",     "width": 90},
         {"fieldname": "billing_address",   "label": _("Billing Address"),   "fieldtype": "Data",     "width": 112},
         {"fieldname": "shipping_address",  "label": _("Ship-to Address"),   "fieldtype": "Data",     "width": 112},
     ]
-    if is_cn:
-        cols.append({"fieldname": "return_against", "label": _("Original Invoice"),
-                     "fieldtype": "Link", "options": "Sales Invoice", "width": 150})
-    else:
+    if not is_cn:
         cols.append({"fieldname": "linked_credit_notes", "label": _("Credit Notes"),
                      "fieldtype": "Data", "width": 115})
+    if doc_type != "Invoice":
+        cols.append({"fieldname": "return_against", "label": _("Original Invoice"),
+                     "fieldtype": "Link", "options": "Sales Invoice", "width": 150})
     cols += [
         {"fieldname": "so_no",             "label": _("SO No"),             "fieldtype": "Data",     "width": 115},
         {"fieldname": "delivery_note",     "label": _("DC No"),             "fieldtype": "Data",     "width": 115},
+        {"fieldname": "einvoice_status",   "label": _("e-Invoice"),         "fieldtype": "Data",     "width": 100},
+        {"fieldname": "ewaybill",          "label": _("e-Way Bill"),        "fieldtype": "Data",     "width": 120},
         {"fieldname": "mode_of_payment",   "label": _("Mode of Payment"),   "fieldtype": "Data",     "width": 112},
         {"fieldname": "pos_profile",       "label": _("POS Profile"),       "fieldtype": "Link",
          "options": "POS Profile", "width": 100},
@@ -102,31 +117,40 @@ def get_sales_columns(filters):
 
 
 def get_purchase_columns(filters):
-    is_dn = (filters.get("doc_type") or "Invoice") in ("Credit Note", "Debit Note")
+    doc_type = filters.get("doc_type") or "All"
+    is_dn, is_all = doc_type in RETURNS, doc_type == "All"
     cols = [
-        {"fieldname": "purchase_invoice",  "label": _("DN No" if is_dn else "Bill No"),
+        {"fieldname": "purchase_invoice",
+         "label": _("DN No" if is_dn else "Bill / DN No" if is_all else "Bill No"),
          "fieldtype": "Link", "options": "Purchase Invoice", "width": 150},
         {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
         {"fieldname": "supplier_name",     "label": _("Supplier"),          "fieldtype": "Data",     "width": 185},
+        {"fieldname": "taxable_value",     "label": _("Taxable Value"),     "fieldtype": "Currency", "width": 115},
+        {"fieldname": "gst_amount",        "label": _("GST"),               "fieldtype": "Currency", "width": 100},
         {"fieldname": "rounded_total",
-         "label": _("Amount Reversed" if is_dn else "Bill Amount"),
+         "label": _("Amount Reversed" if is_dn else "Amount" if is_all else "Bill Amount"),
          "fieldtype": "Currency", "width": 118},
         {"fieldname": "outstanding_amount","label": _("Outstanding"),       "fieldtype": "Currency", "width": 108},
         {"fieldname": "payment_status",    "label": _("Payment Status"),    "fieldtype": "Data",     "width": 108},
+        {"fieldname": "due_date",          "label": _("Due Date"),          "fieldtype": "Date",     "width": 90},
+        {"fieldname": "overdue_days",      "label": _("Overdue (Days)"),    "fieldtype": "Int",      "width": 95},
+        {"fieldname": "place_of_supply",   "label": _("Place of Supply"),   "fieldtype": "Data",     "width": 140},
         {"fieldname": "supplier_group",    "label": _("Supplier Group"),    "fieldtype": "Data",     "width": 100},
         {"fieldname": "supplier_gstin",    "label": _("Supplier GSTIN"),    "fieldtype": "Data",     "width": 148},
+        {"fieldname": "gst_category",      "label": _("GST Category"),      "fieldtype": "Data",     "width": 130},
         {"fieldname": "bill_no",           "label": _("Supplier Invoice No"),"fieldtype": "Data",    "width": 128},
         {"fieldname": "bill_date",         "label": _("Supplier Inv Date"), "fieldtype": "Date",     "width": 100},
         {"fieldname": "billing_address",   "label": _("Billing Address"),   "fieldtype": "Data",     "width": 112},
         {"fieldname": "shipping_address",  "label": _("Ship-to Address"),   "fieldtype": "Data",     "width": 112},
     ]
-    if is_dn:
-        cols.append({"fieldname": "return_against", "label": _("Original Invoice"),
-                     "fieldtype": "Link", "options": "Purchase Invoice", "width": 150})
-    else:
+    if not is_dn:
         cols.append({"fieldname": "linked_debit_notes", "label": _("Debit Notes"),
                      "fieldtype": "Data", "width": 115})
+    if doc_type != "Invoice":
+        cols.append({"fieldname": "return_against", "label": _("Original Invoice"),
+                     "fieldtype": "Link", "options": "Purchase Invoice", "width": 150})
     cols += [
+        {"fieldname": "ewaybill",          "label": _("e-Way Bill"),        "fieldtype": "Data",    "width": 120},
         {"fieldname": "mode_of_payment",   "label": _("Mode of Payment"),   "fieldtype": "Data",    "width": 112},
         {"fieldname": "purchase_order",    "label": _("PO No"),              "fieldtype": "Data",    "width": 115},
         {"fieldname": "remarks",           "label": _("Remarks"),            "fieldtype": "Data",    "width": 145},
@@ -182,11 +206,12 @@ def get_sales_data(filters):
         conditions.append("cust.custom_merchandiser_user = %(merchandiser)s")
         params["merchandiser"] = filters.merchandiser
 
-    doc_type = filters.get("doc_type") or "Invoice"
-    if doc_type in ("Credit Note", "Debit Note"):
+    doc_type = filters.get("doc_type") or "All"
+    if doc_type in RETURNS:
         conditions.append("si.is_return = 1")
-    else:
+    elif doc_type == "Invoice":
         conditions.append("si.is_return = 0")
+    # All: invoices and credit notes together
 
     cust_join = (
         "LEFT JOIN `tabCustomer` cust ON cust.name = si.customer"
@@ -197,22 +222,33 @@ def get_sales_data(filters):
         if _has_merch_field else "NULL AS merchandiser_user,"
     )
     gstin_col  = "si.billing_address_gstin AS customer_gstin," if _has_cust_gstin else "NULL AS customer_gstin,"
+    # India Compliance / custom fields: NULL where a site doesn't have them
+    gst_cols = _cols("Sales Invoice", "si", ("place_of_supply", "gst_category", "einvoice_status", "irn", "ewaybill"))
+    order_cat = (
+        "GROUP_CONCAT(DISTINCT so.custom_order_category ORDER BY so.custom_order_category SEPARATOR ', ')"
+        if frappe.db.has_column("Sales Order", "custom_order_category") else "NULL"
+    )
     where = " AND ".join(conditions)
 
+    # Payments are read on their own below: joined here they repeated once per item line.
     rows = frappe.db.sql(f"""
         SELECT
             si.name             AS sales_invoice,
             si.posting_date,
+            si.due_date,
             si.customer,
             si.customer_name,
             si.customer_group,
             {gstin_col}
+            {gst_cols}
             si.po_no,
             si.po_date,
             si.customer_address,
             si.shipping_address_name,
             si.remarks,
             {merch_col}
+            si.net_total                AS taxable_value,
+            si.total_taxes_and_charges  AS gst_amount,
             IFNULL(NULLIF(si.rounded_total, 0), si.grand_total) AS rounded_total,
             si.outstanding_amount,
             si.is_pos,
@@ -223,12 +259,11 @@ def get_sales_data(filters):
                 ORDER BY sii.sales_order SEPARATOR ', ')   AS so_raw,
             GROUP_CONCAT(DISTINCT sii.delivery_note
                 ORDER BY sii.delivery_note SEPARATOR ', ') AS delivery_note_raw,
-            GROUP_CONCAT(CONCAT(sip.mode_of_payment, '::', IFNULL(sip.amount, 0))
-                ORDER BY sip.mode_of_payment SEPARATOR '~~') AS pos_mop
+            {order_cat} AS order_category_raw
         FROM `tabSales Invoice` si
         {cust_join}
-        LEFT JOIN `tabSales Invoice Item`    sii ON sii.parent = si.name
-        LEFT JOIN `tabSales Invoice Payment` sip ON sip.parent = si.name
+        LEFT JOIN `tabSales Invoice Item` sii ON sii.parent = si.name
+        LEFT JOIN `tabSales Order`        so  ON so.name = sii.sales_order
         WHERE {where}
         GROUP BY si.name
         ORDER BY si.posting_date DESC, si.name DESC
@@ -238,6 +273,18 @@ def get_sales_data(filters):
         return rows
 
     si_names = [r.sales_invoice for r in rows]
+
+    # POS payments (Sales Invoice Payment), one amount per mode; modes with nothing paid left out
+    pos_mop_map = {}
+    for p in frappe.db.sql("""
+        SELECT parent, mode_of_payment, SUM(amount) AS amount
+        FROM `tabSales Invoice Payment`
+        WHERE parent IN %(names)s AND parenttype = 'Sales Invoice'
+        GROUP BY parent, mode_of_payment
+        HAVING SUM(amount) != 0
+        ORDER BY parent, mode_of_payment
+    """, {"names": tuple(si_names)}, as_dict=True):
+        pos_mop_map.setdefault(p.parent, []).append(f"{p.mode_of_payment}::{flt(p.amount)}")
 
     # Payment Entry MOP
     pe_mop_map  = {}
@@ -271,7 +318,7 @@ def get_sales_data(filters):
 
     # Linked Credit Notes
     cn_map = {}
-    if doc_type not in ("Credit Note", "Debit Note"):
+    if doc_type not in RETURNS:
         ph = ", ".join(["%s"] * len(si_names))
         for cn in frappe.db.sql(
             f"SELECT name, return_against FROM `tabSales Invoice`"
@@ -308,8 +355,13 @@ def get_sales_data(filters):
         r.merchandiser   = user_name_map.get(r.merchandiser_user or "", r.merchandiser_user or "")
         r.sales_persons  = sp_map.get(r.sales_invoice, "")
         r.customer_gstin = r.customer_gstin or ""
+        r.order_category = r.order_category_raw or ""
+        r.overdue_days   = _overdue_days(r)
+        # e-Invoice: India Compliance's status; an IRN without one reads Generated
+        r.einvoice_status = r.einvoice_status or ("Generated" if r.get("irn") else "")
+        r.ewaybill       = r.ewaybill or ""
 
-        raw_mop = (r.pos_mop or "").strip() or pe_mop_map.get(r.sales_invoice, "")
+        raw_mop = "~~".join(pos_mop_map.get(r.sales_invoice, [])) or pe_mop_map.get(r.sales_invoice, "")
         mop_dict = {}
         for part in (raw_mop.split("~~") if raw_mop else []):
             if "::" in part:
@@ -352,7 +404,7 @@ def get_sales_data(filters):
 
     # Post-query filters (derived fields)
     rows = _apply_list_filter(rows, "payment_status", filters.get("payment_status"))
-    if doc_type not in ("Credit Note", "Debit Note"):
+    if doc_type not in RETURNS:
         rows = _apply_invoice_type_filter(rows, filters.get("invoice_type"))
 
     return rows
@@ -389,27 +441,33 @@ def get_purchase_data(filters):
     if _has_supp_gstin and filters.get("no_gstin"):
         conditions.append("(pi.supplier_gstin IS NULL OR pi.supplier_gstin = '')")
 
-    doc_type = filters.get("doc_type") or "Invoice"
-    if doc_type in ("Credit Note", "Debit Note"):
+    doc_type = filters.get("doc_type") or "All"
+    if doc_type in RETURNS:
         conditions.append("pi.is_return = 1")
-    else:
+    elif doc_type == "Invoice":
         conditions.append("pi.is_return = 0")
+    # All: bills and debit notes together
 
     where = " AND ".join(conditions)
+    gst_cols = _cols("Purchase Invoice", "pi", ("place_of_supply", "gst_category", "ewaybill"))
 
     rows = frappe.db.sql(f"""
         SELECT
             pi.name             AS purchase_invoice,
             pi.posting_date,
+            pi.due_date,
             pi.supplier,
             pi.supplier_name,
             pi.supplier_group,
             {"pi.supplier_gstin," if _has_supp_gstin else "NULL AS supplier_gstin,"}
+            {gst_cols}
             pi.bill_no,
             pi.bill_date,
             pi.supplier_address,
             pi.shipping_address,
             pi.remarks,
+            pi.net_total                AS taxable_value,
+            pi.total_taxes_and_charges  AS gst_amount,
             IFNULL(NULLIF(pi.rounded_total, 0), pi.grand_total) AS rounded_total,
             pi.outstanding_amount,
             pi.is_return,
@@ -447,7 +505,7 @@ def get_purchase_data(filters):
         pe_name_map[p.pi] = p.pe_names or ""
 
     dn_map = {}
-    if doc_type not in ("Credit Note", "Debit Note"):
+    if doc_type not in RETURNS:
         ph = ", ".join(["%s"] * len(pi_names))
         for dn in frappe.db.sql(
             f"SELECT name, return_against FROM `tabPurchase Invoice`"
@@ -469,6 +527,8 @@ def get_purchase_data(filters):
         r.bill_date      = r.bill_date or None
         r.remarks        = r.remarks   or ""
         r.supplier_gstin = r.supplier_gstin or ""
+        r.overdue_days   = _overdue_days(r)
+        r.ewaybill       = r.ewaybill or ""
 
         raw_mop = pe_mop_map.get(r.purchase_invoice, "")
         mop_dict = {}
@@ -511,6 +571,22 @@ def get_purchase_data(filters):
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
+
+def _cols(doctype, alias, fields):
+    """`alias.field,` for each field the doctype has, else `NULL AS field,`."""
+    return "".join(
+        f"{alias}.`{f}` AS {f}," if frappe.db.has_column(doctype, f) else f"NULL AS {f},"
+        for f in fields
+    )
+
+
+def _overdue_days(r):
+    """Days past the due date while something is still outstanding (invoices only), else None."""
+    if r.is_return or flt(r.outstanding_amount) <= 0 or not r.get("due_date"):
+        return None
+    days = date_diff(getdate(today()), getdate(r.due_date))
+    return days if days > 0 else None
+
 
 def _payment_status(out, total, is_return):
     if is_return:

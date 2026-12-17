@@ -26,21 +26,28 @@ def get_columns():
     ]
 
 def get_data(filters):
-    # Fetch Parent data
-    claims = frappe.db.get_list("Expense Claim", 
-        fields=["name", "employee", "status", "total_claimed_amount", 
+    filters = frappe._dict(filters or {})
+    # Fetch Parent data — Employee filter here; Status (blank = all) on the computed Approval Status below
+    conds = {"docstatus": ["<", 2]}  # Exclude cancelled
+    if filters.get("employee"):
+        conds["employee"] = filters.employee
+    claims = frappe.db.get_list("Expense Claim",
+        fields=["name", "employee", "status", "approval_status", "total_claimed_amount",
                 "total_sanctioned_amount", "total_amount_reimbursed", "docstatus"],
-        filters={"docstatus": ["<", 2]} # Exclude cancelled
+        filters=conds,
     )
+    if not claims:
+        return []
 
-    # Fetch Child data for comma-separated formatting
-    # This avoids doing a database query inside the loop for performance
+    # Fetch Child data for comma-separated formatting (only these claims' rows, one query)
     child_items = frappe.db.sql("""
-        SELECT 
-            parent, 
+        SELECT
+            parent,
             CONCAT(expense_type, ': ', amount) as detail
         FROM `tabExpense Claim Detail`
-    """, as_dict=True)
+        WHERE parenttype = 'Expense Claim' AND parent IN %(names)s
+        ORDER BY parent, idx
+    """, {"names": tuple(c.name for c in claims)}, as_dict=True)
 
     # Group child items by parent name
     items_by_parent = {}
@@ -65,21 +72,24 @@ def get_data(filters):
             "expense_csv": ", ".join(items_by_parent.get(doc.name, [])),
         }
 
-        # Logic for "Approved Not Paid", "Partially Paid"
-        if doc.status == "Rejected":
+        # From the claim's own Approval Status (Draft / Approved / Rejected), then what was paid of the sanctioned
+        # amount. A draft is pending whatever its sanctioned amount; an approved claim with nothing (left) to pay
+        # is "Approved".
+        if doc.status == "Rejected" or doc.approval_status == "Rejected":
             row["approval_status"] = "Rejected"
+        elif doc.docstatus == 0 or doc.approval_status != "Approved":
+            row["approval_status"] = "Pending Approval"
         elif doc.status == "Paid":
             row["approval_status"] = "Fully Paid"
-        elif doc.total_sanctioned_amount > 0:
-            if doc.total_amount_reimbursed == 0:
-                row["approval_status"] = "Approved (Unpaid)"
-            elif doc.total_amount_reimbursed < doc.total_sanctioned_amount:
-                row["approval_status"] = "Partially Paid"
-            else:
-                row["approval_status"] = "Approved"
+        elif flt(doc.total_sanctioned_amount) > 0 and flt(doc.total_amount_reimbursed) == 0:
+            row["approval_status"] = "Approved (Unpaid)"
+        elif 0 < flt(doc.total_amount_reimbursed) < flt(doc.total_sanctioned_amount):
+            row["approval_status"] = "Partially Paid"
         else:
-            row["approval_status"] = "Pending Approval"
+            row["approval_status"] = "Approved"
 
+        if filters.get("status") and row["approval_status"] != filters.status:
+            continue
         result.append(row)
 
     return result
