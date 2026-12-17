@@ -103,29 +103,31 @@ doctype_js = {
 	"Lead": "public/js/lead.js",
 	# a typed Price List Rate is kept on Qty / UOM / Customer change; a new Price List re-prices all lines
 	# (keep_price_list_rate.js, also on Quotation and Sales Invoice)
-	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js"],
+	# bulk_flag_form.js: "BULK PRODUCTION" flag on documents that belong to a bulk / make-to-stock order (bulk_order.py)
+	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
 	"Item": "public/js/item.js",
-	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/item_rate_history.js"],
-	"Purchase Invoice": "public/js/purchase_invoice.js",
-	"Material Request": ["public/js/so_qty_cap.js", "public/js/material_request.js", "public/js/pos_stock.js"],
+	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/bulk_flag_form.js"],
+	"Material Request": ["public/js/so_qty_cap.js", "public/js/material_request.js", "public/js/pos_stock.js", "public/js/bulk_flag_form.js"],
 	# "Material Transfer Challan" quick-print button (Material Transfer DAC format) — stock_entry_print.js
 	"Stock Entry": ["public/js/pos_stock.js", "public/js/stock_entry_type_filter.js", "public/js/stock_entry_embroidery.js", "public/js/stock_entry_print.js"],
 	"BOM": "public/js/bom.js",
-	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js"],
-	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/item_rate_history.js"],
+	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
 	# the "Merchant Export - GST 0.1%" tick (merchant_export.py)
 	"Quotation": ["public/js/merchant_export.js", "public/js/keep_price_list_rate.js"],
 	# Purchase Return: Debit Note status + "Make Debit Note" (return_goods.py)
-	"Purchase Receipt": "public/js/purchase_receipt.js",
+	"Purchase Receipt": ["public/js/purchase_receipt.js", "public/js/bulk_flag_form.js"],
 	"Pick List": "public/js/pick_list.js",
-	# Account Summary at the top of the form (public/js/party_summary.js, party_balance.py)
-	"Customer": ["public/js/customer.js", "public/js/party_summary.js"],
-	"Supplier": "public/js/party_summary.js",
+	# Account Summary at the top of the form (public/js/party_summary.js, party_balance.py);
+	# the "Overview" tab content (public/js/party_overview.js, party_overview.py)
+	"Customer": ["public/js/customer.js", "public/js/party_summary.js", "public/js/party_overview.js"],
+	"Supplier": ["public/js/party_summary.js", "public/js/party_overview.js"],
 	# "Outstanding" → Group Outstanding page (party_group.py)
 	"Customer Group": "public/js/party_group_form.js",
 	"Supplier Group": "public/js/party_group_form.js",
 	# job work is received from the Sub PO ("Receive Finished Goods"), not from the SCO
-	"Subcontracting Order": "public/js/subcontracting_order.js"
+	"Subcontracting Order": ["public/js/subcontracting_order.js", "public/js/bulk_flag_form.js"]
 }
 doctype_list_js = {
 	"Lead": "public/js/lead_list.js",
@@ -450,6 +452,8 @@ doc_events = {
             "erp_dacsinc_custom.merchant_export.guard_merchant_export",
             # stamp "Pending Approval" on draft non-POS returns (si_return_approval.py)
             "erp_dacsinc_custom.si_return_approval.set_si_return_approval_status",
+            # a bulk / make-to-stock order is produced into stock, never invoiced (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.guard_no_sales_docs_for_bulk",
         ],
         "before_submit": [
             "erp_dacsinc_custom.custom_script.guard_so_fulfillment_route_lock",
@@ -499,6 +503,8 @@ doc_events = {
             "erp_dacsinc_custom.tax_category.set_document_tax_category",
             # the "Merchant Export - GST 0.1%" tick puts every line on GST 0.1% (merchant_export.py)
             "erp_dacsinc_custom.merchant_export.apply_document_tick",
+            # mirror the Bulk Production customer flag onto the order (bulk_order.py); 0 for every real order
+            "erp_dacsinc_custom.bulk_order.set_bulk_flag",
         ],
        "validate": [
             "erp_dacsinc_custom.custom_script.validate_non_zero_rate",
@@ -520,6 +526,8 @@ doc_events = {
             "erp_dacsinc_custom.custom_script.guard_dn_items_locked_to_pick_list",
             # GST 0.1% lines only for a merchant exporter (merchant_export.py)
             "erp_dacsinc_custom.merchant_export.guard_merchant_export",
+            # a bulk / make-to-stock order is produced into stock, never delivered (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.guard_no_sales_docs_for_bulk",
         ],
         "before_submit": [
             "erp_dacsinc_custom.custom_script.guard_so_fulfillment_route_lock",
@@ -558,11 +566,17 @@ doc_events = {
         # a return sends stock back out; cancelling takes the received stock away (stock_hold.py)
         "before_submit": "erp_dacsinc_custom.stock_hold.guard_return",
         "before_cancel": "erp_dacsinc_custom.stock_hold.guard_cancel",
-        "on_submit": "erp_dacsinc_custom.purchase_order.create_putaway_picklist",
+        "on_submit": [
+            "erp_dacsinc_custom.purchase_order.create_putaway_picklist",
+            # a fully-produced bulk make-to-stock order is auto-Closed on receipt (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.maybe_autoclose",
+        ],
         "on_update": "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
         "on_cancel": [
             "erp_dacsinc_custom.purchase_order.delete_putaway_picklist",
             "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
+            # ...and re-opened if this cancel leaves it no longer fully produced (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.reopen_on_cancel",
         ]
     },
     # "Customer": {
@@ -598,6 +612,8 @@ doc_events = {
         "validate": [
             "erp_dacsinc_custom.custom_customer.guard_protected_customer_fields",
             "erp_dacsinc_custom.tax_category.customer_validate",
+            # only Admin / Production Manager may mark a Bulk Production Customer (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.guard_bulk_customer_flag",
         ],
         "on_update": "erp_dacsinc_custom.custom_customer.update_customer_sharing",
         # no "Billing this year / Total Unpaid" for users without invoice access (invoice_money.py)
@@ -778,8 +794,12 @@ doc_events = {
             # can't pick more than is free of other orders' holds (stock_hold.py)
             "erp_dacsinc_custom.stock_hold.guard_pick_list_submit",
         ],
-        # ...nor deleted / cut below the qty that is out at the jobber.
-        "validate": "erp_dacsinc_custom.so_embroidery.guard_pick_list_hold_edit",
+        "validate": [
+            # ...nor deleted / cut below the qty that is out at the jobber.
+            "erp_dacsinc_custom.so_embroidery.guard_pick_list_hold_edit",
+            # a bulk / make-to-stock order is produced into stock, never picked (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.guard_no_sales_docs_for_bulk",
+        ],
         # after ERPNext's own allocation: a draft only claims stock that is free for it (stock_hold.py)
         "before_save": "erp_dacsinc_custom.stock_hold.fit_pick_list_to_free",
         "on_trash": "erp_dacsinc_custom.so_embroidery.guard_pick_list_hold_edit",
@@ -802,8 +822,13 @@ doc_events = {
         "before_insert": "erp_dacsinc_custom.draft_guard.guard_duplicate_draft",
         "before_submit": "erp_dacsinc_custom.stock_hold.guard_return",
         "before_cancel": "erp_dacsinc_custom.stock_hold.guard_cancel",
+        # a fully-produced bulk make-to-stock order is auto-Closed on receipt (bulk_order.py)
+        "on_submit": "erp_dacsinc_custom.bulk_order.maybe_autoclose",
         "on_update": "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
-        "on_cancel": "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
+        "on_cancel": [
+            "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
+            "erp_dacsinc_custom.bulk_order.reopen_on_cancel",
+        ],
     },
     "Embroidery Work Order": {
         "on_update": "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
@@ -828,6 +853,8 @@ doc_events = {
             "erp_dacsinc_custom.order_flow_permissions.sync_sales_order_final_approver_role",
             # Tab / sub-tab roles changed here reach the /roles-and-permissions tab sheet.
             "erp_dacsinc_custom.access_reverse.on_admin_settings_update",
+            # same bridge-role mechanism for the Bulk Production Approval list (bulk_order.py)
+            "erp_dacsinc_custom.bulk_order.sync_approver_role",
         ]
     }
 }
@@ -871,6 +898,12 @@ after_migrate = [
     "erp_dacsinc_custom.access_sync.apply_flagged_profiles",
     # Item / Quotation / SO / SI Item › "Exclude from Overall Discount". Idempotent.
     "erp_dacsinc_custom.overall_discount.create_fields",
+    # Bulk / make-to-stock: Customer "Bulk Production Customer" + Sales Order bulk flag / produce-mode fields,
+    # Bulk Order Approver role, the "Bulk Approve" workflow transitions (added — never a rebuild), approver
+    # sync (bulk_order.py). Idempotent. The Order Flow page reads custom_is_bulk_order on every load.
+    "erp_dacsinc_custom.bulk_order.setup",
+    # Customer / Supplier › "Overview" tab (last) + HTML field (party_overview.py). Idempotent.
+    "erp_dacsinc_custom.party_overview.setup_fields",
 ]
 
 # Ships these Custom Fields with the app rather than leaving them to be

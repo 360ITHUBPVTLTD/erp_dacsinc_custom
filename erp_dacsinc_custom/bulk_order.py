@@ -84,12 +84,52 @@ def ensure_approver_role():
 		r.insert(ignore_permissions=True)
 
 
+def ensure_bulk_workflow():
+	"""Add the bulk pieces to the existing Sales Order Workflow — ADD ONLY, never a rebuild.
+
+	setup_sales_order_workflow(force=True) empties and re-creates every state and transition, which would
+	wipe the rows other patches added once on live (e.g. sales_team_approved_state_edit /
+	sales_team_approved_all_edit add Approved-state edit roles the rebuild does not re-create). So here:
+	  - the "Bulk Approve" Draft → Approved transition, one row per allowed role, if missing;
+	  - the "not a bulk order" condition on Draft → Submit for Merchandiser Approval, only where that row
+	    has no condition yet (a normal order — flag 0 / NULL — still matches, so it is unchanged).
+	Every other state / transition is left exactly as it is. Saves only when something was added."""
+	if not frappe.db.exists("Workflow", "Sales Order Workflow"):
+		return   # a fresh site builds the whole workflow (bulk rows included) in setup_sales_order_workflow
+	if not frappe.db.exists("Workflow Action Master", APPROVE_ACTION):
+		frappe.get_doc({"doctype": "Workflow Action Master",
+		                "workflow_action_name": APPROVE_ACTION}).insert(ignore_permissions=True)
+	wf = frappe.get_doc("Workflow", "Sales Order Workflow")
+	if not any(s.state == "Approved" for s in wf.states):
+		return
+	changed = False
+	have = {(t.state, t.action, t.allowed) for t in wf.transitions}
+	for role in ("System Manager", "Super Admin", APPROVER_ROLE):
+		if ("Draft", APPROVE_ACTION, role) in have or not frappe.db.exists("Role", role):
+			continue
+		wf.append("transitions", {
+			"state": "Draft", "action": APPROVE_ACTION, "next_state": "Approved", "allowed": role,
+			"condition": f"doc.{SO_FLAG} == 1", "allow_self_approval": 1,
+		})
+		changed = True
+	for t in wf.transitions:
+		if t.state == "Draft" and t.action == "Submit for Merchandiser Approval" and not (t.condition or "").strip():
+			t.condition = f"doc.{SO_FLAG} != 1"
+			changed = True
+	if changed:
+		wf.flags.ignore_permissions = True
+		wf.save()
+		frappe.clear_cache(doctype="Sales Order")
+
+
 def setup(*args, **kwargs):
+	"""after_migrate — idempotent and additive. Creates the bulk fields (Customer "Bulk Production Customer",
+	Sales Order bulk flag / produce mode), the approver role, adds the Bulk Approve transitions and syncs the
+	approver role. The internal "Bulk Production (Stock)" customer is NOT created here — get_bulk_meta /
+	create_bulk_so create it on first use (ensure_bulk_customer)."""
 	setup_fields()
 	ensure_approver_role()
-	ensure_bulk_customer()
-	from erp_dacsinc_custom.order_flow_api import setup_sales_order_workflow
-	setup_sales_order_workflow(force=True)   # adds the Bulk Approve transition (gated on the role)
+	ensure_bulk_workflow()
 	sync_approver_role()
 
 
