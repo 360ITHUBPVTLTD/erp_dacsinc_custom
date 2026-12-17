@@ -2502,4 +2502,6 @@ together. So the other ways in are not offered: the Subcontracting Order form hi
 Subcontracting Receipt** (`public/js/subcontracting_order.js`, with a note linking back to the PO), and
 the Job Work › Sub Receipts table shows "Receive from the Sub PO: Receive Finished Goods" instead of a
 Create Subcontracting Receipt button. The standard receipt buttons on the subcontract PO itself were
-already removed.
+already removed. The Order Flow **Embroidery - Full Piece** list doesn't offer it either — a Full Piece
+row has only **Receive from Jobber** (the embroidery return); the same shortcut still appears on an
+**Embroidery - Panel** row once its panel job is closed (`load_ewo_receive_actions`, panel rows only).
