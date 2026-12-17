@@ -217,7 +217,7 @@ def _get_scr_rows(filters):
             scr.supplier_name,
             scr.supplier,
             scr.status,
-            COALESCE(scr.grand_total, 0)                                    AS grand_total,
+            COALESCE(scr.total, 0)                                          AS grand_total,
             SUM(IFNULL(scri.received_qty, 0))                               AS received_qty,
             SUM(IFNULL(scri.qty, 0))                                        AS accepted_qty,
             SUM(IFNULL(scri.rejected_qty, 0))                               AS rejected_qty,
