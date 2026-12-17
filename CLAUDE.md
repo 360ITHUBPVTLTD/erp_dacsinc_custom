@@ -84,6 +84,8 @@ previously-buggy edge cases — are documented in `docs/`:
   stock only), the Break Kit value split, Production Manager only (Admin Settings + access sheet row).
 - `docs/stock-hold.md` — stock held for Sales Orders (Pick Lists, jobber, earmarks)
   can't be delivered, moved, reconciled or cancelled away by anything else.
+- `docs/tds-report.md` — TDS Register: every TDS deducted (bill Deduct rows, Pay-prompt TDS, Journal Entries) and
+  deposited, read from the TDS ledgers' GL; section per ledger, PAN / No PAN, by ledger / month (due 7th) / supplier.
 - `docs/reports.md` — Script Reports: a blank Select option is labelled `<Filter>: All` and must mean All in the
   Python; Finance Billing and Collections (Doc Type All, GST / due / place-of-supply columns, POS payment modes
   without the row-multiplying join); Expense Claim Summary statuses and filters.
