@@ -668,6 +668,10 @@ def closing_excel(d):
 		  [16, 22, 30, 18, 14, 8, 8, 14, 14, 12, 12, 12])
 	sheet(wb.create_sheet("Payments"), ["Invoice", "Mode of Payment", "Amount"],
 		  [[p.parent, p.mode_of_payment, flt(p.amount)] for p in d.payments], [16, 26, 12])
+	# letter head on top of every sheet (docs/export-letter-head.md)
+	from erp_dacsinc_custom.export_letter_head import add_to_workbook
+	add_to_workbook(wb, f"POS Closing — {c.pos_profile} — {formatdate(c.posting_date, 'dd-MM-yyyy')}", [c.name],
+		company=c.company)
 	buf = io.BytesIO()
 	wb.save(buf)
 	return buf.getvalue()

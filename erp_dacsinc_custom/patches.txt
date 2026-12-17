@@ -78,3 +78,4 @@ erp_dacsinc_custom.patches.sales_team_approved_all_edit #2026-12-11 Approved wor
 erp_dacsinc_custom.patches.set_embroidery_receive_allowance #2026-12-16 default Admin Settings 'Embroidery Receive Allowance (%)' (Panel + Full Piece) to 30
 erp_dacsinc_custom.patches.set_max_extra_rm_percent #2026-12-16 default Admin Settings 'Max Extra Raw Material to Jobber (%)' (Send Extra RM cap)
 erp_dacsinc_custom.patches.remove_bulk_production_plan #2026-12-16 drop the retired Bulk Production Plan doctype + its custom fields (superseded by bulk_order.py)
+erp_dacsinc_custom.patches.set_export_letter_head #2026-12-17 Admin Settings 'Letter Head on Exports' = DAC Letter Header (report / list / dashboard exports)

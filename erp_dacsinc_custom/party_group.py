@@ -282,8 +282,8 @@ def get_party_view(party_type, party, from_date=None, to_date=None, company=None
 
 
 def _letter_head_html(company):
-	"""the company's default letter head, rendered, for the page's Print (same as the statement of account)"""
-	from frappe.www.printview import get_letter_head
+	"""the export letter head, rendered, for the page's Print (same as the statement of account) —
+	Admin Settings › Letter Head on Exports (export_letter_head.py)"""
+	from erp_dacsinc_custom.export_letter_head import letter_head_html
 
-	lh = get_letter_head(frappe._dict(company=company), False) or {}
-	return frappe.render_template(lh["content"], {"doc": frappe._dict(company=company)}) if lh.get("content") else ""
+	return letter_head_html(company)

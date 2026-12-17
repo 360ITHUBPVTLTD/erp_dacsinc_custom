@@ -139,7 +139,8 @@ data `party_balance.get_party_summary` and `party_statement.py`.
   opening balances and other Journal Entries due; loads when first opened); **Payments** (last 8, with receipt
   print). This year's billed / received and the payment terms are in the small line at the bottom.
 - **Print Statement**: period (this financial year, last 12 / 3 / 1 months, or dates), with or
-  without letter head → `party_statement.statement_pdf`: the default Letter Head (as the receipts),
+  without letter head → `party_statement.statement_pdf`: the export letter head (Admin Settings › Letter Head
+  on Exports, docs/export-letter-head.md),
   party with GSTIN and address, opening balance, every ledger voucher (type, document, details —
   return against, bill / PO no, payment mode / ref and the invoices it paid), debit, credit, running
   balance Dr / Cr, period totals, closing balance in figures and words, signature.

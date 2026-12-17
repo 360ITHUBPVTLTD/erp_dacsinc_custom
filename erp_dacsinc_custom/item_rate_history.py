@@ -71,6 +71,22 @@ def get_recent_rates(party_type, party, items, exclude=None, limit=3):
 
 
 @frappe.whitelist()
+def get_order_rate_comparison(sales_order):
+    """Sales Order approval dialogs (Verify Customer Details, Final Approve): the order's lines and the last 3 billed
+    rates of each item to its customer — the form's Previously Supplied Rate. Nothing (allowed False, no lines) for
+    a user who cannot read Sales Invoices, as everywhere else."""
+    frappe.has_permission("Sales Order", "read", doc=sales_order, throw=True)
+    if not _source("Customer"):
+        return {"allowed": False}
+    doc = frappe.get_doc("Sales Order", sales_order)
+    lines = [{"name": r.name, "item_code": r.item_code, "item_name": r.item_name, "qty": r.qty, "uom": r.uom,
+              "rate": r.rate, "amount": r.amount} for r in doc.items if r.item_code]
+    out = get_recent_rates("Customer", doc.customer, [x["item_code"] for x in lines], exclude=doc.name)
+    out["order"] = {"name": doc.name, "customer": doc.customer, "currency": doc.currency, "items": lines}
+    return out
+
+
+@frappe.whitelist()
 def get_rate_history(party_type, party, item_code, exclude=None):
     """Full date-wise billed history of one item for this customer / supplier."""
     src = _source(party_type)

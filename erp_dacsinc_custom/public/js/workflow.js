@@ -195,6 +195,8 @@ class WorkflowOverride extends frappe.ui.form.States {
                                         }
                                         
                                         const fields = wf_customer_verify_fields(res, () => dialog);
+                                        // Rate vs last bill, under the customer notice (dacs_rate_compare)
+                                        fields.splice(1, 0, { fieldtype: 'HTML', fieldname: 'rate_cmp' });
 
                                         // No "Skip Delivery Note (Direct Billing)" control here —
                                         // same reasoning as the Order Flow page's copy of this
@@ -297,6 +299,7 @@ class WorkflowOverride extends frappe.ui.form.States {
 
                                         wf_enable_new_address_customer_prefill(dialog, res.customer);
                                         dialog.show();
+                                        dacs_rate_compare(dialog.fields_dict.rate_cmp.$wrapper, me.frm.doc.name);
                                     });
                                 } else {
                                     me.apply_workflow_action(d);
@@ -482,6 +485,17 @@ window.dacs_confirm_bom_split = function (sales_orders) {
     });
 };
 
+// Rate vs last bill in the Sales Order approval dialogs (merchandiser Approve, Final Approve): one short line with a
+// "Compare rates" button, filled into $wrap after the dialog opens (item_rate_history.js order_compare — an
+// app_include_js like this file, each with its own ?v= in hooks.py). Resolves its controller, or null — $wrap left
+// empty — for a user who can't read Sales Invoices (the same rule as the form's Previously Supplied Rate;
+// docs/item-rate-history.md), an order without lines, or an error.
+window.dacs_rate_compare = function ($wrap, so) {
+    const rh = window.dacs_rate_history;
+    if (!$wrap || !so || !frappe.model.can_read("Sales Invoice") || !rh || !rh.order_compare) return Promise.resolve(null);
+    return rh.order_compare($wrap, so);
+};
+
 // The Verify Customer Details fields (GSTIN, GST / Tax Category, addresses, contact, skip comment), shared by the
 // Sales Order form's customer dialog and the one-step Final Approve dialog (dacs_final_approve_dialog).
 // get_dialog() returns the dialog they end up in (their onchange handlers need it).
@@ -649,9 +663,9 @@ window.dacs_final_approve_dialog = function (so, opts) {
                 <td>${x.idx}</td>
                 <td><b>${wf_esc(x.item_code)}</b>${x.item_name && x.item_name !== x.item_code ? `<div class="text-muted small">${wf_esc(x.item_name)}</div>` : ""}</td>
                 <td class="text-right">${flt(x.qty)} ${wf_esc(x.uom || "")}</td>
-                <td class="text-right"><input type="number" min="0" step="0.01" class="form-control input-xs text-right ofp-plr" value="${num(x.price_list_rate)}" style="width:110px;margin-left:auto"></td>
-                <td class="text-right">${flt(x.discount_percentage) ? `${num(x.discount_percentage)}%` : ""}</td>
-                <td class="text-right ofp-rate">${money(x.rate)}${x.margin ? `<div class="text-muted small">${__("with margin")}</div>` : ""}</td>
+                <td class="text-right"><input type="number" min="0" step="0.01" class="form-control input-xs text-right ofp-plr" value="${num(x.price_list_rate)}" style="width:110px;margin-left:auto">${flt(x.discount_percentage) ? `<div class="text-muted small">${__("less {0}% discount", [num(x.discount_percentage)])}</div>` : ""}</td>
+                <td class="text-right"><span class="ofp-rate">${money(x.rate)}</span>${x.margin ? `<div class="text-muted small">${__("with margin")}</div>` : ""}</td>
+                <td class="ofp-last" style="display:none;min-width:150px;"></td>
                 <td class="text-right ofp-amt">${money(x.amount)}</td>
                 <td>${bom_of[x.idx]
                     ? `<span class="indicator-pill orange" title="${wf_esc(bom_of[x.idx])}">${__("BOM → Subcontract PO")}</span>`
@@ -720,9 +734,11 @@ window.dacs_final_approve_dialog = function (so, opts) {
         const $w = dialog.fields_dict.items_html.$wrapper;
         $w.html(`
             <div class="text-muted small" style="margin-bottom:6px;">${__("Change a line's Price List Rate if needed — the Rate is worked out from it and the line's discount, as on the Sales Order form. {0} row(s) with a BOM · {1} normal row(s).", [n_bom, d0.rows.length - n_bom])}</div>
+            <div class="ofp-prh"></div>
             <div style="overflow-x:auto;"><table class="table table-bordered table-condensed" style="font-size:12.5px;margin-bottom:6px;">
                 <thead><tr><th>#</th><th>${__("Item")}</th><th class="text-right">${__("Qty")}</th><th class="text-right">${__("Price List Rate")}</th>
-                    <th class="text-right">${__("Discount")}</th><th class="text-right">${__("Rate")}</th><th class="text-right">${__("Amount")}</th><th>${__("BOM")}</th></tr></thead>
+                    <th class="text-right">${__("Rate")}</th><th class="ofp-last" style="display:none;">${__("Last bill")}</th>
+                    <th class="text-right">${__("Amount")}</th><th>${__("BOM")}</th></tr></thead>
                 <tbody>${rows_html}</tbody>
             </table></div>
             <div class="text-right" style="font-size:13px;">${__("Net Total")}: <b>${money(d0.net_total)}</b> &nbsp;·&nbsp; ${__("Grand Total")}: <b>${money(d0.rounded_total || d0.grand_total)}</b>
@@ -739,9 +755,30 @@ window.dacs_final_approve_dialog = function (so, opts) {
                 $tr.find(".ofp-amt").text(money(rate * flt(x.qty)));
             }
             $w.find(".ofp-note").toggle(!!changed().length);
+            paint_vs();
         });
+        // Rate vs last bill: the summary line above the table and the Last bill column (last billed rate, its date,
+        // this line against it, "All dates" → the item's history), following the Price List Rates typed here (a line
+        // left alone keeps its saved Rate; a margin line's Rate isn't worked out). Hidden without Sales Invoice access.
+        let prh = null;
+        const live_lines = () => d0.rows.map((x) => {
+            const plr = flt($w.find(`tr[data-row="${CSS.escape(x.name)}"] .ofp-plr`).val());
+            const edited = !x.margin && Math.abs(plr - flt(x.price_list_rate)) >= 0.005;
+            const rate = edited ? plr * (1 - flt(x.discount_percentage) / 100) : flt(x.rate);
+            return { name: x.name, item_code: x.item_code, qty: x.qty, uom: x.uom, rate,
+                     amount: edited ? rate * flt(x.qty) : flt(x.amount) };
+        });
+        const paint_vs = () => {
+            if (!prh) return;
+            const lines = live_lines();
+            prh.update(lines);
+            $w.find(".ofp-last").show();
+            lines.forEach((l) => $w.find(`tr[data-row="${CSS.escape(l.name)}"] td.ofp-last`).html(prh.cell(l)));
+        };
+        $w.on("click", ".prh-open", function () { prh && prh.history($(this).attr("data-item")); });
         const buttons = (on) => [dialog.get_primary_btn(), dialog.get_secondary_btn()].forEach((btn) => btn && btn.prop("disabled", !on).toggleClass("disabled", !on));
         wf_enable_new_address_customer_prefill(dialog, res.customer);
         dialog.show();
+        dacs_rate_compare($w.find(".ofp-prh"), so).then((c) => { prh = c; paint_vs(); });
     });
 };

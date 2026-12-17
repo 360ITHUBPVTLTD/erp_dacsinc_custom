@@ -201,11 +201,14 @@ frappe.pages["item-stock-ledger"].on_page_load = function (wrapper) {
 		if (!data) return;
 		const w = window.open("", "_blank");
 		if (!w) return frappe.msgprint(__("Allow pop-ups for this site to print."));
-		w.document.write(`<html><head><title>${esc(data.item.name)} — ${__("Item Stock Ledger")}</title>
+		// letter head on top (export_letter_head.py → frappe.boot.dacs_export_letter_head)
+		const lh = (frappe.boot.dacs_export_letter_head || {}).header || "";
+		w.document.write(`<html><head><base href="${location.origin}/"><title>${esc(data.item.name)} — ${__("Item Stock Ledger")}</title>
 			<style>body{font-family:Arial,sans-serif;font-size:10px;color:#000} h3{margin:0 0 4px} table{width:100%;border-collapse:collapse;margin-bottom:10px}
 			th,td{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top} th{background:#eee} .r{text-align:right} small{display:block;color:#555}
 			h4{margin:10px 0 4px;font-size:12px} .isl-tools,.isl-scoline,.isl-open{display:none} a{color:#000;text-decoration:none} .isl-kind{font-weight:bold}
-			@page{size:A4 landscape;margin:8mm}</style></head><body>${$body.html()}</body></html>`);
+			@page{size:A4 landscape;margin:8mm} .lh{margin-bottom:8px} .lh table{margin-bottom:0} .lh td,.lh th{border:none;padding:0;background:none}</style></head>
+			<body>${lh ? `<div class="lh">${lh}</div>` : ""}${$body.html()}</body></html>`);
 		w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
 	}
 
