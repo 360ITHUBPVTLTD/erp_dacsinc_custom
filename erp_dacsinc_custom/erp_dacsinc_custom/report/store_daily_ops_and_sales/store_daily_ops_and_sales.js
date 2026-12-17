@@ -15,13 +15,13 @@ frappe.query_reports["Store Daily Ops and Sales"] = {
             fieldname: "closing_status",
             label: __("Closing Status"),
             fieldtype: "Select",
-            options: "\nOpen\nClosed",
+            options: [{ value: "", label: __("Closing Status: All") }, "Open", "Closed"],
         },
         {
             fieldname: "cash_status",
             label: __("Cash Status"),
             fieldtype: "Select",
-            options: "\nShort\nExtra\nClean",
+            options: [{ value: "", label: __("Cash Status: All") }, "Short", "Extra", "Clean"],
         },
         {
             fieldname: "closed_by",

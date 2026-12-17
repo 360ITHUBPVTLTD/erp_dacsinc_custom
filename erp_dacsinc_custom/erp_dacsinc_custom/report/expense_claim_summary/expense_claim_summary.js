@@ -10,10 +10,12 @@ frappe.query_reports["Expense Claim Summary"] = {
 			"options": "Employee"
 		},
 		{
+			// the values of the Approval Status column; blank = all
 			"fieldname": "status",
 			"label": __("Status"),
 			"fieldtype": "Select",
-			"options": ["", "Approved", "Rejected", "Paid", "Partially Paid", "Unpaid"]
+			"options": [{ "value": "", "label": __("Status: All") }, "Pending Approval", "Approved (Unpaid)",
+				"Partially Paid", "Approved", "Fully Paid", "Rejected"]
 		}
 	]
 };

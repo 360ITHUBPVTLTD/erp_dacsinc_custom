@@ -14,32 +14,33 @@ frappe.query_reports["Finance Billing and Collections"] = {
             options: "Sales\nPurchase",
             default: "Sales",
         },
-        // ── Doc Type (Sales) ─────────────────────────────────────────────
+        // ── Doc Type (Sales) — "Doc Type: All" (blank) = invoices and credit notes together ──
         {
             fieldname: "doc_type",
             label: __("Doc Type"),
             fieldtype: "Select",
-            options: "\nInvoice\nCredit Note",
+            options: [{ value: "", label: __("Doc Type: All") }, "Invoice", "Credit Note"],
             default: "Invoice",
             depends_on: "eval:doc.side!='Purchase'",
         },
-        // ── Doc Type (Purchase) ───────────────────────────────────────────
+        // ── Doc Type (Purchase) — blank = bills and debit notes together ──
         {
             fieldname: "doc_type_pi",
             label: __("Doc Type"),
             fieldtype: "Select",
-            options: "\nInvoice\nDebit Note",
+            options: [{ value: "", label: __("Doc Type: All") }, "Invoice", "Debit Note"],
             default: "Invoice",
             depends_on: "eval:doc.side=='Purchase'",
         },
-        // ── Invoice Type (Sales Invoice only) ─────────────────────────────
+        // ── Invoice Type (Sales; with Doc Type: All also the credit note types) ──
         {
             fieldname: "invoice_type",
             label: __("Invoice Type"),
             fieldtype: "MultiSelectList",
             depends_on: "eval:doc.side!='Purchase' && doc.doc_type!='Credit Note'",
             get_data: function (txt) {
-                return ["Normal", "POS"].filter(v =>
+                const all = !frappe.query_report.get_filter_value("doc_type");
+                return ["Normal", "POS"].concat(all ? ["CN · Regular", "CN · POS"] : []).filter(v =>
                     !txt || v.toLowerCase().includes(txt.toLowerCase())
                 ).map(v => ({ value: v, description: "" }));
             },
@@ -372,6 +373,20 @@ frappe.query_reports["Finance Billing and Collections"] = {
                 return `<span title="${frappe.utils.escape_html(r)}" style="color:#374151;">${
                     frappe.utils.escape_html(r.slice(0, 58))}…</span>`;
             return `<span style="color:#374151;">${frappe.utils.escape_html(r)}</span>`;
+        }
+
+        // ── Overdue days (red) ───────────────────────────────────────────
+        if (fn === "overdue_days") {
+            const n = parseInt(data.overdue_days) || 0;
+            return n > 0 ? `<span style="color:#dc2626;font-weight:600;">${n}</span>` : "";
+        }
+
+        // ── e-Invoice status ─────────────────────────────────────────────
+        if (fn === "einvoice_status" && data.einvoice_status) {
+            const s = data.einvoice_status;
+            const color = /generated/i.test(s) ? "#15803d" : /cancel|fail/i.test(s) ? "#dc2626"
+                : /pending|retry/i.test(s) ? "#b45309" : "#6b7280";
+            return `<span style="color:${color};font-weight:600;">${frappe.utils.escape_html(s)}</span>`;
         }
 
         // ── Customer / Supplier GSTIN ─────────────────────────────────────

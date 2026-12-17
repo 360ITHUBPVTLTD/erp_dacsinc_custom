@@ -13,7 +13,7 @@ frappe.query_reports["Inward Register"] = {
             fieldname: "receipt_type",
             label: __("Receipt Type"),
             fieldtype: "Select",
-            options: "\nMaterial Inward\nJob Work",
+            options: [{ value: "", label: __("Receipt Type: All") }, "Material Inward", "Job Work"],
         },
         {
             fieldname: "supplier",
@@ -37,14 +37,14 @@ frappe.query_reports["Inward Register"] = {
             fieldname: "status",
             label: __("Status"),
             fieldtype: "Select",
-            options: "\nDraft\nTo Bill\nCompleted\nReturn Issued",
+            options: [{ value: "", label: __("Status: All") }, "Draft", "To Bill", "Completed", "Return Issued"],
         },
         {
             // Driven by clicking a KPI tile; also usable as a normal dropdown.
             fieldname: "bucket",
             label: __("View"),
             fieldtype: "Select",
-            options: "\nMaterial Inward\nJob Work\nWith Rejections\nHigh Value",
+            options: [{ value: "", label: __("View: All") }, "Material Inward", "Job Work", "With Rejections", "High Value"],
         },
         {
             fieldname: "show_draft",

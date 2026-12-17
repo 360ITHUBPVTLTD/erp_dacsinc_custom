@@ -18,7 +18,7 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
             fieldname: "po_type",
             label: __("PO Type"),
             fieldtype: "Select",
-            options: "\nSubcontracting\nNormal",
+            options: [{ value: "", label: __("PO Type: All") }, "Subcontracting", "Normal"],
         },
         {
             fieldname: "supplier",
@@ -82,14 +82,14 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
             fieldname: "sco_status",
             label: __("SCO Status"),
             fieldtype: "Select",
-            options: "\nSCO Created\nNo SCO",
+            options: [{ value: "", label: __("SCO Status: All") }, "SCO Created", "No SCO"],
             depends_on: "eval:doc.po_type !== 'Normal'",
         },
         {
             fieldname: "so_linked",
             label: __("SO Link"),
             fieldtype: "Select",
-            options: "\nAgainst SO\nNot Against SO",
+            options: [{ value: "", label: __("SO Link: All") }, "Against SO", "Not Against SO"],
         },
     ],
 
