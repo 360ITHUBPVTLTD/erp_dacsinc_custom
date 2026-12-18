@@ -108,7 +108,13 @@ window.dacs_fetch_pending_to_bill = function (frm) {
 					<td>${flt(l.returned) ? qty(l.returned) : '<span class="dfp-muted">—</span>'}</td>
 					<td><span class="dfp-tobill">${qty(l.pending)}</span></td>
 					<td>${flt(l.rate) ? money(l.rate, l.currency) : `<span class="dfp-chip is-bad" title="${__('This Delivery Note line has no rate — the invoice line will be ₹0. Check the price before submitting.')}">${__('Rate 0')}</span>`}</td>
-					<td><b>${money(l.amount, l.currency)}</b></td></tr>`).join('')}</tbody></table></div>
+					<td><b>${money(l.amount, l.currency)}</b></td></tr>`).join('')}</tbody>
+				<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td></td><td class="l">${__('Total')} · ${ls.length}</td>
+					<td>${qty(ls.reduce((a, l) => a + flt(l.delivered), 0))}</td>
+					<td>${qty(ls.reduce((a, l) => a + flt(l.invoiced), 0))}</td>
+					<td>${qty(ls.reduce((a, l) => a + flt(l.returned), 0))}</td>
+					<td>${qty(ls.reduce((a, l) => a + flt(l.pending), 0))}</td>
+					<td></td><td><b>${money(ls.reduce((a, l) => a + flt(l.amount), 0), ls[0].currency)}</b></td></tr></tfoot></table></div>
 			</div>`;
 		}).join('');
 		const name = lines[0].customer_name && lines[0].customer_name !== cust ? lines[0].customer_name : cust;

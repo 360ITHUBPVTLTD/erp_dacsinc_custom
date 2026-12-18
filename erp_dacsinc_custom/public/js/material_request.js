@@ -42,11 +42,13 @@ frappe.ui.form.on('Material Request', {
                             ? `<div style="font-size:11px;color:var(--text-muted);">${frappe.utils.escape_html(i.item_name)}</div>` : ''}</td>
                         <td style="text-align:right;">${flt(i.qty)} ${frappe.utils.escape_html(i.uom || i.stock_uom || '')}</td>
                     </tr>`).join('');
+                const mr_items = frm.doc.items || [];
                 const items_preview = `
                     <div style="max-height:220px; overflow-y:auto; border:1px solid var(--border-color); border-radius:6px; margin-bottom:12px;">
                         <table class="table table-bordered table-sm" style="margin:0;">
                             <thead><tr><th>${__('Item')}</th><th style="text-align:right;">${__('Qty')}</th></tr></thead>
                             <tbody>${item_rows || `<tr><td colspan="2">${__('No items')}</td></tr>`}</tbody>
+                            ${mr_items.length ? `<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td style="text-align:right;">${__('Total')} · ${mr_items.length}</td><td style="text-align:right;">${flt(mr_items.reduce((s, i) => s + flt(i.qty), 0), 2)}</td></tr></tfoot>` : ''}
                         </table>
                     </div>`;
 

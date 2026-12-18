@@ -37,7 +37,7 @@ extend_bootinfo = [
 
 app_include_js = [
     # SO workflow buttons, Verify Customer Details / Final Approve dialogs (+ rate vs last bill, dacs_rate_compare)
-    "/assets/erp_dacsinc_custom/js/workflow.js?v=1.1.1",
+    "/assets/erp_dacsinc_custom/js/workflow.js?v=1.1.2",
     # Previously Supplied Rate under the items of SO / SI / DN / PO, and the rate vs last bill line of the SO
     # approval dialogs (item_rate_history.js — loaded here, not as doctype_js, so every page has one versioned copy)
     "/assets/erp_dacsinc_custom/js/item_rate_history.js?v=1.1.3",

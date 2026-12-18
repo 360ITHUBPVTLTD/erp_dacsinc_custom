@@ -24,7 +24,8 @@ window.dacs_bulk_cancel = function (frm, btn, callback, on_error) {
 		const row = (e, me) => `<tr class="${me ? "is-me" : ""}"><td>${link("Payment Entry", e.name)}${me ? ` <span class="dbc-me">${__("this one")}</span>` : ""}<small>${esc(e.party_name)}</small></td>
 			<td>${settles(e)}</td><td class="r"><b>${money(e.amount)}</b></td></tr>`;
 		const table = (list, me) => `<table class="dbc-t"><tr><th>${__("Payment Entry")}</th><th>${__("Settles (reopens if cancelled)")}</th><th class="r">${receive ? __("Received") : __("Paid")}</th></tr>
-			${list.map(e => row(e, e.name === me)).join("")}</table>`;
+			${list.map(e => row(e, e.name === me)).join("")}
+			<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td colspan="2" class="r">${__("Total")} · ${list.length}</td><td class="r">${money(list.reduce((a, e) => a + flt(e.amount), 0))}</td></tr></tfoot></table>`;
 		const css = `<style>
 			.dbc-t { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 12.5px; }
 			.dbc-t th { background: #3498DB; color: #fff; padding: 6px 10px; text-align: left; font-size: 11.5px; } .dbc-t th.r, .dbc-t td.r { text-align: right; white-space: nowrap; }
