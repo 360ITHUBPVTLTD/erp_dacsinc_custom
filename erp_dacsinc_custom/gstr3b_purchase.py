@@ -15,7 +15,7 @@ from collections import OrderedDict, defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, flt, get_first_day, get_last_day
+from frappe.utils import cint, cstr, flt, get_first_day, get_last_day, getdate
 
 ALLOWED_ROLES = {"System Manager", "Accounts Manager", "Admin"}
 PERIODS = ("Apr - Jun", "Jul - Sep", "Oct - Dec", "Jan - Mar", "January", "February", "March", "April", "May",
@@ -156,6 +156,7 @@ def build(company, company_gstin, year, month_or_quarter):
 		"others": others, "excluded": excluded,
 		"saved_form": saved, "categories": CATEGORIES,
 		"form": gstr3b_form(company, company_gstin, year, month_or_quarter),
+		"outward": outward(ctx),
 	}
 
 
@@ -187,7 +188,8 @@ def gstr3b_form(company, company_gstin, year, month_or_quarter):
 			r["pos_label"] = f"{code}-{names[code]}" if code in names else cstr(r.get("pos"))
 	missing = [{"doctype": "Sales Invoice" if frappe.db.exists("Sales Invoice", n) else "Purchase Invoice", "name": n}
 	           for n in cstr(doc.missing_field_invoices).split(",") if n]
-	return {"ret_period": d.get("ret_period"), "sections": _form_sections(d), "missing": missing}
+	return {"ret_period": d.get("ret_period"), "sections": _form_sections(d), "missing": missing,
+	        "outward_totals": _outward_form_totals(d)}
 
 
 def _form_sections(d):
@@ -210,19 +212,20 @@ def _form_sections(d):
 		if not rows:
 			inter.append({"label": label, "cells": ["", "", ""]})
 		for n, x in enumerate(rows):
-			inter.append({"label": label if n == 0 else "", "cells": [x.get("pos_label") or x.get("pos"), flt(x.get("txval"), 2), flt(x.get("iamt"), 2)]})
+			inter.append({"label": label if n == 0 else "", "cells": [x.get("pos_label") or x.get("pos"), flt(x.get("txval"), 2), flt(x.get("iamt"), 2)],
+			              "key": "3.2"})
 
 	return [
 		{"no": "3.1", "title": _("Details of Outward Supplies and inward supplies liable to reverse charge"),
 		 "headers": [_("Nature of Supplies"), _("Total Taxable Value"), _("Integrated Tax"), _("Central Tax"), _("State/UT Tax"), _("Cess")],
 		 "rows": [
-			 {"label": _("(a) Outward taxable supplies (other than zero rated, nil rated and exempted)"), "cells": t5(sd.get("osup_det"))},
+			 {"label": _("(a) Outward taxable supplies (other than zero rated, nil rated and exempted)"), "cells": t5(sd.get("osup_det")), "key": "3.1(a)"},
 			 {"label": _("(b) Outward taxable supplies (zero rated)"),
 			  "cells": [flt(sd.get("osup_zero", {}).get("txval"), 2), flt(sd.get("osup_zero", {}).get("iamt"), 2), None, None,
-			            flt(sd.get("osup_zero", {}).get("csamt"), 2)]},
-			 {"label": _("(c) Other outward supplies (Nil rated, exempted)"), "cells": txval_only(sd.get("osup_nil_exmp"))},
+			            flt(sd.get("osup_zero", {}).get("csamt"), 2)], "key": "3.1(b)"},
+			 {"label": _("(c) Other outward supplies (Nil rated, exempted)"), "cells": txval_only(sd.get("osup_nil_exmp")), "key": "3.1(c)"},
 			 {"label": _("(d) Inward supplies (liable to reverse charge)"), "cells": t5(sd.get("isup_rev")), "key": "3.1(d)"},
-			 {"label": _("(e) Non-GST outward supplies"), "cells": txval_only(sd.get("osup_nongst"))},
+			 {"label": _("(e) Non-GST outward supplies"), "cells": txval_only(sd.get("osup_nongst")), "key": "3.1(e)"},
 		 ]},
 		{"no": "3.1.1", "title": _("Supplies notified under section 9(5) of the CGST Act, 2017"),
 		 "headers": [_("Description"), _("Total Taxable Value"), _("Integrated Tax"), _("Central Tax"), _("State/UT Tax"), _("Cess")],
@@ -230,7 +233,7 @@ def _form_sections(d):
 			 {"label": _("(i) Taxable supplies on which electronic commerce operator pays tax u/s 9(5) (to be furnished by the electronic commerce operator)"),
 			  "cells": t5(eco.get("eco_sup"))},
 			 {"label": _("(ii) Taxable supplies made by registered person through electronic commerce operator, on which electronic commerce operator is required to pay tax u/s 9(5) (to be furnished by the registered person making the supplies)"),
-			  "cells": txval_only(eco.get("eco_reg_sup"))},
+			  "cells": txval_only(eco.get("eco_reg_sup")), "key": "3.1.1(ii)"},
 		 ]},
 		{"no": "3.2", "title": _("Of the supplies shown in 3.1 (a) above, details of inter-State supplies made to unregistered persons, composition taxable persons and UIN holders"),
 		 "headers": ["", _("Place of Supply (State/UT)"), _("Total Taxable Value"), _("Amount of Integrated Tax")],
@@ -261,6 +264,164 @@ def _form_sections(d):
 			  "cells": [flt(by_ty((d.get("inward_sup") or {}).get("isup_details"), "NONGST").get(k), 2) for k in ("inter", "intra")], "key": "5NONGST"},
 		 ]},
 	]
+
+
+# ---------------------------------------------------------------------------------------------------
+# Outward supplies (3.1 (a) (b) (c) (e), 3.1.1 (ii), 3.2): every Sales Invoice / Credit Note / POS day-close
+# invoice and advance behind them — India Compliance's set_outward_taxable_supplies and
+# set_advances_received_or_adjusted, one row per document × GST treatment × rate
+# ---------------------------------------------------------------------------------------------------
+
+OUT_SECTIONS = OrderedDict([
+	("3.1(a)", _("3.1(a) Sales with GST")),
+	("3.1(b)", _("3.1(b) Export / SEZ sales (zero rated)")),
+	("3.1(c)", _("3.1(c) Sales with no GST (nil rated / exempt)")),
+	("3.1(e)", _("3.1(e) Non-GST sales")),
+	("3.1.1(ii)", _("3.1.1(ii) Sales through e-commerce operator")),
+])
+OUT_FORM_KEY = {"3.1(a)": ("sup_details", "osup_det"), "3.1(b)": ("sup_details", "osup_zero"),
+                "3.1(c)": ("sup_details", "osup_nil_exmp"), "3.1(e)": ("sup_details", "osup_nongst"),
+                "3.1.1(ii)": ("eco_dtls", "eco_reg_sup")}
+TREATMENT_SECTION = {"Taxable": "3.1(a)", "Zero-Rated": "3.1(b)", "Nil-Rated": "3.1(c)", "Exempted": "3.1(c)",
+                     "Non-GST": "3.1(e)"}
+# the form only asks these columns per row (3.1(c) / (e) / 3.1.1(ii): taxable value only)
+OUT_TAX_COLS = {"3.1(a)": TAX_KEYS, "3.1(b)": ("iamt", "csamt"), "3.1(c)": (), "3.1(e)": (), "3.1.1(ii)": ()}
+INTER_32 = ("Unregistered", "Registered Composition", "UIN Holders")
+
+
+def _outward_form_totals(d):
+	out = {}
+	for key, (a, b) in OUT_FORM_KEY.items():
+		x = (d.get(a) or {}).get(b) or {}
+		out[key] = {k: flt(x.get(k), 2) for k in ("txval",) + TAX_KEYS}
+	t32 = {"txval": 0.0, "iamt": 0.0}
+	for rows in (d.get("inter_sup") or {}).values():
+		for x in rows or []:
+			t32["txval"] += flt(x.get("txval"))
+			t32["iamt"] += flt(x.get("iamt"))
+	out["3.2"] = {k: flt(v, 2) for k, v in t32.items()}
+	return out
+
+
+def _out_doc_type(inv):
+	if inv.is_return:
+		return _("Credit Note")
+	if inv.is_debit_note:
+		return _("Debit Note")
+	if inv.is_consolidated:
+		return _("POS Day-Close")
+	if inv.is_pos:
+		return _("POS Invoice")
+	return _("Invoice")
+
+
+def outward(ctx):
+	"""Every document behind the outward rows, with the same selection and arithmetic as the GSTR 3B Report:
+	submitted Sales Invoices of the period, this company GSTIN, not opening, customer GSTIN not our own; the line's
+	GST treatment picks the row; reverse-charge invoices give taxable value only; inter-State taxable supplies to
+	unregistered / composition / UIN customers are also 3.2; advances received (+) and adjusted (−) are 3.1(a)."""
+	if not frappe.has_permission("Sales Invoice", "read"):
+		return None
+	from india_compliance.gst_india.overrides.transaction import is_inter_state_supply
+
+	invs = frappe.db.sql("""
+		SELECT name, posting_date, customer, customer_name, billing_address_gstin, gst_category, place_of_supply,
+		       IFNULL(is_reverse_charge, 0) AS is_reverse_charge, IFNULL(ecommerce_gstin, '') AS ecommerce_gstin,
+		       IFNULL(is_return, 0) AS is_return, IFNULL(is_debit_note, 0) AS is_debit_note, return_against,
+		       IFNULL(is_pos, 0) AS is_pos, IFNULL(is_consolidated, 0) AS is_consolidated, pos_profile,
+		       IFNULL(irn, '') AS irn,
+		       IF(IFNULL(rounded_total, 0) = 0, grand_total, rounded_total) AS invoice_total
+		FROM `tabSales Invoice`
+		WHERE docstatus = 1 AND posting_date BETWEEN %(f)s AND %(t)s AND company = %(c)s AND company_gstin = %(g)s
+		  AND is_opening = 'No' AND company_gstin != IFNULL(billing_address_gstin, '')
+		ORDER BY posting_date, name
+	""", {"f": ctx.from_date, "t": ctx.to_date, "c": ctx.company, "g": ctx.gstin}, as_dict=True)
+	by_name = {i.name: i for i in invs}
+	lines = frappe.db.sql("""
+		SELECT parent, IFNULL(gst_treatment, '') AS gst_treatment,
+		       ROUND(IFNULL(cgst_rate, 0) + IFNULL(sgst_rate, 0) + IFNULL(igst_rate, 0), 3) AS rate,
+		       SUM(taxable_value) AS txval, SUM(igst_amount) AS iamt, SUM(cgst_amount) AS camt, SUM(sgst_amount) AS samt,
+		       SUM(IFNULL(cess_amount, 0) + IFNULL(cess_non_advol_amount, 0)) AS csamt, COUNT(*) AS line_count,
+		       SUM(qty) AS qty, GROUP_CONCAT(DISTINCT gst_hsn_code ORDER BY gst_hsn_code SEPARATOR ', ') AS hsn
+		FROM `tabSales Invoice Item`
+		WHERE parent IN %(names)s
+		GROUP BY parent, IFNULL(gst_treatment, ''), ROUND(IFNULL(cgst_rate, 0) + IFNULL(sgst_rate, 0) + IFNULL(igst_rate, 0), 3)
+	""", {"names": tuple(by_name) or ("",)}, as_dict=True)
+
+	rows = []
+	for ln in lines:
+		inv = by_name[ln.parent]
+		treat = ln.gst_treatment or ""
+		sec = TREATMENT_SECTION.get(treat)
+		pos = inv.place_of_supply or "00-Other Territory"
+		inter = is_inter_state_supply(frappe._dict(gst_category=inv.gst_category, place_of_supply=pos,
+		                                           company_gstin=ctx.gstin))
+		rcm = cint(inv.is_reverse_charge)
+		if sec == "3.1(a)" and rcm and inv.ecommerce_gstin:
+			sec = "3.1.1(ii)"
+		cols = OUT_TAX_COLS.get(sec, ())
+		tax = {k: (0.0 if rcm or k not in cols else flt(ln[k], 2)) for k in TAX_KEYS}
+		note = []
+		if not sec:
+			note.append(_("GST treatment not set on {0} line(s): the GSTR 3B Report fails on it").format(ln.line_count))
+		if rcm:
+			note.append(_("Reverse charge: customer pays the GST, taxable value only"))
+		if not inv.place_of_supply:
+			note.append(_("No Place of Supply"))
+		rows.append({
+			"section": sec or "", "doctype": "Sales Invoice", "name": inv.name, "posting_date": str(inv.posting_date),
+			"doc_type": _out_doc_type(inv), "customer": inv.customer, "customer_name": inv.customer_name,
+			"gstin": inv.billing_address_gstin or "", "gst_category": inv.gst_category or "",
+			"place_of_supply": pos, "supply": _("Inter-State") if inter else _("Intra-State"),
+			"source": inv.pos_profile or (_("POS") if inv.is_pos else _("Head Office")),
+			"return_against": inv.return_against or "", "irn": inv.irn, "treatment": treat or _("Not set"),
+			"rate": (f"{flt(ln.rate):g}%" if treat == "Taxable" else treat or _("Not set")), "rate_sort": flt(ln.rate) if treat == "Taxable" else 100,
+			"hsn": ln.hsn or "", "lines": ln.line_count, "qty": flt(ln.qty),
+			"txval": flt(ln.txval, 2), **tax, "total_gst": flt(sum(tax.values()), 2),
+			"invoice_total": flt(inv.invoice_total, 2),
+			"in_32": bool(treat == "Taxable" and inv.gst_category in INTER_32 and inter),
+			"note": "; ".join(note),
+		})
+	# an invoice's value only once in the Invoice Value column total
+	seen = set()
+	for r in rows:
+		r["invoice_value_once"] = 0.0 if r["name"] in seen else r["invoice_total"]
+		seen.add(r["name"])
+	rows += _outward_advances(ctx)
+	rows.sort(key=lambda r: (list(OUT_SECTIONS).index(r["section"]) if r["section"] in OUT_SECTIONS else 99,
+	                         r["posting_date"], r["name"]))
+	return {"rows": rows, "sections": [{"key": k, "label": v} for k, v in OUT_SECTIONS.items()],
+	        "documents": len(by_name)}
+
+
+def _outward_advances(ctx):
+	"""Advances received (GSTR-1 11A, +) and adjusted (11B, −): India Compliance's own queries, per Payment Entry."""
+	from india_compliance.gst_india.report.gstr_1.gstr_1 import GSTR11A11BData
+	from india_compliance.gst_india.utils import get_gst_accounts_by_type
+
+	data = GSTR11A11BData(frappe._dict(company=ctx.company, company_gstin=ctx.gstin, from_date=ctx.from_date,
+	                                   to_date=ctx.to_date), get_gst_accounts_by_type(ctx.company, "Output"))
+	out = []
+	for method, mult, label in (("get_11A_query", 1, _("Advance received")), ("get_11B_query", -1, _("Advance adjusted"))):
+		q = getattr(data, method)().select(data.pe.name.as_("payment_entry"), data.pe.posting_date.as_("pe_date"),
+		                                   data.pe.party.as_("party"), data.pe.party_name.as_("party_name"))
+		if method == "get_11B_query":
+			q = q.select(data.pe_ref.reference_name.as_("against"))
+		for x in q.run(as_dict=True):
+			intra = cstr(x.place_of_supply)[:2] == ctx.gstin[:2]
+			tax = flt(x.tax_amount) * mult
+			r = {"iamt": 0.0 if intra else flt(tax, 2), "camt": flt(tax / 2, 2) if intra else 0.0,
+			     "samt": flt(tax / 2, 2) if intra else 0.0, "csamt": flt(flt(x.cess_amount) * mult, 2)}
+			out.append({
+				"section": "3.1(a)", "doctype": "Payment Entry", "name": x.payment_entry, "posting_date": str(x.pe_date),
+				"doc_type": label, "customer": x.party, "customer_name": x.party_name, "gstin": "", "gst_category": "",
+				"place_of_supply": x.place_of_supply or "", "supply": _("Intra-State") if intra else _("Inter-State"),
+				"source": _("Advance"), "return_against": x.get("against") or "", "irn": "", "treatment": "Taxable",
+				"rate": _("Advance"), "rate_sort": 99, "hsn": "", "lines": 1, "qty": 0,
+				"txval": flt(flt(x.taxable_value) * mult, 2), **r, "total_gst": flt(sum(r.values()), 2),
+				"invoice_total": 0.0, "invoice_value_once": 0.0, "in_32": False, "note": "",
+			})
+	return out
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -987,6 +1148,44 @@ def _workbook(data):
 		ws.page_setup.orientation = "portrait"
 		ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
 		ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+	# ---- Outward supplies: every document behind 3.1 / 3.1.1 / 3.2 (whole period) ----
+	out = data.get("outward")
+	if out and out.get("rows") is not None:
+		ws = wb.create_sheet(_("Outward Supplies"))
+		r = title(ws, _("Outward supplies behind GSTR-3B 3.1 / 3.1.1 / 3.2 (whole period, purchase filters not applied)"), period)
+		ft = (form or {}).get("outward_totals") or {}
+		labels = dict((x["key"], x["label"]) for x in out["sections"])
+		labels["3.2"] = _("3.2 Other-state sales to customers without GSTIN (already inside 3.1(a))")
+		scols = [(_("GSTR-3B Row"), "label", 44, None), (_("Docs"), "docs", 8, INT), (_("Taxable Value"), "txval", 17, MONEY),
+		         (_("Integrated Tax"), "iamt", 15, MONEY), (_("Central Tax"), "camt", 15, MONEY), (_("State/UT Tax"), "samt", 15, MONEY),
+		         (_("Cess"), "csamt", 12, MONEY), (_("Return Taxable Value"), "form_txval", 17, MONEY), (_("Same as the return?"), "check", 20, None)]
+		srows = []
+		for key in list(labels):
+			rs = [x for x in out["rows"] if (x["in_32"] if key == "3.2" else x["section"] == key)]
+			t = {k: flt(sum(flt(x[k]) for x in rs), 2) for k in ("txval",) + TAX_KEYS}
+			f = ft.get(key) or {}
+			ok = all(abs(t[k] - flt(v)) <= 0.05 for k, v in f.items())
+			srows.append(dict(t, label=labels[key], docs=len({x["doctype"] + x["name"] for x in rs}), form_txval=f.get("txval"),
+			                  check=_("Yes") if ok else _("No — check")))
+		last = table(ws, r, scols, srows)
+		r = last + 3
+		ocols = [("#", "i", 5, INT), (_("GSTR-3B Row"), lambda x: x["section"] + (" +3.2" if x["in_32"] else ""), 13, None),
+		         (_("Document"), "name", 18, None), (_("Type"), "doc_type", 15, None), (_("Date"), "posting_date", 12, DATE),
+		         (_("Customer"), "customer_name", 30, None), (_("Customer ID"), "customer", 15, None),
+		         (_("Customer GSTIN"), "gstin", 18, None), (_("GST Category"), "gst_category", 18, None),
+		         (_("Place of Supply"), "place_of_supply", 18, None), (_("Intra / Inter"), "supply", 12, None),
+		         (_("Source"), "source", 16, None), (_("Against"), "return_against", 16, None), (_("GST Treatment"), "treatment", 13, None),
+		         (_("GST Rate"), "rate", 10, None), (_("HSN/SAC"), "hsn", 16, None), (_("Lines"), "lines", 7, INT),
+		         (_("Taxable Value"), "txval", 16, MONEY), (_("IGST"), "iamt", 13, MONEY), (_("CGST"), "camt", 13, MONEY),
+		         (_("SGST"), "samt", 13, MONEY), (_("Cess"), "csamt", 10, MONEY), (_("Total GST"), "total_gst", 14, MONEY),
+		         (_("Invoice Value"), "invoice_value_once", 15, MONEY), (_("IRN"), "irn", 20, None), (_("Note"), "note", 36, None)]
+		orows = [dict(x, i=n, posting_date=getdate(x["posting_date"]) if x.get("posting_date") else None)
+		         for n, x in enumerate(out["rows"], 1)]
+		tot = {k: sum(flt(x.get(k)) for x in orows) for k in ("txval", "iamt", "camt", "samt", "csamt", "total_gst", "invoice_value_once")}
+		last = table(ws, r, ocols, orows, totals=[(_("Total ({0} rows)").format(len(orows)), tot, "total", None)],
+		             row_fill=lambda x: "dn" if flt(x.get("txval")) < 0 else None)
+		finish(ws, r, len(ocols), last - 1)
 
 	# ---- one sheet per category × rate ----
 	dcols = [("#", "i", 5, INT), (_("Purchase Invoice"), "name", 15, None), (_("Posting Date"), "posting_date", 12, DATE),
