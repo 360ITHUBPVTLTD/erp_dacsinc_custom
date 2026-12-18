@@ -7119,6 +7119,11 @@ def sales_order_on_submit(doc, method):
     if lead_name:
         sync_lead_data(lead_name)
 
+    # Bulk / make-to-stock orders (customer custom_is_bulk_production) are produced into stock and never picked
+    # or delivered — skip the auto Pick List creation (it fails with "not available in any warehouse" and is
+    # meaningless for production). Pick List is also blocked server-side for bulk (bulk_order guard).
+    if doc.get("custom_is_bulk_order"):
+        return
     try:
         _create_pick_lists_one_per_item(doc.name)
     except Exception:
@@ -9507,7 +9512,12 @@ def validate_non_zero_rate(doc, method):
     # 1. Check if the document has an 'items' table
     if not hasattr(doc, "items"):
         return
- 
+
+    # Bulk / make-to-stock Sales Orders carry no selling price (produced into stock, never billed), so the
+    # non-zero-rate rule doesn't apply to them (bulk_order.py). Every normal order still hits the check below.
+    if doc.doctype == "Sales Order" and doc.get("custom_is_bulk_order"):
+        return
+
     # 2. Iterate through the items
     for row in doc.items:
         # We check strictly if rate is 0 or negative. 

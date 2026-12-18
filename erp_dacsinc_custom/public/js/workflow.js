@@ -445,7 +445,8 @@ window.dacs_confirm_bom_split = function (sales_orders) {
                     <thead><tr><th style="width:40px;">#</th><th>${__("Item")}</th><th style="width:110px;text-align:right;">${__("Qty")}</th>
                     ${with_bom ? `<th>${__("BOM")}</th>` : ""}</tr></thead>
                     <tbody>${rows.map((x) => `<tr><td>${x.idx}</td><td><b>${esc(x.item_code)}</b>${x.item_name && x.item_name !== x.item_code ? `<br><span class="text-muted">${esc(x.item_name)}</span>` : ""}</td>
-                    <td style="text-align:right;">${esc(x.qty)} ${esc(x.uom)}</td>${with_bom ? `<td>${esc(x.bom_no)}</td>` : ""}</tr>`).join("")}</tbody></table>`
+                    <td style="text-align:right;">${esc(x.qty)} ${esc(x.uom)}</td>${with_bom ? `<td>${esc(x.bom_no)}</td>` : ""}</tr>`).join("")}</tbody>
+                    <tfoot><tr style="font-weight:700;background:#f5f7fa;"><td></td><td style="text-align:right;">${__("Total")} · ${rows.length}</td><td style="text-align:right;">${flt(rows.reduce((s, x) => s + flt(x.qty), 0), 2)}</td>${with_bom ? "<td></td>" : ""}</tr></tfoot></table>`
                 : `<div class="text-muted" style="margin:2px 0 10px;font-size:12px;">${__("None")}</div>`;
             const body = Object.entries(data).map(([so, v]) => {
                 const bom = v.rows.filter((x) => x.bom_no), plain = v.rows.filter((x) => !x.bom_no);
@@ -732,6 +733,9 @@ window.dacs_final_approve_dialog = function (so, opts) {
             secondary_action: () => go(dialog.get_values(true) || {}, true),
         });
         const $w = dialog.fields_dict.items_html.$wrapper;
+        const init_amt = d0.rows.reduce((s, x) => s + flt(x.amount), 0);
+        const init_net = flt(d0.net_total);
+        const init_grand = flt(d0.rounded_total || d0.grand_total);
         $w.html(`
             <div class="text-muted small" style="margin-bottom:6px;">${__("Change a line's Price List Rate if needed — the Rate is worked out from it and the line's discount, as on the Sales Order form. {0} row(s) with a BOM · {1} normal row(s).", [n_bom, d0.rows.length - n_bom])}</div>
             <div class="ofp-prh"></div>
@@ -740,12 +744,14 @@ window.dacs_final_approve_dialog = function (so, opts) {
                     <th class="text-right">${__("Rate")}</th><th class="ofp-last" style="display:none;">${__("Last bill")}</th>
                     <th class="text-right">${__("Amount")}</th><th>${__("BOM")}</th></tr></thead>
                 <tbody>${rows_html}</tbody>
+                <tfoot><tr style="font-weight:700;background:#f5f7fa;"><td></td><td class="text-right">${__("Total")} · ${d0.rows.length}</td><td class="text-right">${flt(d0.rows.reduce((s, x) => s + flt(x.qty), 0), 2)}</td><td colspan="2"></td><td class="ofp-last" style="display:none;"></td><td class="text-right ofp-amt-total">${money(init_amt)}</td><td></td></tr></tfoot>
             </table></div>
-            <div class="text-right" style="font-size:13px;">${__("Net Total")}: <b>${money(d0.net_total)}</b> &nbsp;·&nbsp; ${__("Grand Total")}: <b>${money(d0.rounded_total || d0.grand_total)}</b>
+            <div class="text-right" style="font-size:13px;">${__("Net Total")}: <b class="ofp-net-total">${money(init_net)}</b> &nbsp;·&nbsp; ${__("Grand Total")}: <b class="ofp-grand-total">${money(init_grand)}</b>
                 <div class="text-muted small ofp-note" style="display:none;">${__("Prices changed: taxes and totals are worked out again when you approve.")}</div></div>`);
         const changed = () => d0.rows.map((x) => ({ x, v: flt($w.find(`tr[data-row="${CSS.escape(x.name)}"] .ofp-plr`).val()) }))
             .filter(({ x, v }) => Math.abs(v - flt(x.price_list_rate)) >= 0.005)
             .map(({ x, v }) => ({ name: x.name, price_list_rate: v }));
+        let preview_timer = null, preview_seq = 0;
         $w.on("input", ".ofp-plr", (e) => {
             const $tr = $(e.target).closest("tr");
             const x = d0.rows.find((y) => y.name === $tr.data("row"));
@@ -754,8 +760,41 @@ window.dacs_final_approve_dialog = function (so, opts) {
                 $tr.find(".ofp-rate").text(money(rate));
                 $tr.find(".ofp-amt").text(money(rate * flt(x.qty)));
             }
-            $w.find(".ofp-note").toggle(!!changed().length);
+            let sum_amt = 0;
+            d0.rows.forEach((y) => {
+                if (y.margin) { sum_amt += flt(y.amount); }
+                else {
+                    const plr = flt($w.find(`tr[data-row="${CSS.escape(y.name)}"] .ofp-plr`).val());
+                    sum_amt += plr * (1 - flt(y.discount_percentage) / 100) * flt(y.qty);
+                }
+            });
+            $w.find(".ofp-amt-total").text(money(sum_amt));
+            const ch = changed();
+            $w.find(".ofp-note").toggle(!!ch.length);
             paint_vs();
+            clearTimeout(preview_timer);
+            const my_seq = ++preview_seq;
+            if (!ch.length) {
+                $w.find(".ofp-net-total").text(money(init_net));
+                $w.find(".ofp-grand-total").text(money(init_grand));
+                return;
+            }
+            const factor = init_amt > 0 ? sum_amt / init_amt : 1;
+            $w.find(".ofp-net-total").text(money(init_amt > 0 ? init_net * factor : init_net + (sum_amt - init_amt)));
+            $w.find(".ofp-grand-total").text(money(init_amt > 0 ? init_grand * factor : init_grand + (sum_amt - init_amt)));
+            if (ch.some((c) => flt(c.price_list_rate) < 0)) return;
+            preview_timer = setTimeout(() => {
+                frappe.call({
+                    method: "erp_dacsinc_custom.so_price_edit.preview_price_totals",
+                    args: { sales_order: so, rows: JSON.stringify(ch) },
+                    silent: true,
+                }).then((r) => {
+                    if (my_seq !== preview_seq || !r || !r.message) return;
+                    const t = r.message;
+                    $w.find(".ofp-net-total").text(money(t.net_total));
+                    $w.find(".ofp-grand-total").text(money(t.rounded_total || t.grand_total));
+                }).catch(() => {});
+            }, 250);
         });
         // Rate vs last bill: the summary line above the table and the Last bill column (last billed rate, its date,
         // this line against it, "All dates" → the item's history), following the Price List Rates typed here (a line

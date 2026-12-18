@@ -1699,8 +1699,9 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
     # Bulk / make-to-stock orders — their own Sales-Tracker sub-tab (full production tracking), keyed on the
     # customer's Bulk Production flag (mirrored to the order as custom_is_bulk_order). These orders are kept
     # out of every OTHER list/count here (_NOT_BULK_SO); this sub-tab is the one place they surface.
+    # Closed ones come too (include_closed) — the sub-tab's own Status filter shows Open / Closed / All.
     from erp_dacsinc_custom import bulk_order
-    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search)
+    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search, include_closed=1)
 
     return {
         "rows": page_rows,

@@ -615,11 +615,16 @@ Settings › Sales Order Final Approval, only on a draft in Pending Merchandiser
 was not changed since the dialog opened (`modified`). A comment on the order records how many lines changed and who
 changed them.
 
+**Totals while typing.** The items table ends in a **Total · N** row (qty, amount). As a Price List Rate is typed, the
+line's Rate / Amount, the Amount total and the **Net Total / Grand Total** under the table change at once — first an
+estimate scaled from the line amounts, then ERPNext's own figures from `so_price_edit.preview_price_totals` (250 ms
+after the last key): the same calculation and GST slab as the save below, on the order in memory — nothing is saved.
+
 **GST slab** (docs/item-taxes.md: e.g. 5% below ₹2,501, 18% from it): as the form does when a price changes
 (erpnext `transaction.js`, the rate trigger → `get_item_tax_template`), the save first works the new net rate out
-without the save's template check (`so_price_edit._set_tax_templates`, a `calculate_taxes_and_totals` subclass whose
+without the save's template check (`so_price_edit._recalc_rates`, a `calculate_taxes_and_totals` subclass whose
 `validate_item_tax_template` does nothing), sets each changed line's template from that net rate with ERPNext's
-`get_item_tax_template`, then saves — so no "Item Tax template updated" alert, like a save on the form. Checked
+`get_item_tax_template` (`_set_tax_templates`), then saves — so no "Item Tax template updated" alert, like a save on the form. Checked
 In-State (CGST + SGST) and Out-State (IGST): ₹400 → ₹3,000 / ₹2,600 → 18%, taxes and totals identical to ERPNext's
 own save. With a **bill discount on Grand Total** near the slab ERPNext's save checks the slab before and after the
 discount and shows that alert itself — on the form too; the line still ends on the right template and GST.
@@ -2496,8 +2501,8 @@ The export is **what the table shows, in full** — not just the visible page:
   parallel server-side exporter, so the file can never drift from the eleven tabs' displays. Scraping
   routes through the one paint chokepoint (`paint_keeping_view`), which re-applies the client-only
   "Only Bulk" filter; server-side filters (days / scope / search / category / docstatus / the
-  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search is
-  re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
+  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search / Status /
+  stage / category filters are re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
   file matches the filtered view — but every matching *row* is included (the page size is blown open
   first), not just the visible page.
 - **Cells export in full, not truncated to the on-screen "+N more".** A collapsed link column keeps

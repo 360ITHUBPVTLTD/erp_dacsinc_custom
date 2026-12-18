@@ -606,7 +606,8 @@
 					</div>
 					<div class="dps-box" style="margin-top:0;"><div class="dps-box__h">① ${__("Advance / credit to use")} <small>${__("oldest used first")}</small></div>
 					<table class="dps-t">${credits.map(c => `<tr><td style="width:34px;"><input type="checkbox" class="dpa-c" data-k="${esc(c.key)}" ${on.has(c.key) ? "checked" : ""}></td>
-						<td><b>${esc(c.name)}</b><small>${esc(c.type)} · ${frappe.datetime.str_to_user(c.date)}</small></td><td class="r"><b>${money(c.amount)}</b></td></tr>`).join("")}</table></div>
+						<td><b>${esc(c.name)}</b><small>${esc(c.type)} · ${frappe.datetime.str_to_user(c.date)}</small></td><td class="r"><b>${money(c.amount)}</b></td></tr>`).join("")}
+						<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td colspan="2" style="text-align:right;">${__("Total")} · ${credits.length}</td><td class="r">${money(credits.reduce((a, c) => a + flt(c.amount), 0))}</td></tr></tfoot></table></div>
 					<div class="dps-box"><div class="dps-box__h">② ${__("Set against")} <a class="dpa-auto">${__("Fill oldest due first")}</a></div>
 					<table class="dps-t dpa-t"><tr><th>${customer ? __("Invoice") : __("Bill")}</th><th class="r">${__("Still due")}</th><th class="r">${__("Adjust now")}</th><th class="r">${__("Due after")}</th><th></th></tr>
 					${invs.map(i => {
@@ -614,7 +615,8 @@
 						return `<tr><td><b>${esc(i.name)}</b><small>${i.due_date ? __("due {0}", [frappe.datetime.str_to_user(i.due_date)]) : ""}</small></td><td class="r">${money(i.outstanding)}</td>
 							<td class="r"><input type="number" step="0.01" min="0" class="form-control input-xs dpa-a" data-i="${esc(i.name)}" value="${a ? flt(a, 2) : ""}" placeholder="0.00"></td>
 							<td class="r">${money(left)}</td><td>${a <= 0.005 ? "" : left <= 0.005 ? `<span class="dps-pill is-green">${__("Paid")}</span>` : `<span class="dps-pill is-part">${__("Part paid")}</span>`}</td></tr>`;
-					}).join("")}</table></div>
+					}).join("")}
+					<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td style="text-align:right;">${__("Total")} · ${invs.length}</td><td class="r">${money(invs.reduce((a, i) => a + flt(i.outstanding), 0))}</td><td class="r">${money(used())}</td><td class="r">${money(invs.reduce((a, i) => a + (flt(i.outstanding) - flt(amt[i.name])), 0))}</td><td></td></tr></tfoot></table></div>
 					<div class="dps-meta">${__("Posted by ERPNext's Payment Reconciliation — the same as Accounting › Payment Reconciliation.")}</div></div>`);
 				const $b = d.fields_dict.b.$wrapper;
 				$b.find(".dpa-c").on("change", (e) => { const k = String($(e.target).data("k")); e.target.checked ? on.add(k) : on.delete(k); spread(); draw(); });

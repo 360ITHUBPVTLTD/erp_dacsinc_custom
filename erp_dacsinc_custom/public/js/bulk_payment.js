@@ -639,7 +639,8 @@ window.dacs_payment_dialog = function (opts) {
 						<td class="dbp-actcell">${st === "full"
 							? `<button class="dbp-b is-red is-icon dbp-none" data-inv="${esc(r.name)}" title="${esc(__("Don't pay this one now"))}"><i class="fa fa-times"></i></button>`
 							: `<span class="dbp-acts">${st === "part" ? `<button class="dbp-b is-red is-icon dbp-none" data-inv="${esc(r.name)}" title="${esc(__("Don't pay this one now"))}"><i class="fa fa-times"></i></button>` : ""}<button class="dbp-b is-fill dbp-full" data-inv="${esc(r.name)}" title="${esc(__("Pay the whole amount due"))}"><i class="fa fa-check"></i> ${__("Full")}</button></span>`}</td></tr>`;
-					}).join("")}</tbody></table></div></div>`;
+					}).join("")}</tbody>
+					<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td class="l">${__("Total")} · ${rows.length}</td><td class="r">${money(due)}</td><td class="r">${money(sum)}</td>${cuts ? `<td class="r">${money(rows.reduce((a, r) => a + flt(tds[r.name]), 0))}</td><td class="r">${money(rows.reduce((a, r) => a + flt(wo[r.name]), 0))}</td>` : ""}<td class="r">${money(due - sum)}</td><td></td></tr></tfoot></table></div></div>`;
 			}).join("");
 			$w.html(`<div class="dbp-scroll">${cards}</div>`);
 		};
@@ -821,7 +822,8 @@ window.dacs_payment_dialog = function (opts) {
 				${c.charges ? `<div class="wz-rv__row"><span>${__("Bank charges")}</span><b>${money(c.charges)}</b></div>` : ""}
 				${c.tds ? `<div class="wz-rv__row"><span>${__("TDS")}</span><b>${money(c.tds)}</b></div>` : ""}
 				${c.wo ? `<div class="wz-rv__row"><span>${__("Written off")}</span><b>${money(c.wo)}</b></div>` : ""}
-				<table><tr><th>${receive ? __("Customer") : __("Supplier")}</th><th>${__("Items")}</th><th class="r">${__("Amount")}</th></tr>${rows}</table>
+				<table><tr><th>${receive ? __("Customer") : __("Supplier")}</th><th>${__("Items")}</th><th class="r">${__("Amount")}</th></tr>${rows}
+				<tfoot><tr style="font-weight:700;background:#f5f7fa;"><td colspan="2" style="text-align:right;">${__("Total")}</td><td class="r">${money(c.total + (many ? 0 : c.remaining))}</td></tr></tfoot></table>
 			</div>
 			${many ? `<div class="wz-hint" style="margin-top:8px;">${__("One Payment Entry per {0}, kept together as one Bulk Payment with one receipt. To undo, cancel the Bulk Payment.", [who])}</div>` : ""}
 			<label class="wz-ok"><input type="checkbox" class="wz-okbox"> ${__("I have checked the amount, the mode / reference and every {0}", [__("item")])}</label>`);

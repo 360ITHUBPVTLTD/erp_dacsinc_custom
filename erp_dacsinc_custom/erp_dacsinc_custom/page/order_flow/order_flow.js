@@ -554,6 +554,7 @@ class OrderFlow {
         this.paint(data);
         this.restore_view_state(state);
         this.apply_all_bulk_filters();
+        this.apply_bpp_filter();
         // Export to Excel: put the (role-gated) button on every table, and — if a
         // full-rows export is in flight — scrape the now fully-painted, fully-filtered
         // table. This is the one chokepoint every tab's repaint flows through, so both
@@ -595,6 +596,41 @@ class OrderFlow {
 
     apply_all_bulk_filters() {
         Object.keys(this.only_bulk).forEach(k => this.only_bulk[k] && this.apply_bulk_filter(k));
+    }
+
+    // Bulk Production tab — the Status filter's starting value: Open, or All while the toolbar shows "All".
+    bpp_default_status() {
+        return this.scope === 'all' ? 'all' : 'open';
+    }
+
+    // Bulk Production tab — client-side search / Status (Open · Closed · All) / stage / category over the
+    // rendered rows. The values are kept in this.bpp_filter, so a refresh repaints with the same filter.
+    apply_bpp_filter() {
+        const $tools = this.$body.find('.of-bpp-tools');
+        if (!$tools.length) return;
+        const q = ($tools.find('.of-bpp-search').val() || '').toLowerCase().trim();
+        const status = $tools.find('.of-bpp-status').val() || 'all';
+        const stage = $tools.find('.of-bpp-stage').val() || '';
+        const cat = $tools.find('.of-bpp-category').val() || '';
+        this.bpp_filter = Object.assign(this.bpp_filter || {}, {
+            q: $tools.find('.of-bpp-search').val() || '', stage, cat,
+        });
+        let shown = 0, total = 0;
+        this.$body.find('.bpp-order-row').each(function () {
+            const $r = $(this);
+            total += 1;
+            const ok = (!q || ($r.attr('data-search') || '').indexOf(q) >= 0)
+                && (status === 'all' || ($r.attr('data-status') || 'open') === status)
+                && (!stage || ($r.attr('data-stage') || '') === stage)
+                && (!cat || ($r.attr('data-category') || '') === cat);
+            $r.toggle(ok);
+            if (!ok) {
+                $r.next('.bpp-detail').addClass('of-hidden');
+                $r.find('.bpp-caret').removeClass('fa-caret-down').addClass('fa-caret-right');
+            } else { shown += 1; }
+        });
+        $tools.find('.of-bpp-count').text((q || stage || cat || status !== 'all') ? __('{0} of {1}', [shown, total]) : '');
+        this.$body.find('.bpp-none-match').toggle(total > 0 && shown === 0);
     }
 
     capture_view_state() {
@@ -1935,36 +1971,22 @@ class OrderFlow {
                 });
             }
         });
-        // Bulk Production tab — client-side search + stage / category filters over the rendered rows.
-        const apply_bpp_filter = () => {
-            const $tools = this.$body.find('.of-bpp-tools');
-            if (!$tools.length) return;
-            const q = ($tools.find('.of-bpp-search').val() || '').toLowerCase().trim();
-            const stage = $tools.find('.of-bpp-stage').val() || '';
-            const cat = $tools.find('.of-bpp-category').val() || '';
-            let shown = 0, total = 0;
-            this.$body.find('.bpp-order-row').each(function () {
-                const $r = $(this);
-                total += 1;
-                const ok = (!q || ($r.attr('data-search') || '').indexOf(q) >= 0)
-                    && (!stage || ($r.attr('data-stage') || '') === stage)
-                    && (!cat || ($r.attr('data-category') || '') === cat);
-                $r.toggle(ok);
-                if (!ok) {
-                    $r.next('.bpp-detail').addClass('of-hidden');
-                    $r.find('.bpp-caret').removeClass('fa-caret-down').addClass('fa-caret-right');
-                } else { shown += 1; }
-            });
-            $tools.find('.of-bpp-count').text((q || stage || cat) ? __('{0} of {1}', [shown, total]) : '');
-        };
-        this.$body.on('input', '.of-bpp-search', apply_bpp_filter);
-        this.$body.on('change', '.of-bpp-stage, .of-bpp-category', apply_bpp_filter);
+        // Bulk Production tab — client-side search / Status / stage / category filters (apply_bpp_filter).
+        this.$body.on('input', '.of-bpp-search', () => this.apply_bpp_filter());
+        this.$body.on('change', '.of-bpp-stage, .of-bpp-category', () => this.apply_bpp_filter());
+        this.$body.on('change', '.of-bpp-status', (e) => {
+            // Chosen by hand → kept; until then it follows the toolbar's Open / All.
+            this.bpp_filter = Object.assign(this.bpp_filter || {}, { status: e.target.value });
+            this.apply_bpp_filter();
+        });
         this.$body.on('click', '.of-bpp-clear', (e) => {
             e.preventDefault();
             const $tools = this.$body.find('.of-bpp-tools');
             $tools.find('.of-bpp-search').val('');
             $tools.find('.of-bpp-stage, .of-bpp-category').val('');
-            apply_bpp_filter();
+            if (this.bpp_filter) delete this.bpp_filter.status;
+            $tools.find('.of-bpp-status').val(this.bpp_default_status());
+            this.apply_bpp_filter();
         });
         // Expand a BOM item to see its raw-material breakdown (needed / in stock / short) — lazy-loaded.
         this.$body.on('click', '.bpp-item-expandable', (e) => {
@@ -5632,7 +5654,7 @@ class OrderFlow {
             const map = {
                 done: ['of-pill--done', 'check-circle'], ready: ['of-pill--ready', 'check'],
                 wait: ['of-pill--wait', 'cog'], blocked: ['of-pill--blocked', 'flask'],
-                todo: ['', 'clock-o'], draft: ['', 'clock-o']
+                todo: ['', 'clock-o'], draft: ['', 'clock-o'], closed: ['', 'lock']
             }[o.stage_key] || ['', 'circle'];
             const gray = map[0] ? '' : ' style="background:#6c757d;color:#fff;"';
             return `<span class="of-pill ${map[0]}"${gray}><i class="fa fa-${map[1]}"></i> ${of_esc(o.stage || '')}</span>`;
@@ -5666,7 +5688,9 @@ class OrderFlow {
                 // first — Request RM → Subcontract PO → Purchase Order — then the Transfer Produced button.
                 // Labels and order mirror the Sales Order form's Item Stock & Action Plan (so_buy_btn):
                 // Request Raw Material (blocked) → Subcontract PO (ready) → Purchase Order (plain FG).
-                if (has('request_rm'))
+                // A Closed order raises nothing new; only its produced stock can still be transferred.
+                if (o.is_closed) { /* no production actions */ }
+                else if (has('request_rm'))
                     b.push(`<button class="of-btn of-btn--warning bpp-rm-all" data-so="${of_esc(o.name)}"><i class="fa fa-flask"></i> ${__('Request Raw Material')}</button>`);
                 else if (has('subcontract'))
                     b.push(`<button class="of-btn of-btn--primary bpp-spo-all" data-so="${of_esc(o.name)}"><i class="fa fa-cogs"></i> ${__('Subcontract PO')}</button>`);
@@ -5680,6 +5704,8 @@ class OrderFlow {
                 // say so (matches the form's "RM requested — waiting for stock"). Otherwise open the row.
                 if (o.docstatus === 1 && o.stage_key === 'done' && tx_qty <= 0.001)
                     b.push(`<span class="of-pill of-pill--done"><i class="fa fa-check-circle"></i> ${__('Completed')}</span>`);
+                else if (o.is_closed)
+                    b.push(`<span class="of-micro text-muted"><i class="fa fa-lock"></i> ${__('Closed — nothing to do')}</span>`);
                 else if (o.docstatus === 1 && has('track'))
                     b.push(`<span class="of-micro text-muted"><i class="fa fa-clock-o"></i> ${__('In production — waiting for stock')}</span>`);
                 else
@@ -5708,10 +5734,13 @@ class OrderFlow {
             const items_txt = (o.items || []).map(i => `${of_esc(i.item_name || i.item_code)} (${of_round2(i.qty)})`).join(', ');
             // Lower-cased haystack for the client-side search (order, customer, items, category, stage, warehouse).
             const hay = `${o.name} ${o.customer_name || ''} ${o.customer || ''} ${(o.items || []).map(i => (i.item_name || '') + ' ' + (i.item_code || '')).join(' ')} ${o.custom_order_category || ''} ${o.stage || ''} ${o.set_warehouse || ''}`.toLowerCase();
-            return `<tr class="bpp-order-row" data-order="${of_esc(o.name)}" data-search="${of_esc(hay)}" data-stage="${of_esc(o.stage_key || '')}" data-category="${of_esc(o.custom_order_category || '')}" style="cursor:pointer;">
+            const closed_badge = o.is_closed
+                ? ` <span class="of-pill" style="background:#6c757d;color:#fff;font-size:10px;padding:1px 7px;margin-left:4px;"><i class="fa fa-lock"></i> ${__(o.status === 'Completed' ? 'Completed' : 'Closed')}</span>`
+                : '';
+            return `<tr class="bpp-order-row" data-order="${of_esc(o.name)}" data-search="${of_esc(hay)}" data-status="${o.is_closed ? 'closed' : 'open'}" data-stage="${of_esc(o.stage_key || '')}" data-category="${of_esc(o.custom_order_category || '')}" style="cursor:pointer;">
                 <td style="text-align:left;">
                     <i class="fa fa-caret-right bpp-caret" style="margin-right:6px;color:var(--text-light);"></i>
-                    <a href="/app/sales-order/${encodeURIComponent(o.name)}" target="_blank" style="font-weight:700;">${of_esc(o.name)}</a>
+                    <a href="/app/sales-order/${encodeURIComponent(o.name)}" target="_blank" style="font-weight:700;">${of_esc(o.name)}</a>${closed_badge}
                     <div class="of-micro" style="margin-left:14px;">${of_esc(o.customer_name || o.customer || '')}</div>
                     <div class="of-micro text-muted" style="margin-left:14px;">${of_date(o.transaction_date)} &middot; ${of_esc(o.custom_order_category || '')} &middot; ${of_esc(o.set_warehouse || '')}${o.custom_bulk_produce_mode === 'Only Shortfall' ? ' &middot; ' + __('Only Shortfall') : ''}</div>
                     <div class="of-micro text-muted" style="margin-left:14px;">${o.item_count || 0} ${__('item(s)')}${items_txt ? ' · ' + of_esc(items_txt) : ''}</div>
@@ -5725,24 +5754,34 @@ class OrderFlow {
             </tr>${item_detail(o)}`;
         }).join('');
         const categories = [...new Set(rows.map(o => o.custom_order_category).filter(Boolean))].sort();
+        // Filter values survive a refresh (apply_bpp_filter keeps them); Status follows the toolbar until chosen.
+        const f = this.bpp_filter || {};
+        const status = f.status || this.bpp_default_status();
+        const n_closed = rows.filter(o => o.is_closed).length, n_open = rows.length - n_closed;
+        const sel = (v, cur) => (v === (cur || '') ? ' selected' : '');
         return of_card(__('Bulk Production Orders'), 'industry', `
             <div style="margin-bottom:8px;"><span class="text-muted" style="font-size:12px;">${__('Make-to-stock production — a Sales Order produced into stock (no delivery or invoice). Use the + Create menu (top right) to add one. Click a row to see its items and raise production.')}</span></div>
             <div class="of-bpp-tools" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span class="of-tf-field" style="display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:3px 8px;">
                     <i class="fa fa-search text-muted"></i>
-                    <input type="search" class="of-bpp-search" autocomplete="off" placeholder="${__('Search order, customer, item…')}" style="border:none;outline:none;background:transparent;font-size:12px;min-width:200px;">
+                    <input type="search" class="of-bpp-search" autocomplete="off" value="${of_esc(f.q || '')}" placeholder="${__('Search order, customer, item…')}" style="border:none;outline:none;background:transparent;font-size:12px;min-width:200px;">
                 </span>
+                <select class="of-bpp-status" title="${__('Open, Closed or all bulk orders')}" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
+                    <option value="open"${sel('open', status)}>${__('Open')} (${n_open})</option>
+                    <option value="closed"${sel('closed', status)}>${__('Closed')} (${n_closed})</option>
+                    <option value="all"${sel('all', status)}>${__('All statuses')} (${rows.length})</option>
+                </select>
                 <select class="of-bpp-stage" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
                     <option value="">${__('All stages')}</option>
-                    <option value="done">${__('Produced')}</option>
-                    <option value="ready">${__('Ready')}</option>
-                    <option value="wait">${__('In Production')}</option>
-                    <option value="blocked">${__('RM Needed')}</option>
-                    <option value="todo">${__('To Produce')}</option>
+                    <option value="done"${sel('done', f.stage)}>${__('Produced')}</option>
+                    <option value="ready"${sel('ready', f.stage)}>${__('Ready')}</option>
+                    <option value="wait"${sel('wait', f.stage)}>${__('In Production')}</option>
+                    <option value="blocked"${sel('blocked', f.stage)}>${__('RM Needed')}</option>
+                    <option value="todo"${sel('todo', f.stage)}>${__('To Produce')}</option>
                 </select>
                 ${categories.length ? `<select class="of-bpp-category" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
                     <option value="">${__('All categories')}</option>
-                    ${categories.map(c => `<option value="${of_esc(c)}">${of_esc(c)}</option>`).join('')}
+                    ${categories.map(c => `<option value="${of_esc(c)}"${sel(c, f.cat)}>${of_esc(c)}</option>`).join('')}
                 </select>` : ''}
                 <a href="#" class="of-bpp-clear text-muted" style="font-size:12px;"><i class="fa fa-times"></i> ${__('Clear')}</a>
                 <span class="of-bpp-count of-micro text-muted" style="margin-left:auto;"></span>
@@ -5757,7 +5796,9 @@ class OrderFlow {
                     <th style="text-align:left;">${__('Action Required')}</th>
                     <th style="text-align:left;">${__('Last Activity')}</th>
                 </tr></thead>
-                <tbody>${body || `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Click New Bulk Production Order to start.')}</td></tr>`}</tbody>
+                <tbody>${body
+                    ? `${body}<tr class="bpp-none-match" style="display:none;"><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders match this filter — try Status: All statuses.')}</td></tr>`
+                    : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Click New Bulk Production Order to start.')}</td></tr>`}</tbody>
             </table>
             </div>
         `);
