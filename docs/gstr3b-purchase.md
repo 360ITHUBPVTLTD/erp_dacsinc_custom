@@ -1,6 +1,7 @@
 # GSTR-3B Purchase Detail
 
-The purchase side of GSTR-3B, document by document, plus the whole GSTR-3B form. India Compliance is not
+The purchase side of GSTR-3B, document by document, the whole GSTR-3B form, and every sales document behind its
+outward rows (3.1, 3.1.1, 3.2). India Compliance is not
 changed; this page reuses its rules.
 
 - Page: `/app/gstr-3b-purchase` (`page/gstr_3b_purchase/`). Roles: System Manager, Accounts Manager, Admin. The user
@@ -105,8 +106,37 @@ place-of-supply rules, and the line is not a 17(5)-ineligible line. Other GST sh
   - It needs Sales Invoice read, because 3.1 and 3.2 are sales. Without it the tab is not shown.
   - If India Compliance fails, the error is shown in the tab and the rest of the page still loads.
   - Invoices with no place of supply are listed: the form leaves them out.
-  - A purchase row opens its documents.
+  - Every row opens its documents: a purchase row on All Invoices / Journal Entries, an outward row (3.1, 3.1.1,
+    3.2) on Outward Supplies with that row picked.
   - The layout (`_form_sections`) is built once in Python and drawn by both the page and the Excel.
+- **Outward Supplies 3.1 / 3.2** (needs Sales Invoice read; Excel sheet "Outward Supplies"). Every document
+  behind 3.1(a), (b), (c), (e), 3.1.1(ii) and 3.2, built by `outward()` with the GSTR 3B Report's own rules
+  (`set_outward_taxable_supplies`, `set_reverse_charge_supply_through_ecomm_operators`,
+  `set_advances_received_or_adjusted`), so each row's total equals the form — the tab shows ✓ / ✗ per row against
+  the form's figures (`outward_totals`, from the same in-memory `get_data()`). Whole period; the purchase filters
+  don't apply.
+  - **Which documents:** submitted Sales Invoices posted in the period, this company GSTIN, not opening, customer
+    GSTIN not our own. That includes HO invoices, POS day-close invoices, Credit Notes (minus) and Debit Notes.
+  - **Which row:** each line by its GST Treatment — Taxable → 3.1(a), Zero-Rated → 3.1(b), Nil-Rated / Exempted →
+    3.1(c), Non-GST → 3.1(e). A reverse-charge invoice gives taxable value only; with an e-commerce GSTIN its taxable
+    lines are 3.1.1(ii), not 3.1(a). Taxable inter-State lines to Unregistered / Composition / UIN customers are also
+    3.2 (marked "+3.2"). 3.1(b) carries IGST / cess only, 3.1(c) / (e) taxable value only, as the form.
+  - **Advances:** one row per Payment Entry — advance received (GSTR-1 11A, plus) and advance adjusted (11B, minus),
+    from India Compliance's own `GSTR11A11BData` queries; intra-State tax split half CGST / half SGST.
+  - **One row per document × GST treatment × rate** (an invoice at 5% and 18% gives two rows; Invoice Value is
+    counted once, 〃 on the second row). Lines, HSN codes and quantity are summed per row.
+  - **Page, written for a non-accountant:** a short "where each amount comes from" box, then three numbered steps
+    with plain row names ("3.1(a) Sales with GST", "3.1(c) Sales with no GST (nil rated / exempt)", "3.2 Other-state
+    sales to customers without GSTIN (already inside 3.1(a))") and a one-line hint under each. Step 3's table scrolls
+    in its own box with the light-blue header and the Total row fixed; cells stay on one line (long customer names cut,
+    full name on hover); the amount columns come right after Customer, the details after them.
+  - **Steps:** (1) the rows of the form with "Same as the return?" ✓ / ✗; (2) "What each amount is made of" (by document type: Invoice, POS
+    Day-Close, Credit Note, Debit Note, advances); (3) every invoice, with filters — GSTR-3B row, document type,
+    GST category, GST rate, intra / inter, place of supply, source (POS profile / Head Office / Advance),
+    e-Invoice (IRN or not), from / to date, customer, and a search (invoice, GSTIN, against, HSN, IRN). Totals
+    follow the filters. Over 3,000 rows only the first 3,000 are drawn (totals still cover all).
+  - **Excel:** the row summary (with the form's taxable value and Matches / Differs), then every document with
+    Excel column filters.
 - **One tab per category × rate** (e.g. "Reg 18%"). Each lists its invoices and debit notes, then the rows
   Invoices, Less: Debit Notes, and Net.
 - **Debit Notes.** Every purchase return with its Against Invoice (blank for a stand-alone debit note), grouped by

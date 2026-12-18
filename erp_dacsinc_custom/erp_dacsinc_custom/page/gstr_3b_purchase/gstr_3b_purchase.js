@@ -63,6 +63,12 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 	page.add_inner_button(__("Export Excel"), () => export_excel());
 
 	const $body = $('<div class="g3p" style="padding:12px 16px;"></div>').appendTo(page.main);
+	if (!document.getElementById("g3p-style")) {
+		$('<style id="g3p-style">').text(`.g3p-sticky thead th { position: sticky; top: 0; z-index: 2; box-shadow: inset 0 -1px 0 #bfdbfe; }
+			.g3p-sticky tfoot td { position: sticky; bottom: 0; z-index: 1; background: #d6e4f0; }
+			.g3p-sticky td, .g3p-sticky th { white-space: nowrap; }
+			.g3p-sticky tbody tr:hover td { background: #f0f9ff; }`).appendTo("head");
+	}
 	$body.html(`<p class="text-muted">${__("Loading…")}</p>`);
 
 	// first load: the form's values when opened from GSTR 3B Report › Purchase Detail, else the previous month
@@ -204,6 +210,7 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 		const dn_groups = groups.filter((g) => g.dn.count);
 		const tabs = [["sum", __("Summary"), summary_html(v, groups)]];
 		if (d.form) tabs.push(["frm", __("GSTR-3B Form"), form_html(), "#1e3a8a"]);
+		if (d.outward) tabs.push(["out", __("Outward Supplies 3.1 / 3.2 ({0})", [d.outward.documents]), outward_html(), "#0f766e"]);
 		groups.forEach((g, i) => tabs.push(["g" + i, `${CAT[g.category] ? CAT[g.category].short : g.category} ${g.rate}`, group_html(g)]));
 		if (dn_groups.length) tabs.push(["dn", __("Debit Notes ({0})", [new Set(v.rate_rows.filter((r) => r.is_return).map((r) => r.name)).size]), debit_notes_html(v, dn_groups), "#991b1b"]);
 		tabs.push(["inv", __("All Invoices ({0})", [v.invoices.length]), invoices_html(v)]);
@@ -224,14 +231,18 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 		$nav.on("click", "a.nav-link", function (e) { e.preventDefault(); show($(this).data("pane")); });
 		$content.on("click", ".g3p-jump", function (e) {
 			e.preventDefault();
-			const sec = $(this).data("sec");
+			const sec = $(this).data("sec"), osec = $(this).data("osec");
 			if (sec) { $content.find(".g3p-inv-sec").val(sec); draw_invoices(v); }
+			if (osec !== undefined) { $content.find(".g3p-of").val(""); $content.find(".g3p-of-sec").val(osec); draw_outward(); }
 			show($(this).data("pane"));
 		});
 		$content.on("input change", ".g3p-inv-sec, .g3p-inv-q", () => draw_invoices(v));
 		$content.on("input", ".g3p-itm-q", () => draw_items(v));
+		$content.on("input change", ".g3p-of", () => draw_outward());
+		$content.on("click", ".g3p-of-reset", (e) => { e.preventDefault(); $content.find(".g3p-of").val(""); draw_outward(); });
 		draw_invoices(v);
 		draw_items(v);
+		draw_outward();
 
 		function show(id) {
 			$nav.find(".nav-link").removeClass("active");
@@ -351,7 +362,7 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
 				<span><b>${__("GSTIN")}:</b> ${esc(DATA.company_gstin)}</span>
 				<span><b>${__("Period")}:</b> ${esc(DATA.month_or_quarter)} ${esc(DATA.year)} (${esc(f.ret_period)})</span></div>
-			<div class="text-muted small" style="margin-bottom:8px;">${__("Worked out now with India Compliance's GSTR 3B Report rules, for the whole period (nothing saved; the filters above don't change it). Grey cells are not asked on the form. Click a purchase row to see its documents.")}</div>`;
+			<div class="text-muted small" style="margin-bottom:8px;">${__("Worked out now with India Compliance's GSTR 3B Report rules, for the whole period (nothing saved; the filters above don't change it). Grey cells are not asked on the form. Click a row to see its documents.")}</div>`;
 		if (f.missing && f.missing.length) {
 			html += `<div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;">
 				<b>${__("Left out of the form — Place of Supply missing ({0})", [f.missing.length])}:</b> ${f.missing.map((m) => link(m.doctype, m.name)).join(", ")}</div>`;
@@ -360,7 +371,9 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			html += section_title(`${esc(s.no)}&nbsp;&nbsp;${esc(s.title)}`, "#1e3a8a");
 			const rows = s.rows.map((row) => {
 				let label = esc(row.label);
-				if (row.key && row.key !== "4C" && (has_docs(row.key) || has_others(row.key))) {
+				if (row.key && label && DATA.outward && OUT_KEYS.includes(row.key)) {
+					label = `<a href="#" class="g3p-jump" data-pane="out" data-osec="${row.key}">${label}</a>`;
+				} else if (row.key && row.key !== "4C" && (has_docs(row.key) || has_others(row.key))) {
 					label = `<a href="#" class="g3p-jump" data-pane="${has_docs(row.key) ? "inv" : "oth"}" data-sec="${row.key}">${label}</a>`;
 				}
 				if (row.head || row.total) label = `<b>${label}</b>`;
@@ -374,6 +387,146 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			html += `<table class="table table-bordered table-sm" style="font-size:12.5px;margin-bottom:4px;"><thead><tr>${th}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 		});
 		return html;
+	}
+
+	// ------------------------------------------------------------------ outward supplies (3.1 / 3.1.1 / 3.2)
+	const OUT_KEYS = ["3.1(a)", "3.1(b)", "3.1(c)", "3.1(e)", "3.1.1(ii)", "3.2"];
+	const OUT_TYPES = ["Invoice", "POS Day-Close", "POS Invoice", "Debit Note", "Credit Note", "Advance received", "Advance adjusted"];
+	const OSUM = (rows) => {
+		const t = { txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0, total_gst: 0, inv: 0 };
+		rows.forEach((r) => { Object.keys(t).forEach((k) => { t[k] += flt(k === "inv" ? r.invoice_value_once : r[k]); }); });
+		t.docs = new Set(rows.map((r) => r.doctype + r.name)).size;
+		return t;
+	};
+	const in_sec = (r, sec) => sec === "3.2" ? r.in_32 : r.section === sec;
+	const OUT_LABELS = {
+		"3.1(a)": __("3.1(a) Sales with GST"),
+		"3.1(b)": __("3.1(b) Export / SEZ sales (zero rated)"),
+		"3.1(c)": __("3.1(c) Sales with no GST (nil rated / exempt)"),
+		"3.1(e)": __("3.1(e) Non-GST sales"),
+		"3.1.1(ii)": __("3.1.1(ii) Sales through e-commerce operator"),
+		"3.2": __("3.2 Other-state sales to customers without GSTIN (already inside 3.1(a))"),
+	};
+	const OUT_HELP = {
+		"3.1(a)": __("Invoices + POS day-close − credit notes + advances"),
+		"3.1(b)": __("Lines marked Zero-Rated"),
+		"3.1(c)": __("Lines marked Nil-Rated or Exempted"),
+		"3.1(e)": __("Lines marked Non-GST"),
+		"3.1.1(ii)": __("Reverse-charge sales via an e-commerce operator"),
+		"3.2": __("Shown separately on the return, not added again"),
+	};
+
+	const OUT_TAX_NAME = { txval: __("Taxable"), iamt: __("IGST"), camt: __("CGST"), samt: __("SGST"), csamt: __("Cess") };
+
+	function outward_html() {
+		const o = DATA.outward, ft = (DATA.form && DATA.form.outward_totals) || {};
+		const labels = OUT_LABELS;
+		const ok = (sec, t) => {
+			const f = ft[sec];
+			if (!f) return "";
+			const bad = Object.keys(f).filter((k) => Math.abs(flt(t[k]) - flt(f[k])) > 0.05);
+			return bad.length ? `<span style="color:#991b1b;font-weight:600;">✗ ${__("No — return shows")} ${bad.map((k) => `${OUT_TAX_NAME[k]} ${money(f[k])}`).join(", ")}</span>`
+				: `<span style="color:#166534;font-weight:600;">✓ ${__("Yes")}</span>`;
+		};
+		const srows = OUT_KEYS.map((sec) => {
+			const t = OSUM(o.rows.filter((r) => in_sec(r, sec)));
+			return tr([`<a href="#" class="g3p-jump" data-pane="out" data-osec="${sec}" style="font-weight:600;">${esc(labels[sec])}</a>`
+				+ `<div class="text-muted" style="font-size:11px;">${esc(OUT_HELP[sec])}</div>`,
+				t.docs, money(t.txval), money(t.iamt), money(t.camt), money(t.samt), money(t.csamt), ok(sec, t),
+				t.docs ? `<a href="#" class="g3p-jump" data-pane="out" data-osec="${sec}">${__("See invoices ↓")}</a>` : ""], "", [1]);
+		});
+		// what each row is made of, by document type
+		const mrows = [];
+		Object.keys(labels).filter((s) => s !== "3.2").forEach((sec) => {
+			const rs = o.rows.filter((r) => r.section === sec);
+			if (!rs.length) return;
+			OUT_TYPES.concat([...new Set(rs.map((r) => r.doc_type))].filter((x) => !OUT_TYPES.includes(x))).forEach((ty) => {
+				const t = OSUM(rs.filter((r) => r.doc_type === __(ty) || r.doc_type === ty));
+				if (!t.docs) return;
+				mrows.push(tr([esc(labels[sec]), esc(__(ty)), t.docs, money(t.txval), money(t.iamt), money(t.camt), money(t.samt), money(t.csamt)], "", [2]));
+			});
+			const t = OSUM(rs);
+			mrows.push(tr([`<b>${esc(labels[sec])}</b>`, `<b>${__("Total")}</b>`, t.docs, money(t.txval), money(t.iamt), money(t.camt), money(t.samt), money(t.csamt)],
+				"font-weight:700;background:#ecfdf5;", [2]));
+		});
+		const opts = (cls, all, vals) => `<select class="form-control input-xs g3p-of ${cls}" style="max-width:220px;">
+			<option value="">${esc(all)}</option>${vals.map((x) => `<option value="${esc(x.v != null ? x.v : x)}">${esc(x.l != null ? x.l : x)}</option>`).join("")}</select>`;
+		const uniq = (k) => [...new Set(o.rows.map((r) => r[k]).filter(Boolean))].sort();
+		const rates = [...new Set(o.rows.map((r) => r.rate))].sort((a, b) => {
+			const sa = (o.rows.find((r) => r.rate === a) || {}).rate_sort, sb = (o.rows.find((r) => r.rate === b) || {}).rate_sort;
+			return sa - sb;
+		});
+		const step = (n, head, sub, right) => `<div style="display:flex;justify-content:space-between;align-items:flex-end;margin:20px 0 6px;gap:8px;">
+				<div><span style="display:inline-block;background:#0f766e;color:#fff;border-radius:50%;width:22px;height:22px;text-align:center;line-height:22px;font-weight:700;margin-right:6px;">${n}</span>
+				<b style="font-size:14px;color:#0f766e;">${head}</b>
+				<div class="text-muted" style="font-size:12px;margin:2px 0 0 30px;">${sub}</div></div>${right ? `<span class="small" style="font-weight:600;white-space:nowrap;">${right}</span>` : ""}</div>`;
+		return `<div style="padding:10px 14px;border-radius:8px;background:#f0fdfa;border:1px solid #99f6e4;color:#115e59;">
+				<b>${__("Sales side of GSTR-3B — where each amount comes from")}</b>
+				<ul style="margin:6px 0 0 18px;padding:0;">
+					<li>${__("Counted: submitted sales invoices, POS day-close invoices and credit notes of this month, for this GSTIN.")}</li>
+					<li>${__("Credit notes are <b>minus</b> (shown in red). Advances received are plus, advances adjusted are minus.")}</li>
+					<li>${__("Each line goes to a row by its GST Treatment on the invoice: Taxable → 3.1(a), Zero-Rated → 3.1(b), Nil-Rated / Exempted → 3.1(c), Non-GST → 3.1(e).")}</li>
+					<li>${__("Always the whole month. The Supplier / Category / Rate filters at the top are for purchases and do not change this tab.")}</li>
+				</ul></div>`
+			+ step(1, __("The amounts on the return"), __("Each row of GSTR-3B 3.1 / 3.2, worked out from the invoices, and whether it equals the return."))
+			+ table([__("GSTR-3B Row"), __("No. of Docs"), __("Taxable Value"), __("IGST"), __("CGST"), __("SGST"), __("Cess"), __("Same as the return?"), ""], srows, [])
+			+ step(2, __("What each amount is made of"), __("Each row split by the kind of document: invoices, POS day-close, credit notes, advances."))
+			+ table([__("GSTR-3B Row"), __("Document Type"), __("No. of Docs"), __("Taxable Value"), __("IGST"), __("CGST"), __("SGST"), __("Cess")], mrows, [])
+			+ step(3, __("Every invoice behind the amounts"), __("Pick a filter to see only what you need. The total row at the bottom always follows the filters."),
+				`<a href="#" class="g3p-of-reset">${__("Clear filters")}</a>`)
+			+ `<div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+				${opts("g3p-of-sec", __("GSTR-3B Row: All"), OUT_KEYS.map((k) => ({ v: k, l: labels[k] })))}
+				${opts("g3p-of-type", __("Document Type: All"), [...new Set(o.rows.map((r) => r.doc_type))])}
+				${opts("g3p-of-cat", __("Customer Type: All"), uniq("gst_category"))}
+				${opts("g3p-of-rate", __("GST %: All"), rates)}
+				${opts("g3p-of-supply", __("Same / Other State: All"), [{ v: __("Intra-State"), l: __("Same state (Intra-State)") }, { v: __("Inter-State"), l: __("Other state (Inter-State)") }])}
+				${opts("g3p-of-pos", __("State: All"), uniq("place_of_supply"))}
+				${opts("g3p-of-src", __("Store / HO: All"), uniq("source"))}
+				${opts("g3p-of-einv", __("e-Invoice: All"), [{ v: "yes", l: __("e-Invoice: IRN generated") }, { v: "no", l: __("e-Invoice: no IRN") }])}
+				<input type="date" class="form-control input-xs g3p-of g3p-of-from" style="max-width:150px;" title="${__("From date")}">
+				<input type="date" class="form-control input-xs g3p-of g3p-of-to" style="max-width:150px;" title="${__("To date")}">
+				<input class="form-control input-xs g3p-of g3p-of-cust" style="max-width:220px;" placeholder="${__("Customer name / ID")}">
+				<input class="form-control input-xs g3p-of g3p-of-q" style="max-width:280px;" placeholder="${__("Search invoice, GSTIN, against, HSN, IRN")}">
+			</div><div class="g3p-out-table g3p-sticky" style="max-height:65vh;overflow:auto;border:1px solid #dee2e6;"></div>`;
+	}
+
+	function draw_outward() {
+		const $p = $body.find(".g3p-out-table");
+		if (!$p.length || !DATA.outward) return;
+		const val = (c) => ($body.find(".g3p-of-" + c).val() || "").trim();
+		const f = { sec: val("sec"), type: val("type"), cat: val("cat"), rate: val("rate"), supply: val("supply"), pos: val("pos"),
+			src: val("src"), einv: val("einv"), from: val("from"), to: val("to"), cust: val("cust").toLowerCase(), q: val("q").toLowerCase() };
+		const words = (s) => s.split(/\s+/).filter(Boolean);
+		const rows = DATA.outward.rows.filter((r) => (!f.sec || in_sec(r, f.sec)) && (!f.type || r.doc_type === f.type)
+			&& (!f.cat || r.gst_category === f.cat) && (!f.rate || r.rate === f.rate) && (!f.supply || r.supply === f.supply)
+			&& (!f.pos || r.place_of_supply === f.pos) && (!f.src || r.source === f.src)
+			&& (!f.einv || (f.einv === "yes" ? !!r.irn : !r.irn)) && (!f.from || r.posting_date >= f.from) && (!f.to || r.posting_date <= f.to)
+			&& words(f.cust).every((w) => `${r.customer} ${r.customer_name}`.toLowerCase().includes(w))
+			&& words(f.q).every((w) => [r.name, r.gstin, r.return_against, r.hsn, r.irn].join(" ").toLowerCase().includes(w)));
+		const t = OSUM(rows);
+		// amounts first (right after the customer), the details after them
+		const hdr = ["#", __("Return Row"), __("Invoice No."), __("Type"), __("Date"), __("Customer"),
+			__("Taxable Value"), __("IGST"), __("CGST"), __("SGST"), __("Cess"), __("Total GST"), __("Invoice Value"),
+			__("GST %"), __("Customer GSTIN"), __("Customer Type"), __("State (Place of Supply)"), __("Same / Other State"),
+			__("Store / HO"), __("Against Invoice"), __("HSN/SAC"), __("Lines"), __("e-Invoice"), __("Note")];
+		const MAX = 3000;
+		const body = rows.slice(0, MAX).map((r, i) => tr([
+			i + 1, nw(esc(r.section)) + (r.in_32 ? ` <span title="${esc(__("Also in 3.2"))}" style="font-size:10px;color:#0f766e;font-weight:700;">+3.2</span>` : ""),
+			link(r.doctype, r.name), r.txval < 0 ? `<span style="color:#991b1b;font-weight:600;">${esc(r.doc_type)}</span>` : esc(r.doc_type),
+			nw(date(r.posting_date)),
+			`<div style="max-width:260px;overflow:hidden;text-overflow:ellipsis;" title="${esc(r.customer_name || r.customer)}">${esc(r.customer_name || r.customer)}</div>${r.customer && r.customer_name && r.customer !== r.customer_name ? `<div class="text-muted" style="font-size:11px;">${esc(r.customer)}</div>` : ""}`,
+			money(r.txval), money(r.iamt), money(r.camt), money(r.samt), money(r.csamt), `<b>${money(r.total_gst)}</b>`,
+			r.invoice_value_once ? money(r.invoice_value_once) : (r.invoice_total ? `<span class="text-muted" title="${esc(__("Same invoice as the row above (another GST rate)"))}">〃</span>` : ""),
+			nw(esc(r.rate)), nw(esc(r.gstin)), esc(r.gst_category), nw(esc(r.place_of_supply)), nw(esc(r.supply)), esc(r.source),
+			r.return_against ? link("Sales Invoice", r.return_against) : "", esc(r.hsn), r.lines,
+			r.irn ? `<span style="color:#166534;" title="${esc(r.irn)}">✓ IRN</span>` : "",
+			r.note ? `<span style="color:#b45309;">${esc(r.note)}</span>` : "",
+		], r.txval < 0 ? "background:#fef2f2;" : "", [0, 13, 21]));
+		const foot = [tr(["", __("Total"), "", "", "", __("{0} documents ({1} rows)", [t.docs, rows.length]),
+			money(t.txval), money(t.iamt), money(t.camt), money(t.samt), money(t.csamt), money(t.total_gst), money(t.inv),
+			"", "", "", "", "", "", "", "", "", "", ""], "font-weight:700;background:#d6e4f0;", [0])];
+		$p.html((rows.length > MAX ? `<div class="text-muted small mb-1">${__("Showing the first {0} of {1} rows; the totals are for all of them. Narrow with the filters, or Export Excel.", [MAX, rows.length])}</div>` : "")
+			+ table(hdr, body, foot));
 	}
 
 	// every debit note on its own, a subtotal per category × rate
