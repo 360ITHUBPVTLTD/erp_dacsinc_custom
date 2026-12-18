@@ -157,6 +157,8 @@ def build(company, company_gstin, year, month_or_quarter):
 		"saved_form": saved, "categories": CATEGORIES,
 		"form": gstr3b_form(company, company_gstin, year, month_or_quarter),
 		"outward": outward(ctx),
+		"itc_rows": itc_rows(invoices, others),
+		"itc_labels": ITC_LABELS,
 	}
 
 
@@ -189,7 +191,7 @@ def gstr3b_form(company, company_gstin, year, month_or_quarter):
 	missing = [{"doctype": "Sales Invoice" if frappe.db.exists("Sales Invoice", n) else "Purchase Invoice", "name": n}
 	           for n in cstr(doc.missing_field_invoices).split(",") if n]
 	return {"ret_period": d.get("ret_period"), "sections": _form_sections(d), "missing": missing,
-	        "outward_totals": _outward_form_totals(d)}
+	        "outward_totals": _outward_form_totals(d), "inward_totals": _inward_figures(d)}
 
 
 def _form_sections(d):
@@ -862,14 +864,19 @@ def _saved_form(ctx, month_or_quarter):
 		data = json.loads(rep.json_output)
 	except ValueError:
 		return None
+	return {"name": rep.name, "modified": str(rep.modified), "status": rep.generation_status, "figures": _inward_figures(data)}
+
+
+def _inward_figures(data):
+	"""The form's own figures for the inward rows (3.1(d), 4, 5), from its json / report_dict."""
 	figures = {}
 	for key, (_label, path) in SECTIONS.items():
-		node = data.get(path[0], {}).get(path[1])
+		node = (data.get(path[0]) or {}).get(path[1])
 		if len(path) == 3:
 			node = next((x for x in (node or []) if x.get("ty") == path[2]), None)
 		if node is not None:
 			figures[key] = {k: flt(v, 2) for k, v in node.items() if k != "ty"}
-	return {"name": rep.name, "modified": str(rep.modified), "status": rep.generation_status, "figures": figures}
+	return figures
 
 
 def _item_rows(base, items, by_name):
@@ -890,9 +897,52 @@ def _item_rows(base, items, by_name):
 	return out
 
 
-# ---------------------------------------------------------------------------------------------------
-# Excel
-# ---------------------------------------------------------------------------------------------------
+# plain names for the ITC (Table 4 & 5) tab
+ITC_LABELS = {
+	"3.1(d)": _("3.1(d) Purchases where we pay the GST (reverse charge)"),
+	"4A1": _("4(A)(1) GST on imported goods"),
+	"4A2": _("4(A)(2) GST on imported services"),
+	"4A3": _("4(A)(3) Reverse-charge GST claimed back"),
+	"4A4": _("4(A)(4) ITC from an Input Service Distributor"),
+	"4A5": _("4(A)(5) GST on all other purchase bills (main ITC)"),
+	"4B1": _("4(B)(1) ITC taken back: blocked items, rules 42 / 43"),
+	"4B2": _("4(B)(2) ITC taken back: others"),
+	"4C": _("4(C) Net ITC you can claim = 4(A) − 4(B)"),
+	"4D1": _("4(D)(1) ITC reversed earlier, reclaimed now"),
+	"4D2": _("4(D)(2) ITC not allowed (place-of-supply rules)"),
+	"5GST": _("5 Purchases with no GST (nil rated / exempt / composition supplier)"),
+	"5NONGST": _("5 Non-GST purchases"),
+}
+
+
+def itc_rows(invoices, others):
+	"""One row per document × GSTR-3B inward row (3.1(d), 4, 5): what that document puts in that row. Same amounts as
+	summarise(), so the rows of one GSTR-3B row add up to it."""
+	out = []
+	for r in invoices:
+		for sec, a in r.sections.items():
+			intra, inter = flt(a.get("intra")), flt(a.get("inter"))
+			tax = {k: flt(a.get(k), 2) for k in TAX_KEYS}
+			out.append(dict(
+				section=sec, section_label=ITC_LABELS[sec], doctype="Purchase Invoice", name=r.name,
+				posting_date=str(r.posting_date), doc_type=r.doc_type, supplier=r.supplier, supplier_name=r.supplier_name,
+				supplier_gstin=r.supplier_gstin, category=r.get("category") or "", gst_category=r.gst_category,
+				bill_no=r.bill_no, bill_date=str(r.bill_date or ""), place_of_supply=r.place_of_supply,
+				itc_classification=r.itc_classification, return_against=r.return_against,
+				value=flt(a.get("txval")) if sec == "3.1(d)" else flt(intra + inter, 2), intra=flt(intra, 2), inter=flt(inter, 2),
+				**tax, total=flt(sum(tax.values()), 2), note=r.note or ""))
+	for o in others:
+		tax = {k: flt(o[k], 2) for k in TAX_KEYS}
+		out.append(dict(
+			section=o.section, section_label=ITC_LABELS[o.section], doctype=o.doctype, name=o.name,
+			posting_date=str(o.posting_date), doc_type=_("Journal Entry") if o.doctype == "Journal Entry" else _("Bill of Entry"),
+			supplier="", supplier_name=o.voucher_type, supplier_gstin="", category="", gst_category="", bill_no="", bill_date="",
+			place_of_supply="", itc_classification="", return_against="", value=0.0, intra=0.0, inter=0.0,
+			**tax, total=flt(sum(tax.values()), 2), note="; ".join(x for x in (o.reason, o.remarks) if x)))
+	order = list(SECTIONS)
+	out.sort(key=lambda x: (order.index(x["section"]), x["posting_date"], x["name"]))
+	return out
+
 
 SECTION_HELP = {
 	"3.1(d)": _("Purchases where we pay the GST ourselves (reverse charge)"),
@@ -932,6 +982,10 @@ def _sum_rows(rows):
 	t.rows = len(rows)
 	return t
 
+
+# ---------------------------------------------------------------------------------------------------
+# Excel
+# ---------------------------------------------------------------------------------------------------
 
 def _workbook(data):
 	from openpyxl import Workbook
@@ -1186,6 +1240,43 @@ def _workbook(data):
 		last = table(ws, r, ocols, orows, totals=[(_("Total ({0} rows)").format(len(orows)), tot, "total", None)],
 		             row_fill=lambda x: "dn" if flt(x.get("txval")) < 0 else None)
 		finish(ws, r, len(ocols), last - 1)
+
+	# ---- ITC: every document behind 3.1(d), Table 4 and Table 5 (whole period) ----
+	itc = data.get("itc_rows")
+	if itc is not None:
+		ws = wb.create_sheet(_("ITC Table 4 & 5"))
+		r = title(ws, _("Purchases and ITC behind GSTR-3B 3.1(d), Table 4 and Table 5 (whole period, purchase filters not applied)"), period)
+		ft = (form or {}).get("inward_totals") or {}
+		scols = [(_("GSTR-3B Row"), "label", 50, None), (_("Docs"), "docs", 8, INT), (_("Value (3.1(d) / 5)"), "value", 17, MONEY),
+		         (_("Integrated Tax"), "iamt", 15, MONEY), (_("Central Tax"), "camt", 15, MONEY), (_("State/UT Tax"), "samt", 15, MONEY),
+		         (_("Cess"), "csamt", 12, MONEY), (_("Same as the return?"), "check", 20, None)]
+		srows = []
+		for s in data["summary"]:
+			key = s["key"]
+			if key not in ITC_LABELS:
+				continue
+			value = flt(s.get("txval")) if key == "3.1(d)" else (flt(s.get("intra")) + flt(s.get("inter")) if key.startswith("5") else None)
+			f = ft.get(key) or {}
+			ok = all(abs(flt(s.get(k)) - flt(v)) <= 0.05 for k, v in f.items())
+			srows.append(dict(label=ITC_LABELS[key], docs=s.get("docs"), value=value,
+			                  **{k: flt(s.get(k), 2) for k in TAX_KEYS}, check=_("Yes") if ok else _("No — check")))
+		last = table(ws, r, scols, srows)
+		r = last + 3
+		icols = [("#", "i", 5, INT), (_("GSTR-3B Row"), "section", 10, None), (_("Document"), "name", 18, None),
+		         (_("Type"), "doc_type", 14, None), (_("Date"), "posting_date", 12, DATE), (_("Supplier"), "supplier_name", 30, None),
+		         (_("Supplier ID"), "supplier", 14, None), (_("Supplier Bill No"), "bill_no", 18, None), (_("Bill Date"), "bill_date", 12, DATE),
+		         (_("Value (3.1(d) / 5)"), "value", 16, MONEY), (_("Same State"), "intra", 14, MONEY), (_("Other State"), "inter", 14, MONEY),
+		         (_("IGST"), "iamt", 13, MONEY), (_("CGST"), "camt", 13, MONEY), (_("SGST"), "samt", 13, MONEY), (_("Cess"), "csamt", 10, MONEY),
+		         (_("Total GST"), "total", 14, MONEY), (_("Supplier GSTIN"), "supplier_gstin", 18, None),
+		         (_("GST Category"), "gst_category", 18, None), (_("Category"), "category", 16, None),
+		         (_("Place of Supply"), "place_of_supply", 18, None), (_("ITC Classification"), "itc_classification", 18, None),
+		         (_("Against"), "return_against", 16, None), (_("Note"), "note", 36, None)]
+		irows = [dict(x, i=n, posting_date=getdate(x["posting_date"]) if x.get("posting_date") else None,
+		              bill_date=getdate(x["bill_date"]) if x.get("bill_date") else None) for n, x in enumerate(itc, 1)]
+		tot = {k: sum(flt(x.get(k)) for x in irows) for k in ("value", "intra", "inter", "iamt", "camt", "samt", "csamt", "total")}
+		last = table(ws, r, icols, irows, totals=[(_("Total ({0} rows)").format(len(irows)), tot, "total", None)],
+		             row_fill=lambda x: "dn" if flt(x.get("total")) < 0 or flt(x.get("value")) < 0 else None)
+		finish(ws, r, len(icols), last - 1)
 
 	# ---- one sheet per category × rate ----
 	dcols = [("#", "i", 5, INT), (_("Purchase Invoice"), "name", 15, None), (_("Posting Date"), "posting_date", 12, DATE),

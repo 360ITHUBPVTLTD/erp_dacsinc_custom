@@ -1,7 +1,7 @@
 # GSTR-3B Purchase Detail
 
-The purchase side of GSTR-3B, document by document, the whole GSTR-3B form, and every sales document behind its
-outward rows (3.1, 3.1.1, 3.2). India Compliance is not
+The purchase side of GSTR-3B, document by document, the whole GSTR-3B form, every sales document behind its
+outward rows (3.1, 3.1.1, 3.2), and every purchase document behind its ITC rows (3.1(d), 4, 5). India Compliance is not
 changed; this page reuses its rules.
 
 - Page: `/app/gstr-3b-purchase` (`page/gstr_3b_purchase/`). Roles: System Manager, Accounts Manager, Admin. The user
@@ -106,8 +106,8 @@ place-of-supply rules, and the line is not a 17(5)-ineligible line. Other GST sh
   - It needs Sales Invoice read, because 3.1 and 3.2 are sales. Without it the tab is not shown.
   - If India Compliance fails, the error is shown in the tab and the rest of the page still loads.
   - Invoices with no place of supply are listed: the form leaves them out.
-  - Every row opens its documents: a purchase row on All Invoices / Journal Entries, an outward row (3.1, 3.1.1,
-    3.2) on Outward Supplies with that row picked.
+  - Every row opens its documents: a purchase row (3.1(d), 4, 5) on ITC & Purchases, an outward row (3.1, 3.1.1,
+    3.2) on Outward Supplies, with that row picked.
   - The layout (`_form_sections`) is built once in Python and drawn by both the page and the Excel.
 - **Outward Supplies 3.1 / 3.2** (needs Sales Invoice read; Excel sheet "Outward Supplies"). Every document
   behind 3.1(a), (b), (c), (e), 3.1.1(ii) and 3.2, built by `outward()` with the GSTR 3B Report's own rules
@@ -135,8 +135,24 @@ place-of-supply rules, and the line is not a 17(5)-ineligible line. Other GST sh
     GST category, GST rate, intra / inter, place of supply, source (POS profile / Head Office / Advance),
     e-Invoice (IRN or not), from / to date, customer, and a search (invoice, GSTIN, against, HSN, IRN). Totals
     follow the filters. Over 3,000 rows only the first 3,000 are drawn (totals still cover all).
-  - **Excel:** the row summary (with the form's taxable value and Matches / Differs), then every document with
-    Excel column filters.
+  - **Excel:** the row summary (with the form's taxable value and "Same as the return?" Yes / No — check), then
+    every document with Excel column filters.
+- **ITC & Purchases — Table 4 / 5** (Excel sheet "ITC Table 4 & 5"). Every document behind 3.1(d), 4(A)(1)–(5),
+  4(B), 4(D) and 5, laid out like Outward Supplies (info box, three numbered steps, sticky table). Whole period; the
+  purchase filters don't apply.
+  - **Rows:** `itc_rows()` — one row per document × GSTR-3B row, straight from each invoice's `sections` (the same
+    amounts `summarise()` adds up), plus the ITC reversal / reclaim Journal Entries and Bills of Entry. So a bill in
+    both 4(A)(5) and 5 shows once in each. Debit notes are minus. 4(C) has no documents of its own: it is 4(A) − 4(B).
+  - **Check:** step 1 shows each row's totals from `summary` and "Same as the return?" against `inward_totals`
+    (`_inward_figures` of the in-memory `get_data()`, the same reader the saved-form comparison uses).
+  - **Value column:** taxable value for 3.1(d), same-state + other-state value for 5 (the form's only value
+    columns); blank for Table 4, which is tax only.
+  - **Steps:** (1) the rows with ✓ / ✗ and "See bills ↓"; (2) what each row is made of — by document type
+    (Invoice, Debit Note, Journal Entry, Bill of Entry) and supplier category; (3) every document, with filters —
+    GSTR-3B row, document type, supplier category, GST category, ITC Classification, tax (IGST / CGST+SGST / none),
+    from / to date, supplier, and a search (document, supplier bill no, GSTIN, against).
+  - **Excel:** the row summary with "Same as the return?", then every document (with same-state / other-state value,
+    bill no / date, ITC Classification) and a Total row.
 - **One tab per category × rate** (e.g. "Reg 18%"). Each lists its invoices and debit notes, then the rows
   Invoices, Less: Debit Notes, and Net.
 - **Debit Notes.** Every purchase return with its Against Invoice (blank for a stand-alone debit note), grouped by
