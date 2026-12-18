@@ -244,6 +244,33 @@ actually hit. It deliberately does **not** auto-correct the typed number —
 silently rewriting an entry hides the problem and loses the figure the user
 meant to record elsewhere. The server guards remain the enforcement.
 
+## Adding a subcontract row by hand (Finished Good first)
+
+On a subcontracted Purchase Order a row can be typed straight into the grid: the **Finished Good** column comes
+first, and picking it fills the row's service **Item** (e.g. Stitching Charges), **Qty** and **UOM** from the
+item's Subcontracting BOM, then the BOM (asked when the Finished Good has more than one active BOM).
+
+ERPNext's own `fg_item` handler (erpnext `purchase_order.js`) set item_code, qty and uom back-to-back without
+waiting. Each starts its own price fetch (`get_item_details`, `apply_price_list`); they finished out of order and
+the last one wrote Rate 0 after the Price List Rate (₹250) was already in — ERPNext's rate rule then records the
+gap as a **100% discount** (Discount Amount = Price List Rate). Saving stopped with "Rate cannot be zero"
+(`custom_script.validate_non_zero_rate`), and a Price List Rate typed over it kept the ₹250 discount amount
+(₹500 → "50%", Rate 250). Nothing gave a discount — there are no buying Pricing Rules; it was only the order in
+which the fetches landed. Picking the Item first, the Add Subcontract Item dialog and rows made from an order
+(`build_subcontract_item_row`, server-built) were never affected.
+
+`public/js/purchase_order.js` switches core's handler off (`frappe.ui.form.off("Purchase Order Item", "fg_item")`
+— the app's doctype script loads after core's) and its own `fg_item` handler runs the same three steps, **each
+awaited** (`po_fill_service_row_from_fg`), before the BOM pick. If an ERPNext update renames
+`get_subcontracting_boms_for_finished_goods` the fill is skipped (the Item is then picked by hand) rather than
+breaking; after an ERPNext update re-run `.scratch/po-subcontract-row-rate/min.py` (bench root: new subcontract PO,
+Finished Good then Item / Finished Good only / Item first / plain PO — every row must end Rate 250, no discount).
+
+Accounting: a Purchase Order posts nothing to the ledger, and a zero-rate line can't be saved, so no wrong amount
+reached a receipt, invoice or stock value. A line whose Price List Rate was raised to cover the discount (₹500 less
+50%) has the right Rate and amount; only its Price List Rate / discount read oddly — set it back to the real price
+with no discount.
+
 ## A Purchase Order can't order more than its own Sales Order line needs
 
 `custom_script.guard_po_item_not_over_so_need` (Purchase Order `validate`)

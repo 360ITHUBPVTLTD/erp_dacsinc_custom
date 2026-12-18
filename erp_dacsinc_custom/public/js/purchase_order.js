@@ -286,11 +286,35 @@ function qty_round_indicator(exact_qty, opts) {
 // resolved that unambiguously — defaulting to whatever core (or a lone BOM)
 // already picked, so accepting the default changes nothing for the 2 rows
 // core does handle correctly today.
+//
+// ERPNext's own fg_item handler (erpnext purchase_order.js) fills the row from the Subcontracting BOM with
+// item_code, qty and uom set back-to-back WITHOUT waiting: each starts its own price fetch (get_item_details,
+// apply_price_list) and they land out of order — Rate ended 0 after Price List Rate 250 was in, which ERPNext's
+// rate rule turns into a 100% discount ("Rate cannot be zero" on save). That happened whenever the Finished Good
+// was picked before the Item (the grid's column order). So core's handler is switched off here (this file loads
+// after core's) and the same three steps run in this one handler, each awaited, before the BOM pick below.
+// Re-check after an ERPNext update: docs/so-rm-po-subcontracting-flow.md › Adding a subcontract row by hand.
+frappe.ui.form.off("Purchase Order Item", "fg_item");
+
+async function po_fill_service_row_from_fg(frm, cdt, cdn) {
+    if (frm.doc.is_old_subcontracting_flow) return;
+    if (typeof frm.events.get_subcontracting_boms_for_finished_goods !== "function") return;
+    const row = locals[cdt][cdn];
+    const result = await frm.events.get_subcontracting_boms_for_finished_goods(row.fg_item);
+    const sb = result && result.message;
+    if (!sb || !Object.keys(sb).length) return;
+    await frappe.model.set_value(cdt, cdn, "item_code", sb.service_item);
+    await frappe.model.set_value(cdt, cdn, "qty", flt(row.fg_item_qty) * flt(sb.conversion_factor));
+    await frappe.model.set_value(cdt, cdn, "uom", sb.service_item_uom);
+}
+
 frappe.ui.form.on("Purchase Order Item", {
     async fg_item(frm, cdt, cdn) {
         if (!frm.doc.is_subcontracted) return;
         const row = locals[cdt][cdn];
         if (!row.fg_item) return;
+
+        await po_fill_service_row_from_fg(frm, cdt, cdn);
 
         const boms = await frappe.db.get_list("BOM", {
             filters: { item: row.fg_item, is_active: 1, docstatus: 1 },
