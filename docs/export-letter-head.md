@@ -49,6 +49,11 @@ as ###). Letter head rows have fixed heights so the logo fits in any viewer. Eve
   Reopening a finished 50,000-row file to add rows cost ~30 s; written in one pass it costs nothing. Call
   `xlsxutils.make_xlsx` inside the block (a `from … import make_xlsx` taken before the block would bind the
   unwrapped function).
+- **Report Total row in Excel**: Frappe's server-side total row (`frappe.desk.query_report.add_total_row`,
+  used by the export) adds up every number column. The screen, however, leaves a column marked `disable_total`
+  blank. `xlsx_letter_head` also wraps that function once per process (`_install_total_row_hook`). The
+  wrapper blanks those cells and rounds float noise (6826207.499999999 → 6826207.5), so the file's Total row
+  matches the screen. Frappe drops the Total row from the file when the column filter boxes hide rows.
 - **The app's own workbooks** (styled, merged cells, frozen panes): `add_to_workbook(wb, title, info)` before
   saving. `_shift_down` moves the whole sheet down — cells with styles, merged ranges, row heights, frozen panes,
   auto-filter, print titles / area, validations, conditional formats, images, hyperlinks (openpyxl's

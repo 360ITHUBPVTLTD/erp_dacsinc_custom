@@ -127,6 +127,10 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        // Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+        // a column not added up stays blank, and no row badge or link is drawn on the row.
+        if (column.disable_total && value === "") return "";
+        if (data && data.is_total_row) return default_formatter(value, row, column, data);
         value = default_formatter(value, row, column, data);
         if (!data) return value;
 
@@ -234,8 +238,7 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
 
         // PO Value — formatted currency
         if (fn === "grand_total" && data.grand_total != null) {
-            const fmt = frappe.format(data.grand_total, {fieldtype: "Currency"});
-            value = `<span style="font-weight:600;">${fmt}</span>`;
+            value = `<span style="font-weight:600;">${value}</span>`;   // value: also the Print total
         }
 
         // SCO Status badge

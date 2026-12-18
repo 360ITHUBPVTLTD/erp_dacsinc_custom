@@ -85,7 +85,7 @@ def get_columns(filters=None):
             {"label": "Followup Count", "fieldname": "followup_count", "fieldtype": "Data", "width": 100},
             {"label": "Next Followup Date", "fieldname": "custom_next_followup_date", "fieldtype": "Date", "width": 120},
             {"label": "Next Followup Description", "fieldname": "latest_open_description", "fieldtype": "Data", "width": 200},
-            {"label": "Lead Age", "fieldname": "lead_age", "fieldtype": "Int", "width": 100},
+            {"label": "Lead Age", "fieldname": "lead_age", "fieldtype": "Int", "width": 100, "disable_total": 1},
             {"label": "Lead Type", "fieldname": "custom_lead_type", "fieldtype": "Data", "width": 100},
             {"label": "Direction Type", "fieldname": "custom_direction_type", "fieldtype": "Data", "width": 100},
             {"label": "Created At", "fieldname": "custom_created_at", "fieldtype": "Datetime", "width": 150},

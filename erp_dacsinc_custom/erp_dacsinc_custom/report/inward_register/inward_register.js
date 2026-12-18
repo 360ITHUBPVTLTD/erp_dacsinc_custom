@@ -88,6 +88,11 @@ frappe.query_reports["Inward Register"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        const raw = value;   // Print's Total row passes row 1's data on Float cells — use the cell's own value
+        // Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+        // a column not added up stays blank, and no row badge or link is drawn on the row.
+        if (column.disable_total && value === "") return "";
+        if (data && data.is_total_row) return default_formatter(value, row, column, data);
         value = default_formatter(value, row, column, data);
         if (!data) return value;
         const fn = column.fieldname;
@@ -130,7 +135,7 @@ frappe.query_reports["Inward Register"] = {
 
         // Rejected Qty — red when > 0
         if (fn === "rejected_qty") {
-            const qty = flt(data.rejected_qty);
+            const qty = flt(raw);
             value = qty > 0
                 ? `<span style="color:#dc2626;font-weight:700;">${qty}</span>`
                 : `<span style="color:#9ca3af;">0</span>`;

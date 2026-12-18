@@ -148,6 +148,7 @@ def xlsx_letter_head(title, info=None, company=None, header_after_blank=False):
 	header_after_blank: the column header is the first row after the first empty row (Frappe's "Include
 	filters" puts the filters above it)."""
 	_install_make_xlsx_hook()
+	_install_total_row_hook()
 	frappe.local.dacs_xlsx_ctx = frappe._dict(title=title, info=info, company=company,
 		header_after_blank=header_after_blank)
 	try:
@@ -190,6 +191,35 @@ def _install_make_xlsx_hook():
 	make_xlsx._dacs_letter_head = True
 	make_xlsx.__wrapped__ = original
 	xlsxutils.make_xlsx = make_xlsx
+
+
+def _install_total_row_hook():
+	"""Wrap frappe.desk.query_report.add_total_row once per process. Frappe's server-side total row (the
+	one an Excel export of a report with Add Total Row carries) adds up every number column, while the
+	screen leaves a column marked disable_total blank (rates, %, days, balances). The wrapper blanks
+	those cells too, so the file's Total row matches the screen."""
+	from frappe.desk import query_report
+
+	if getattr(query_report.add_total_row, "_dacs_disable_total", False):
+		return
+	original = query_report.add_total_row
+
+	def add_total_row(result, columns, meta=None, is_tree=False, parent_field=None):
+		result = original(result, columns, meta=meta, is_tree=is_tree, parent_field=parent_field)
+		total = result[-1] if result else None
+		if isinstance(total, list):
+			for i, col in enumerate(columns):
+				if i >= len(total):
+					break
+				if isinstance(col, dict) and col.get("disable_total"):
+					total[i] = ""
+				elif isinstance(total[i], float):
+					total[i] = round(total[i], 6)   # 6826207.499999999 → 6826207.5
+		return result
+
+	add_total_row._dacs_disable_total = True
+	add_total_row.__wrapped__ = original
+	query_report.add_total_row = add_total_row
 
 
 def _header_index(data, after_blank):

@@ -120,6 +120,10 @@ frappe.query_reports["Store Daily Ops and Sales"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        // Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+        // a column not added up stays blank, and no row badge or link is drawn on the row.
+        if (column.disable_total && value === "") return "";
+        if (data && data.is_total_row) return default_formatter(value, row, column, data);
         value = default_formatter(value, row, column, data);
         if (!data) return value;
 

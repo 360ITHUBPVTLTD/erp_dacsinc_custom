@@ -67,7 +67,8 @@ def get_columns():
         {"label": "Received Qty",         "fieldname": "received_qty",   "fieldtype": "Float",                                         "width": 100},
         {"label": "Accepted Qty",         "fieldname": "accepted_qty",   "fieldtype": "Float",                                         "width": 100},
         {"label": "Rejected Qty",         "fieldname": "rejected_qty",   "fieldtype": "Float",                                         "width": 90},
-        {"label": "Rejection %",          "fieldname": "rejection_pct",  "fieldtype": "Percent",                                       "width": 95},
+        {"label": "Rejection %",          "fieldname": "rejection_pct",  "fieldtype": "Percent",                                       "width": 95,
+         "disable_total": 1},
         {"label": "Value",                "fieldname": "grand_total",    "fieldtype": "Currency",                                      "width": 115},
         {"label": "Status",               "fieldname": "status",         "fieldtype": "Data",                                          "width": 110},
     ]
