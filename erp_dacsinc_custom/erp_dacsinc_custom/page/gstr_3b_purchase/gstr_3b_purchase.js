@@ -211,6 +211,7 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 		const tabs = [["sum", __("Summary"), summary_html(v, groups)]];
 		if (d.form) tabs.push(["frm", __("GSTR-3B Form"), form_html(), "#1e3a8a"]);
 		if (d.outward) tabs.push(["out", __("Outward Supplies 3.1 / 3.2 ({0})", [d.outward.documents]), outward_html(), "#0f766e"]);
+		if (d.itc_rows) tabs.push(["itc", __("ITC & Purchases — Table 4 / 5 ({0})", [new Set(d.itc_rows.map((r) => r.doctype + r.name)).size]), itc_html(), "#7c2d12"]);
 		groups.forEach((g, i) => tabs.push(["g" + i, `${CAT[g.category] ? CAT[g.category].short : g.category} ${g.rate}`, group_html(g)]));
 		if (dn_groups.length) tabs.push(["dn", __("Debit Notes ({0})", [new Set(v.rate_rows.filter((r) => r.is_return).map((r) => r.name)).size]), debit_notes_html(v, dn_groups), "#991b1b"]);
 		tabs.push(["inv", __("All Invoices ({0})", [v.invoices.length]), invoices_html(v)]);
@@ -234,6 +235,8 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			const sec = $(this).data("sec"), osec = $(this).data("osec");
 			if (sec) { $content.find(".g3p-inv-sec").val(sec); draw_invoices(v); }
 			if (osec !== undefined) { $content.find(".g3p-of").val(""); $content.find(".g3p-of-sec").val(osec); draw_outward(); }
+			const isec = $(this).data("isec");
+			if (isec !== undefined) { $content.find(".g3p-if").val(""); $content.find(".g3p-if-sec").val(isec); draw_itc(); }
 			show($(this).data("pane"));
 		});
 		$content.on("input change", ".g3p-inv-sec, .g3p-inv-q", () => draw_invoices(v));
@@ -243,6 +246,9 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 		draw_invoices(v);
 		draw_items(v);
 		draw_outward();
+		$content.on("input change", ".g3p-if", () => draw_itc());
+		$content.on("click", ".g3p-if-reset", (e) => { e.preventDefault(); $content.find(".g3p-if").val(""); draw_itc(); });
+		draw_itc();
 
 		function show(id) {
 			$nav.find(".nav-link").removeClass("active");
@@ -371,7 +377,9 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			html += section_title(`${esc(s.no)}&nbsp;&nbsp;${esc(s.title)}`, "#1e3a8a");
 			const rows = s.rows.map((row) => {
 				let label = esc(row.label);
-				if (row.key && label && DATA.outward && OUT_KEYS.includes(row.key)) {
+				if (row.key && label && DATA.itc_rows && ITC_KEYS.includes(row.key)) {
+					label = `<a href="#" class="g3p-jump" data-pane="itc" data-isec="${row.key}">${label}</a>`;
+				} else if (row.key && label && DATA.outward && OUT_KEYS.includes(row.key)) {
 					label = `<a href="#" class="g3p-jump" data-pane="out" data-osec="${row.key}">${label}</a>`;
 				} else if (row.key && row.key !== "4C" && (has_docs(row.key) || has_others(row.key))) {
 					label = `<a href="#" class="g3p-jump" data-pane="${has_docs(row.key) ? "inv" : "oth"}" data-sec="${row.key}">${label}</a>`;
@@ -456,10 +464,7 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			const sa = (o.rows.find((r) => r.rate === a) || {}).rate_sort, sb = (o.rows.find((r) => r.rate === b) || {}).rate_sort;
 			return sa - sb;
 		});
-		const step = (n, head, sub, right) => `<div style="display:flex;justify-content:space-between;align-items:flex-end;margin:20px 0 6px;gap:8px;">
-				<div><span style="display:inline-block;background:#0f766e;color:#fff;border-radius:50%;width:22px;height:22px;text-align:center;line-height:22px;font-weight:700;margin-right:6px;">${n}</span>
-				<b style="font-size:14px;color:#0f766e;">${head}</b>
-				<div class="text-muted" style="font-size:12px;margin:2px 0 0 30px;">${sub}</div></div>${right ? `<span class="small" style="font-weight:600;white-space:nowrap;">${right}</span>` : ""}</div>`;
+		const step = (n, head, sub, right) => step_head(n, head, sub, right, "#0f766e");
 		return `<div style="padding:10px 14px;border-radius:8px;background:#f0fdfa;border:1px solid #99f6e4;color:#115e59;">
 				<b>${__("Sales side of GSTR-3B — where each amount comes from")}</b>
 				<ul style="margin:6px 0 0 18px;padding:0;">
@@ -527,6 +532,137 @@ frappe.pages["gstr-3b-purchase"].on_page_load = function (wrapper) {
 			"", "", "", "", "", "", "", "", "", "", ""], "font-weight:700;background:#d6e4f0;", [0])];
 		$p.html((rows.length > MAX ? `<div class="text-muted small mb-1">${__("Showing the first {0} of {1} rows; the totals are for all of them. Narrow with the filters, or Export Excel.", [MAX, rows.length])}</div>` : "")
 			+ table(hdr, body, foot));
+	}
+
+	function step_head(n, head, sub, right, color) {
+		return `<div style="display:flex;justify-content:space-between;align-items:flex-end;margin:20px 0 6px;gap:8px;">
+			<div><span style="display:inline-block;background:${color};color:#fff;border-radius:50%;width:22px;height:22px;text-align:center;line-height:22px;font-weight:700;margin-right:6px;">${n}</span>
+			<b style="font-size:14px;color:${color};">${head}</b>
+			<div class="text-muted" style="font-size:12px;margin:2px 0 0 30px;">${sub}</div></div>${right ? `<span class="small" style="font-weight:600;white-space:nowrap;">${right}</span>` : ""}</div>`;
+	}
+
+	// ------------------------------------------------------------------ ITC & purchases (3.1(d), Table 4, Table 5)
+	const ITC_KEYS = ["3.1(d)", "4A1", "4A2", "4A3", "4A4", "4A5", "4B1", "4B2", "4C", "4D1", "4D2", "5GST", "5NONGST"];
+	const ITC_COLOR = "#7c2d12";
+	const ISUM = (rows) => {
+		const t = { value: 0, intra: 0, inter: 0, iamt: 0, camt: 0, samt: 0, csamt: 0, total: 0 };
+		rows.forEach((r) => Object.keys(t).forEach((k) => { t[k] += flt(r[k]); }));
+		t.docs = new Set(rows.map((r) => r.doctype + r.name)).size;
+		return t;
+	};
+	const is_value_row = (k) => k === "3.1(d)" || k.startsWith("5");
+	const is_5 = (k) => k.startsWith("5");
+
+	function itc_html() {
+		const d = DATA, rows = d.itc_rows, ft = (d.form && d.form.inward_totals) || {};
+		const labels = {};
+		rows.forEach((r) => { labels[r.section] = r.section_label; });
+		d.summary.forEach((s) => { labels[s.key] = (d.itc_labels || {})[s.key] || labels[s.key] || s.label; });
+		const ok = (key, s) => {
+			const f = ft[key];
+			if (!f) return "";
+			const bad = Object.keys(f).filter((k) => Math.abs(flt(s[k]) - flt(f[k])) > 0.05);
+			return bad.length ? `<span style="color:#991b1b;font-weight:600;">✗ ${__("No — return shows")} ${bad.map((k) => `${ITC_TAX_NAME[k] || k} ${money(f[k])}`).join(", ")}</span>`
+				: `<span style="color:#166534;font-weight:600;">✓ ${__("Yes")}</span>`;
+		};
+		const srows = d.summary.map((s) => {
+			const k = s.key, net = k === "4C", has = rows.some((r) => r.section === k);
+			const val = k === "3.1(d)" ? s.txval : is_5(k) ? flt(s.intra) + flt(s.inter) : null;
+			const val_html = val === null ? "" : money(val) + (is_5(k) && val ? `<div class="text-muted" style="font-size:11px;">${__("Same state {0} · Other state {1}", [money(s.intra), money(s.inter)])}</div>` : "");
+			return tr([
+				(has ? `<a href="#" class="g3p-jump" data-pane="itc" data-isec="${k}" style="font-weight:600;">${esc(labels[k])}</a>` : `<span style="font-weight:600;">${esc(labels[k])}</span>`)
+				+ `<div class="text-muted" style="font-size:11px;">${esc(s.help || "")}</div>`,
+				net ? "" : s.docs, val_html,
+				is_5(k) ? "" : money(s.iamt), is_5(k) ? "" : money(s.camt), is_5(k) ? "" : money(s.samt), is_5(k) ? "" : money(s.csamt),
+				ok(k, s), has ? `<a href="#" class="g3p-jump" data-pane="itc" data-isec="${k}">${__("See bills ↓")}</a>` : "",
+			], net ? "font-weight:700;background:#fff7ed;" : "", [1]);
+		});
+		// what each row is made of: document type × supplier type
+		const mrows = [];
+		ITC_KEYS.filter((k) => k !== "4C").forEach((k) => {
+			const rs = rows.filter((r) => r.section === k);
+			if (!rs.length) return;
+			const groups = {};
+			rs.forEach((r) => { const g = r.doc_type + "||" + (r.category || ""); (groups[g] = groups[g] || []).push(r); });
+			Object.keys(groups).sort().forEach((g) => {
+				const [ty, cat] = g.split("||"), t = ISUM(groups[g]);
+				mrows.push(tr([esc(labels[k]), esc(ty), cat ? chip(cat) : "", t.docs, is_value_row(k) ? money(t.value) : "",
+					money(t.iamt), money(t.camt), money(t.samt), money(t.csamt)], "", [3]));
+			});
+			const t = ISUM(rs);
+			mrows.push(tr([`<b>${esc(labels[k])}</b>`, `<b>${__("Total")}</b>`, "", t.docs, is_value_row(k) ? money(t.value) : "",
+				money(t.iamt), money(t.camt), money(t.samt), money(t.csamt)], "font-weight:700;background:#fff7ed;", [3]));
+		});
+		if (!mrows.length) mrows.push(`<tr><td colspan="9" class="text-muted">${__("No purchase documents in GSTR-3B for this period.")}</td></tr>`);
+
+		const opts = (cls, all, vals) => `<select class="form-control input-xs g3p-if ${cls}" style="max-width:240px;">
+			<option value="">${esc(all)}</option>${vals.map((x) => `<option value="${esc(x.v != null ? x.v : x)}">${esc(x.l != null ? x.l : x)}</option>`).join("")}</select>`;
+		const uniq = (k) => [...new Set(rows.map((r) => r[k]).filter(Boolean))].sort();
+		const used = ITC_KEYS.filter((k) => rows.some((r) => r.section === k));
+		return `<div style="padding:10px 14px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;">
+				<b>${__("Purchase side of GSTR-3B — where each amount comes from")}</b>
+				<ul style="margin:6px 0 0 18px;padding:0;">
+					<li>${__("Counted: submitted purchase bills of this month booked under this GSTIN, from suppliers whose GSTIN is not ours; ITC reversal / reclaim journal entries; Bills of Entry.")}</li>
+					<li>${__("4(A)(5) is the GST on ordinary purchase bills (ITC Classification \"All Other ITC\"): IGST from other-state suppliers, CGST + SGST from Karnataka suppliers. Debit notes (purchase returns) are <b>minus</b>, shown in red.")}</li>
+					<li>${__("4(C) = 4(A) − 4(B) is the ITC you can set off against the GST on sales. Table 5 is purchases with no GST (nil / exempt / composition / unregistered).")}</li>
+					<li>${__("Always the whole month. The Supplier / Category / Rate filters at the top don't change this tab.")}</li>
+				</ul></div>`
+			+ step_head(1, __("The amounts on the return"), __("Each purchase row of GSTR-3B (3.1(d), 4 and 5), worked out from the bills, and whether it equals the return."), "", ITC_COLOR)
+			+ table([__("GSTR-3B Row"), __("No. of Docs"), __("Value"), __("IGST"), __("CGST"), __("SGST"), __("Cess"), __("Same as the return?"), ""], srows, [])
+			+ step_head(2, __("What each amount is made of"), __("Each row split by document type (invoice, debit note, journal entry, bill of entry) and supplier type."), "", ITC_COLOR)
+			+ table([__("GSTR-3B Row"), __("Document Type"), __("Supplier Type"), __("No. of Docs"), __("Value"), __("IGST"), __("CGST"), __("SGST"), __("Cess")], mrows, [])
+			+ step_head(3, __("Every bill behind the amounts"), __("Pick a filter to see only what you need. The total row at the bottom always follows the filters. A bill in two rows (e.g. 4(A)(5) and 5) shows once per row."),
+				`<a href="#" class="g3p-if-reset">${__("Clear filters")}</a>`, ITC_COLOR)
+			+ `<div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+				${opts("g3p-if-sec", __("GSTR-3B Row: All"), used.map((k) => ({ v: k, l: labels[k] })))}
+				${opts("g3p-if-type", __("Document Type: All"), uniq("doc_type"))}
+				${opts("g3p-if-cat", __("Supplier Type: All"), uniq("category"))}
+				${opts("g3p-if-gcat", __("GST Category: All"), uniq("gst_category"))}
+				${opts("g3p-if-itc", __("ITC Classification: All"), uniq("itc_classification"))}
+				${opts("g3p-if-tax", __("Tax: All"), [{ v: "igst", l: __("With IGST (other state)") }, { v: "cgst", l: __("With CGST + SGST (same state)") }, { v: "none", l: __("No GST") }])}
+				<input type="date" class="form-control input-xs g3p-if g3p-if-from" style="max-width:150px;" title="${__("From date")}">
+				<input type="date" class="form-control input-xs g3p-if g3p-if-to" style="max-width:150px;" title="${__("To date")}">
+				<input class="form-control input-xs g3p-if g3p-if-sup" style="max-width:220px;" placeholder="${__("Supplier name / ID")}">
+				<input class="form-control input-xs g3p-if g3p-if-q" style="max-width:280px;" placeholder="${__("Search bill, supplier bill no, GSTIN, against")}">
+			</div><div class="g3p-itc-table g3p-sticky" style="max-height:65vh;overflow:auto;border:1px solid #dee2e6;"></div>`;
+	}
+
+	const ITC_TAX_NAME = { txval: __("Value"), iamt: __("IGST"), camt: __("CGST"), samt: __("SGST"), csamt: __("Cess"), intra: __("Same state"), inter: __("Other state") };
+
+	function draw_itc() {
+		const $p = $body.find(".g3p-itc-table");
+		if (!$p.length || !DATA.itc_rows) return;
+		const val = (c) => ($body.find(".g3p-if-" + c).val() || "").trim();
+		const f = { sec: val("sec"), type: val("type"), cat: val("cat"), gcat: val("gcat"), itc: val("itc"), tax: val("tax"),
+			from: val("from"), to: val("to"), sup: val("sup").toLowerCase(), q: val("q").toLowerCase() };
+		const words = (s) => s.split(/\s+/).filter(Boolean);
+		const rows = DATA.itc_rows.filter((r) => (!f.sec || r.section === f.sec) && (!f.type || r.doc_type === f.type)
+			&& (!f.cat || r.category === f.cat) && (!f.gcat || r.gst_category === f.gcat) && (!f.itc || r.itc_classification === f.itc)
+			&& (!f.tax || (f.tax === "igst" ? Math.abs(flt(r.iamt)) > 0.004 : f.tax === "cgst" ? Math.abs(flt(r.camt) + flt(r.samt)) > 0.004 : Math.abs(flt(r.total)) <= 0.004))
+			&& (!f.from || r.posting_date >= f.from) && (!f.to || r.posting_date <= f.to)
+			&& words(f.sup).every((w) => `${r.supplier} ${r.supplier_name}`.toLowerCase().includes(w))
+			&& words(f.q).every((w) => [r.name, r.bill_no, r.supplier_gstin, r.return_against].join(" ").toLowerCase().includes(w)));
+		const t = ISUM(rows);
+		const hdr = ["#", __("Return Row"), __("Document"), __("Type"), __("Date"), __("Supplier"), __("Supplier Bill No."),
+			__("Value (3.1(d) / 5)"), __("IGST"), __("CGST"), __("SGST"), __("Cess"), __("Total GST"),
+			__("Supplier GSTIN"), __("Supplier Type"), __("State (Place of Supply)"), __("ITC Classification"), __("Bill Date"), __("Against"), __("Note")];
+		const body = rows.map((r, i) => {
+			const neg = flt(r.total) < -0.004 || flt(r.value) < -0.004;
+			return tr([
+				i + 1, nw(esc(r.section_label.split(" ")[0])), link(r.doctype, r.name),
+				neg ? `<span style="color:#991b1b;font-weight:600;">${esc(r.doc_type)}</span>` : esc(r.doc_type), nw(date(r.posting_date)),
+				`<div style="max-width:260px;overflow:hidden;text-overflow:ellipsis;" title="${esc(r.supplier_name)}">${esc(r.supplier_name)}</div>${r.supplier && r.supplier !== r.supplier_name ? `<div class="text-muted" style="font-size:11px;">${esc(r.supplier)}</div>` : ""}`,
+				esc(r.bill_no), is_value_row(r.section) ? money(r.value) : "",
+				money(r.iamt), money(r.camt), money(r.samt), money(r.csamt), `<b>${money(r.total)}</b>`,
+				nw(esc(r.supplier_gstin)), r.category ? chip(r.category) : "", nw(esc(r.place_of_supply)), esc(r.itc_classification),
+				nw(date(r.bill_date)), r.return_against ? link("Purchase Invoice", r.return_against) : "",
+				r.note ? `<span style="color:#b45309;">${esc(r.note)}</span>` : "",
+			], neg ? "background:#fef2f2;" : "", [0]);
+		});
+		const foot = [tr(["", __("Total"), "", "", "", __("{0} documents ({1} rows)", [t.docs, rows.length]), "", money(t.value),
+			money(t.iamt), money(t.camt), money(t.samt), money(t.csamt), money(t.total), "", "", "", "", "", "", ""],
+			"font-weight:700;background:#d6e4f0;", [0])];
+		$p.html(table(hdr, body.length ? body : [`<tr><td colspan="${hdr.length}" class="text-muted">${__("No bills match.")}</td></tr>`], foot));
 	}
 
 	// every debit note on its own, a subtotal per category × rate
