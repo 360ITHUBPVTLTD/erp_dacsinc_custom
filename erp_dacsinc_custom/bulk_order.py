@@ -703,13 +703,17 @@ def get_bulk_order_plan(sales_order):
 # --------------------------------------------------------------------------
 
 @frappe.whitelist()
-def get_bulk_orders(days=120, search=None, scope="open", **kwargs):
+def get_bulk_orders(days=120, search=None, scope="open", include_closed=0, **kwargs):
 	"""Rows for the Order Flow › Bulk Production tab: the flagged Sales Orders with their stage, produced
-	quantity and item summary. Opening one shows the real SO's full Item Stock & Action Plan."""
+	quantity and item summary. Opening one shows the real SO's full Item Stock & Action Plan.
+
+	`include_closed`: also return Closed / Completed orders (flagged `is_closed`) even when `scope` is "open"
+	— the tab's own Status filter (Open / Closed / All) picks among them. `total` still counts only the
+	rows `scope` asks for, so the Bulk Production count card is unchanged."""
 	from erp_dacsinc_custom.custom_script import check_bom_raw_materials_in_stock
 	conds = [f"so.`{SO_FLAG}` = 1", "so.docstatus < 2"]
 	vals = {}
-	if scope == "open":
+	if scope == "open" and not cint(include_closed):
 		conds.append("so.status NOT IN ('Closed', 'Completed', 'Cancelled')")
 	if days:
 		conds.append("so.transaction_date >= %(fr)s")
@@ -748,8 +752,9 @@ def get_bulk_orders(days=120, search=None, scope="open", **kwargs):
 		# Order-level production stage (the Item Plan on the order has the precise per-line picture).
 		if o.docstatus == 0:
 			stage, key = _("Draft — Awaiting Approval"), "draft"
-		elif o.status in ("Closed", "Completed"):
-			stage, key = _("Produced"), "done"
+		elif o.status in ("Closed", "Completed") and not (ordered and received >= ordered - 0.001):
+			# Closed by hand before every line was produced (auto-close only fires once fully produced).
+			stage, key = _("Closed"), "closed"
 		elif ordered and received >= ordered - 0.001:
 			stage, key = _("Produced"), "done"
 		elif on_order > 0.001:
@@ -760,8 +765,12 @@ def get_bulk_orders(days=120, search=None, scope="open", **kwargs):
 			stage, key = _("To Produce"), "todo"
 		o["stage"] = stage
 		o["stage_key"] = key
+		o["is_closed"] = 1 if o.status in ("Closed", "Completed") else 0
 		rows.append(o)
-	return {"rows": rows, "total": len(rows)}
+	in_scope = [o for o in rows if not (scope == "open" and o.is_closed)]
+	return {"rows": rows, "total": len(in_scope),
+	        "open_count": sum(1 for o in rows if not o.is_closed),
+	        "closed_count": sum(1 for o in rows if o.is_closed)}
 
 
 # --------------------------------------------------------------------------

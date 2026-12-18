@@ -77,7 +77,11 @@ app_include_js = [
 
 app_include_css = [
     "/assets/erp_dacsinc_custom/style.css?v=1.0.6",
-    "/assets/erp_dacsinc_custom/css/order_flow.css?v=1.0.12"
+    "/assets/erp_dacsinc_custom/css/order_flow.css?v=1.0.12",
+    # so-* design system (Sales Order "Item Stock & Action Plan", incl. the bulk / make-to-stock view): loaded
+    # globally so the form and the Order Flow dashboard render the same so-* markup; sales_order.js no longer
+    # injects these styles itself (inject_so_styles is a no-op) — bump ?v= on every edit
+    "/assets/erp_dacsinc_custom/css/so_design_system.css?v=1.0.3"
 ]
 
 # include js, css files in header of web template

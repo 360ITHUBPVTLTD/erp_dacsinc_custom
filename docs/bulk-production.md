@@ -62,6 +62,18 @@ From the order's Item Plan (or the Bulk Production list):
 - `get_bulk_order_plan` is the one data source for both the order form's widget and the dashboard;
   `get_item_rm` / `get_item_stock` / `get_item_availability` feed the row expanders and the create prompt.
 
+### The order form's widget
+
+On a bulk order, `public/js/sales_order.js` draws the **production** Item Stock & Action Plan instead of the
+sales one (the `IS_BULK` branch): Full Production / Only Shortfall toggle, Raw Material MR, Transferred column,
+Transfer Produced, the production banner and a Bulk Approve confirmation — no Pick List / Delivery / Invoice
+buttons, and the Create menu is hidden. Its styles are `public/css/so_design_system.css`, loaded on every desk
+page through `app_include_css` in `hooks.py` (`inject_so_styles` in `sales_order.js` no longer inlines them).
+`custom_script.py` skips the auto Pick List on submit and the non-zero-rate check for bulk orders.
+
+If a bulk order shows the ordinary sales widget (Create Pick List, Finished Item MR, Picked columns), the
+`IS_BULK` branch or the CSS include is missing from the deployed code — check those two first.
+
 Every document that belongs to a bulk order (MR, PO, PR, PI, SCO, DN, SI and the SO itself) shows a
 **BULK PRODUCTION** indicator and banner (`bulk_flag_form.js` → `doc_is_bulk`). Each document is traced
 back to its Sales Order through fields ERPNext really has. MR, PO, PR and SI lines carry `sales_order`; DN lines
@@ -82,7 +94,18 @@ through its lines' Purchase Order / SCO.
 
 Order Flow › **Bulk Production** tab (`get_bulk_orders`): every flagged Sales Order with its stage, produced
 qty and item summary; **New Bulk Production Order** (`create_bulk_so`, items + optional BOM, produce-into warehouse,
-Bulk Production customer). Rows in the Purchase / Job Work tabs that belong to a bulk order are flagged
+Bulk Production customer).
+
+- **Status filter — Open / Closed / All statuses**, each with its count. The tracker asks for closed orders too
+  (`include_closed=1`), so a Closed (auto-closed when fully produced, or closed by hand) or Completed order is
+  still listed; the filter starts on **Open** (on **All statuses** while the toolbar's scope is "All") and keeps
+  what the user picks. Closed rows carry a grey **Closed** badge; the list row offers no Request RM / Subcontract
+  PO / Purchase Order button for them, only **Transfer Produced** for stock still in the warehouse (the expanded
+  Item Plan is the form's own widget, which doesn't look at Closed — don't raise production from it on a
+  closed order). One closed before every line was produced shows the stage **Closed** instead of Produced.
+- The **Bulk Production** count card still counts open orders only (`total` follows the toolbar scope), as before.
+- Search, Status, stage and category are client-side over the loaded rows (`apply_bpp_filter`) and survive a
+  refresh (`this.bpp_filter`); **Clear** resets them, Status back to Open. Export takes only the rows shown. Rows in the Purchase / Job Work tabs that belong to a bulk order are flagged
 using `all_bulk_so_names`.
 
 ## Deploy

@@ -2496,8 +2496,8 @@ The export is **what the table shows, in full** — not just the visible page:
   parallel server-side exporter, so the file can never drift from the eleven tabs' displays. Scraping
   routes through the one paint chokepoint (`paint_keeping_view`), which re-applies the client-only
   "Only Bulk" filter; server-side filters (days / scope / search / category / docstatus / the
-  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search is
-  re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
+  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search / Status /
+  stage / category filters are re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
   file matches the filtered view — but every matching *row* is included (the page size is blown open
   first), not just the visible page.
 - **Cells export in full, not truncated to the on-screen "+N more".** A collapsed link column keeps
