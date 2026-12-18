@@ -90,7 +90,7 @@ def get_columns():
          "options": "Purchase Order", "width": 155},
         {"label": "Type",             "fieldname": "po_type_label",    "fieldtype": "Data",     "width": 115},
         {"label": "Order Date",       "fieldname": "transaction_date", "fieldtype": "Date",     "width": 92},
-        {"label": "Delay (Days)",     "fieldname": "delay_days",       "fieldtype": "Int",      "width": 90},
+        {"label": "Delay (Days)",     "fieldname": "delay_days",       "fieldtype": "Int",      "width": 90, "disable_total": 1},
         {"label": "Timeline",         "fieldname": "on_time",          "fieldtype": "Data",     "width": 118},
         {"label": "Supplier",         "fieldname": "supplier_name",    "fieldtype": "Data",     "width": 185},
         {"label": "Ordered Qty",      "fieldname": "total_qty",        "fieldtype": "Int",      "width": 90},
@@ -109,9 +109,9 @@ def get_columns():
         {"label": "Last Receipt Date","fieldname": "actual_receipt",   "fieldtype": "Date",     "width": 110},
         # Hidden pass-throughs for JS formatter
         {"label": "Supplier ID",     "fieldname": "supplier",          "fieldtype": "Data",  "hidden": 1},
-        {"label": "Is SCO",          "fieldname": "is_subcontracted",  "fieldtype": "Int",   "hidden": 1},
+        {"label": "Is SCO",          "fieldname": "is_subcontracted",  "fieldtype": "Int",   "hidden": 1, "disable_total": 1},
         {"label": "FG Items Full",   "fieldname": "fg_items_full",     "fieldtype": "Data",  "hidden": 1},
-        {"label": "FG Item Count",   "fieldname": "fg_item_count",     "fieldtype": "Int",   "hidden": 1},
+        {"label": "FG Item Count",   "fieldname": "fg_item_count",     "fieldtype": "Int",   "hidden": 1, "disable_total": 1},
         {"label": "POI FG Items",    "fieldname": "poi_fg_items",      "fieldtype": "Data",  "hidden": 1},
         {"label": "On-Time Key",     "fieldname": "on_time_key",       "fieldtype": "Data",  "hidden": 1},
     ]

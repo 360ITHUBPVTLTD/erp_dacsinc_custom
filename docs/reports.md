@@ -23,6 +23,42 @@ Rule for new reports: **blank must really mean All in the Python.** Never fall b
 of the values (`filters.get("x") or "Invoice"`). If the report needs a default, set
 `default:` in the JS filter and leave blank as All.
 
+## Total row on every report
+
+Every app report has **Add Total Row** on (Report JSON `add_total_row: 1`; migrate syncs it). Tax and
+Statutory Filing Tracker is the exception: it has no amounts. The total is the sum of the rows that are
+shown, so it follows the filters and the column filter boxes. Debit / credit notes are negative and net off.
+
+A column where a sum means nothing carries **`disable_total: 1`** in its column definition, and its total
+cell stays blank:
+- rates and percentages: GST Rate %, Rate %, Rejection %, % Delivered, % Billed;
+- days: Overdue (Days), Delay (Days), Days Late / Early, Lead Age;
+- cash balances that roll from one shift to the next: Store Cash Book's Left at previous closing, Opening
+  cash, Expected cash, Counted cash and Left in drawer; Store Daily Ops' Expected Cash, Cash Counted and Cash in
+  Drawer;
+- counts of different customers (Store Daily Ops › Customers), and hidden flag columns.
+
+Rules for a new report:
+- Set `add_total_row` and mark such columns `disable_total: 1`.
+- A text (Data) column that holds numbers needs `disable_total` too. The datatable adds up any number it
+  finds in a column the total hook skips; Days Late / Early showed 4929.
+- The report's formatter starts with:
+  ```js
+  if (column.disable_total && value === "") return "";
+  if (data && data.is_total_row) return default_formatter(value, row, column, data);
+  ```
+  The total row reaches the formatter in three ways:
+  - on screen, with no row data;
+  - on Print, with `data.is_total_row` for text cells;
+  - on Print, with **row 1's data** for Currency / Float cells.
+
+  A blank Currency / Int / Percent would otherwise print "₹ 0.00" / "0" / "0%". An amount column's branch
+  must format the cell's own `value`, never `data.<field>`, or Print shows row 1's amount as the total. That
+  happened to PO Value and Rejected Qty.
+- In Excel, Frappe's own total row adds up every number column. The export override blanks the
+  `disable_total` cells (`_install_total_row_hook`, docs/export-letter-head.md), so the file matches the
+  screen.
+
 ## Finance Billing and Collections
 
 Side **Sales** (Sales Invoices) or **Purchase** (Purchase Invoices).
@@ -43,6 +79,27 @@ Side **Sales** (Sales Invoices) or **Purchase** (Purchase Invoices).
   - Sales only: Order Category (from the linked Sales Orders, when that field exists);
     e-Invoice status (`Generated` whenever an IRN exists, coloured), and e-Way Bill.
   - Purchase: e-Way Bill.
+- **Purchase: jobbers and job work.**
+  - **Subcontract** filter: `Subcontracted` (job work), `Not Subcontracted`, or blank = all bills.
+    A bill is job work when any of these is true:
+    - it is ticked Is Subcontracted;
+    - a line comes from a subcontracted Purchase Order (SCO);
+    - a line comes from a subcontracted Purchase Receipt. Receipt lines added by hand have no PO link, so
+      the receipt itself is checked.
+
+    A debit note counts as job work when the bill it returns is job work.
+  - **Jobbers only**: every bill of a supplier ticked Is Jobber. That includes goods bought from a jobber,
+    not only job work.
+  - The **Jobber** column shows `Job work`, `Purchase` (another bill of a jobber), or blank.
+  - With either filter, the tiles and the Total row become the jobber outstanding.
+- **Purchase: Items.** The `N items ↗` column opens the bill's lines (`get_bill_items`; Purchase Invoice
+  read permission needed).
+  - Job work lines are grouped by SCO. Each line shows the **FG Item** and **FG Qty** beside the service item.
+    The FG comes from the SCO line (`po_detail`), else through the receipt line to its SCO line, else from the
+    Subcontracting Receipt line.
+  - FG Qty is the billed share: line qty × FG qty ÷ service qty of that order line.
+  - Lines with no link (added by hand on the receipt) are listed under "No SCO link" without an FG.
+  - Each SCO and the bill end with a Total row. The amount total equals the bill's Net Total.
 - **Mode of Payment.**
   - POS invoices: from the invoice's own payments table, read in one batch query and summed
     per mode.

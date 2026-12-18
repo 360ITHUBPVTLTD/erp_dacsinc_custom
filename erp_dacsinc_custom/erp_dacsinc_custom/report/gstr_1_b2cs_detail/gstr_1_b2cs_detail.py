@@ -55,7 +55,7 @@ def _columns():
         },
         {
             "label": "GST Rate %", "fieldname": "gst_rate",
-            "fieldtype": "Int", "width": 85,
+            "fieldtype": "Int", "width": 85, "disable_total": 1,
         },
         {
             "label": "Taxable Value", "fieldname": "taxable_amount",

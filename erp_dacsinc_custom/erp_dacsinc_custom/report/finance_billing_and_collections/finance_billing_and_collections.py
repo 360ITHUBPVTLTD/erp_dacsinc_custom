@@ -77,7 +77,8 @@ def get_sales_columns(filters):
         {"fieldname": "outstanding_amount","label": _("Outstanding"),       "fieldtype": "Currency", "width": 108},
         {"fieldname": "payment_status",    "label": _("Payment Status"),    "fieldtype": "Data",     "width": 108},
         {"fieldname": "due_date",          "label": _("Due Date"),          "fieldtype": "Date",     "width": 90},
-        {"fieldname": "overdue_days",      "label": _("Overdue (Days)"),    "fieldtype": "Int",      "width": 95},
+        {"fieldname": "overdue_days",      "label": _("Overdue (Days)"),    "fieldtype": "Int",      "width": 95,
+         "disable_total": 1},
         {"fieldname": "place_of_supply",   "label": _("Place of Supply"),   "fieldtype": "Data",     "width": 140},
         {"fieldname": "customer_group",    "label": _("Customer Group"),    "fieldtype": "Data",     "width": 100},
         {"fieldname": "customer_gstin",    "label": _("Customer GSTIN"),    "fieldtype": "Data",     "width": 148},
@@ -125,6 +126,10 @@ def get_purchase_columns(filters):
          "fieldtype": "Link", "options": "Purchase Invoice", "width": 150},
         {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
         {"fieldname": "supplier_name",     "label": _("Supplier"),          "fieldtype": "Data",     "width": 185},
+        # "N items" — click opens the bill's lines (FG + service item on job work), get_bill_items
+        {"fieldname": "items",             "label": _("Items"),             "fieldtype": "Data",     "width": 85},
+        # Job work = bill for subcontract (SCO / its receipt); Purchase = other bill of a jobber
+        {"fieldname": "jobber",            "label": _("Jobber"),            "fieldtype": "Data",     "width": 85},
         {"fieldname": "taxable_value",     "label": _("Taxable Value"),     "fieldtype": "Currency", "width": 115},
         {"fieldname": "gst_amount",        "label": _("GST"),               "fieldtype": "Currency", "width": 100},
         {"fieldname": "rounded_total",
@@ -133,7 +138,8 @@ def get_purchase_columns(filters):
         {"fieldname": "outstanding_amount","label": _("Outstanding"),       "fieldtype": "Currency", "width": 108},
         {"fieldname": "payment_status",    "label": _("Payment Status"),    "fieldtype": "Data",     "width": 108},
         {"fieldname": "due_date",          "label": _("Due Date"),          "fieldtype": "Date",     "width": 90},
-        {"fieldname": "overdue_days",      "label": _("Overdue (Days)"),    "fieldtype": "Int",      "width": 95},
+        {"fieldname": "overdue_days",      "label": _("Overdue (Days)"),    "fieldtype": "Int",      "width": 95,
+         "disable_total": 1},
         {"fieldname": "place_of_supply",   "label": _("Place of Supply"),   "fieldtype": "Data",     "width": 140},
         {"fieldname": "supplier_group",    "label": _("Supplier Group"),    "fieldtype": "Data",     "width": 100},
         {"fieldname": "supplier_gstin",    "label": _("Supplier GSTIN"),    "fieldtype": "Data",     "width": 148},
@@ -440,6 +446,9 @@ def get_purchase_data(filters):
         params["supplier_gstin"] = "%" + filters.supplier_gstin + "%"
     if _has_supp_gstin and filters.get("no_gstin"):
         conditions.append("(pi.supplier_gstin IS NULL OR pi.supplier_gstin = '')")
+    _has_jobber = frappe.db.has_column("Supplier", "custom_is_jobber")
+    if _has_jobber and filters.get("jobber_only"):
+        conditions.append("pi.supplier IN (SELECT name FROM `tabSupplier` WHERE custom_is_jobber = 1)")
 
     doc_type = filters.get("doc_type") or "All"
     if doc_type in RETURNS:
@@ -472,6 +481,9 @@ def get_purchase_data(filters):
             pi.outstanding_amount,
             pi.is_return,
             pi.return_against,
+            COUNT(pii.name)             AS item_count,
+            {"(SELECT s.custom_is_jobber FROM `tabSupplier` s WHERE s.name = pi.supplier)"
+             if _has_jobber else "0"} AS is_jobber,
             GROUP_CONCAT(DISTINCT pii.purchase_order
                 ORDER BY pii.purchase_order SEPARATOR ', ') AS purchase_order_raw
         FROM `tabPurchase Invoice` pi
@@ -481,6 +493,24 @@ def get_purchase_data(filters):
         ORDER BY pi.posting_date DESC, pi.name DESC
     """, params, as_dict=True)
 
+    if not rows:
+        return rows
+
+    # Job work: the bill (or, for a debit note, the bill it returns) is subcontract work
+    subs = _subcontract_bills(
+        [r.purchase_invoice for r in rows] + [r.return_against for r in rows if r.return_against]
+    )
+    for r in rows:
+        r.is_subcontract = int(r.purchase_invoice in subs or (r.return_against or "") in subs)
+        r.jobber = "Job work" if r.is_subcontract else ("Purchase" if r.is_jobber else "")
+        # frappe._ : this function rebinds "_" further down (partition unpacking)
+        r.items = frappe._("{0} items").format(r.item_count) if r.item_count != 1 else frappe._("1 item")
+    subcontract = filters.get("subcontract")
+    if subcontract == "Subcontracted":
+        rows = [r for r in rows if r.is_subcontract]
+    elif subcontract == "Not Subcontracted":
+        rows = [r for r in rows if not r.is_subcontract]
+    # blank ("Subcontract: All") = every bill
     if not rows:
         return rows
 
@@ -566,6 +596,82 @@ def get_purchase_data(filters):
 
     rows = _apply_list_filter(rows, "payment_status", filters.get("payment_status"))
     return rows
+
+
+def _subcontract_bills(names):
+    """Bills that are job work: ticked Is Subcontracted, or any line from a subcontracted Purchase
+    Order (SCO) or from a subcontracted Purchase Receipt (GRN made from a Subcontracting Receipt —
+    hand-added receipt lines carry no PO link, so the receipt is checked too)."""
+    names = tuple({n for n in names if n})
+    if not names:
+        return set()
+    return set(frappe.db.sql_list("""
+        SELECT pi.name FROM `tabPurchase Invoice` pi
+        WHERE pi.name IN %(names)s
+          AND (pi.is_subcontracted = 1
+               OR EXISTS (SELECT 1 FROM `tabPurchase Invoice Item` x
+                          JOIN `tabPurchase Order` po ON po.name = x.purchase_order
+                          WHERE x.parent = pi.name AND po.is_subcontracted = 1)
+               OR EXISTS (SELECT 1 FROM `tabPurchase Invoice Item` x
+                          JOIN `tabPurchase Receipt` pr ON pr.name = x.purchase_receipt
+                          WHERE x.parent = pi.name AND pr.is_subcontracted = 1))
+    """, {"names": names}))
+
+
+@frappe.whitelist()
+def get_bill_items(bill):
+    """Lines of one Purchase Invoice / Debit Note for the report's Items popup.
+
+    A job-work line carries its finished good: from the SCO line (po_detail), else through the
+    receipt line to its SCO line, else the receipt's Subcontracting Receipt line. FG Qty is the
+    billed share of it (line qty × FG qty ÷ service qty of that order / receipt line). A line
+    with none of these links (added by hand) shows no FG.
+    """
+    if not frappe.has_permission("Purchase Invoice", "read", doc=bill):
+        frappe.throw(_("Not permitted to view {0}").format(bill), frappe.PermissionError)
+
+    head = frappe.db.get_value(
+        "Purchase Invoice", bill,
+        ["name", "supplier_name", "posting_date", "is_return", "net_total", "grand_total"], as_dict=True,
+    )
+    lines = frappe.db.sql("""
+        SELECT pii.idx, pii.item_code, pii.item_name, pii.qty, pii.uom, pii.rate, pii.amount,
+               COALESCE(NULLIF(pii.purchase_order, ''), pri.purchase_order) AS purchase_order,
+               pii.purchase_receipt,
+               poi.fg_item  AS fg_a, poi.fg_item_qty  AS fgq_a, poi.qty  AS sq_a,
+               poi2.fg_item AS fg_b, poi2.fg_item_qty AS fgq_b, poi2.qty AS sq_b,
+               scri.item_code AS fg_c, scri.qty AS fgq_c, pri.qty AS sq_c
+        FROM `tabPurchase Invoice Item` pii
+        LEFT JOIN `tabPurchase Order Item` poi        ON poi.name  = pii.po_detail
+        LEFT JOIN `tabPurchase Receipt Item` pri      ON pri.name  = pii.pr_detail
+        LEFT JOIN `tabPurchase Order Item` poi2       ON poi2.name = pri.purchase_order_item
+        LEFT JOIN `tabSubcontracting Receipt Item` scri ON scri.name = pri.subcontracting_receipt_item
+        WHERE pii.parent = %s
+        ORDER BY pii.idx
+    """, bill, as_dict=True)
+
+    out = []
+    for l in lines:
+        fg, fg_qty = None, None
+        for f, fq, sq in ((l.fg_a, l.fgq_a, l.sq_a), (l.fg_b, l.fgq_b, l.sq_b), (l.fg_c, l.fgq_c, l.sq_c)):
+            if f:
+                fg = f
+                fg_qty = flt(l.qty) * flt(fq) / flt(sq) if flt(sq) else None
+                break
+        out.append({
+            "idx": l.idx, "item_code": l.item_code, "item_name": l.item_name,
+            "qty": flt(l.qty), "uom": l.uom, "rate": flt(l.rate), "amount": flt(l.amount),
+            "purchase_order": l.purchase_order or "", "purchase_receipt": l.purchase_receipt or "",
+            "fg_item": fg or "", "fg_qty": fg_qty,
+        })
+
+    fg_codes = list({l["fg_item"] for l in out if l["fg_item"]})
+    names = dict(frappe.get_all("Item", filters={"name": ["in", fg_codes]},
+                                fields=["name", "item_name"], as_list=True)) if fg_codes else {}
+    for l in out:
+        l["fg_item_name"] = names.get(l["fg_item"], "")
+
+    return {"bill": head, "lines": out, "has_fg": bool(fg_codes)}
 
 
 # ---------------------------------------------------------------------------
