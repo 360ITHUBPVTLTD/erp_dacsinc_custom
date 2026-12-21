@@ -12,6 +12,8 @@ frappe.pages['order-flow'].on_page_load = function (wrapper) {
     });
     const dashboard = new OrderFlow(page);
     wrapper.on_page_show = function () {
+        // A link like /app/order-flow?tab=uniform&search=EM/26-27/00097 (the daily embroidery email) opens that tab searched.
+        if (dashboard.allowed_tabs && dashboard.apply_link_args()) return;
         dashboard.refresh(true);
     };
 };
@@ -404,7 +406,7 @@ class OrderFlow {
                     const landing = (remembered && this.allowed_tabs.includes(remembered))
                         ? remembered
                         : this.allowed_tabs[0];
-                    this.switch_tab(landing);
+                    if (!this.apply_link_args()) this.switch_tab(landing);
                 });
         });
 
@@ -3230,6 +3232,36 @@ class OrderFlow {
     update_merchandiser_visibility() {
         const show = (this.active === 'approval' || this.active === 'tracker' || this.active === 'picklist') && this.merch_filter_allowed();
         this.$body.find('#of-merchandiser').toggle(show);
+    }
+
+    // ?tab=<tab key>&search=<text>[&sub=<sub-tab>] in the URL (the daily embroidery email, the Embroidery Tracker page):
+    // open that tab with its search box filled, status filter cleared, All orders and the date window at Everything,
+    // so the job shows however old or finished it is. Returns true when it handled the URL.
+    apply_link_args() {
+        const q = frappe.utils.get_query_params() || {};
+        const tab = String(q.tab || '');
+        if (!tab || !this.can_see(tab)) return false;
+        if (q.search) {
+            this.searches[tab] = String(q.search).trim();
+            this.days = '3650';
+            this.scope = 'all';   // a job finished today (all received) must still show
+            if (tab === 'uniform') this.uniform_status_filter = '';
+            this.apply_view_prefs_to_controls();
+        }
+        // &sub=<sub-tab key> (e.g. Job Work › fp / pn, from the Embroidery Tracker page): the sub-tab buttons are drawn
+        // with the data, so set the tab's sub-tab before it loads rather than clicking a button that isn't there yet.
+        const sub = String(q.sub || '');
+        const sub_field = { tracker: 'tracker_subtab', purchase: 'pur_subtab', jobwork: 'job_subtab', accounts: 'acc_subtab', approval: 'approval_subtab' }[tab];
+        if (sub && sub_field) this[sub_field] = sub;
+        if (tab === this.active) {
+            this.search = this.searches[tab] || '';
+            this.$body.find('#of-search').val(this.search);
+            this.reset_all_pagination();
+            this.refresh(true);
+        } else {
+            this.switch_tab(tab);
+        }
+        return true;
     }
 
     switch_tab(tab) {

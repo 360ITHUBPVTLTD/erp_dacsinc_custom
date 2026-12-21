@@ -1,52 +1,94 @@
-# Daily Embroidery Pending Email
+# Daily Embroidery Pending Email and Embroidery Tracker
 
-One email a day to the Admin about Embroidery Work Orders: what was sent today, what came back or moved today, and
-every job still pending, with the next step for each. Code: `embroidery_report.py`.
+One email a day (6 PM) to the Admin about Embroidery Work Orders, and the **Embroidery Tracker** page
+(`/app/embroidery-tracker`) showing the same thing live. Both read `embroidery_report.build()`, so their counts are
+always equal. Code: `embroidery_report.py`, `page/embroidery_tracker/`.
 
 ## Sending
 
 - **Admin Settings › General › Daily Embroidery Pending Email:** tick *Send Daily Embroidery Pending Email* and fill
-  *Send To* (email IDs, commas or one per line; invalid IDs are skipped). *Send Now* sends today's email to the saved
-  list (save first).
-- **Schedule:** `hooks.py` cron `0 20 * * *` (8 PM, with the daily CRM report) → `send_daily`, which does nothing when
-  the tick is off. Errors go to Error Log ("Embroidery Pending Report"); the email is sent even when nothing is pending.
+  *Send To* (email IDs, commas or one per line; invalid IDs are skipped). *Send Now* (save first) opens a **preview**
+  — To, Subject, the email itself in an iframe — and sends only from the preview's *Send* button.
+- **Schedule:** `hooks.py` cron `0 18 * * *` (6 PM, its own slot) → `send_daily`, which does nothing when the tick is
+  off. Errors go to Error Log ("Embroidery Pending Report"); the email is sent even when nothing is pending.
 - **Embroidery Work Order list › Send Pending Email:** test button for Admin / Super Admin / System Manager (checked
   again on the server). Its box is filled from Send To (or the user's own email) and can be changed.
-- Excel attachment "Embroidery Pending dd-mm-yyyy.xlsx": Summary, Pending (item-wise), Created today, Moved today,
-  Pending by jobber.
+- The email shows pending as of sending and **today's** activity (`_mail_data`). `build(report_date, activity_date)`
+  keeps the two apart, so another day's activity can be shown against today's pending.
 
 ## What is counted
 
-Submitted Embroidery Work Orders. An EWO's own `status` stays Open for its whole life, so pending follows
+1 job = 1 submitted Embroidery Work Order (WO). A WO's own `status` stays Open for its whole life, so pending follows
 `order_flow_api._EWO_OPEN_SQL`: a **Panel** job is pending until its stage is "Returned to Jobber (Closed)"; any other
-job while a line has ordered > received. Quantities are today's (a past date shows today's received qty).
+job while a line has ordered > received. The email, the tracker and the Order Flow dashboard list the same jobs.
 
-| Type in the email | Work order | Ref No. shown |
-|---|---|---|
-| Panel (SCO) | Panel Job Work | SCO PO (`purchase_order`) |
-| Full Piece (SCO) | Full Piece with an SCO, or a subcontracted PO | SCO PO |
-| Full Piece (Purchase Order) | Full Piece with a normal PO, no SCO | PO |
-| Full Piece (Sales Order) | Full Piece with neither (Send to Embroidery from the SO) | SO (`saels_order_id`) |
-| Direct Embroidery | Work type Stock Transfer | the Embroidery Work Order |
+| Type | Work order | Came from | Ref No. shown |
+|---|---|---|---|
+| Panel (SCO) | Panel Job Work | SCO PO | SCO PO (`purchase_order`) |
+| Full Piece (SCO) | Full Piece with an SCO, or a subcontracted PO | SCO PO | SCO PO |
+| Full Piece (Purchase Order) | Full Piece with a normal PO, no SCO | Purchase Order | PO |
+| Full Piece (Sales Order) | Full Piece with neither (Send to Embroidery from the SO) | Sales Order | SO (`saels_order_id`) |
+| Direct Embroidery | Work type Stock Transfer | Direct | the Embroidery Work Order |
 
-- **Embroidery Jobber** = the EWO's Panel Jobber (Panel) or Full Piece Jobber (Full Piece / Direct); "Not assigned yet"
-  when empty. **Stitching Jobber** = the SCO's supplier (else the SCO PO's), only for the two SCO types; "—" otherwise.
-- **Customer** = the Sales Order's customer (the EWO's own, else the PO lines'); when there is none the Notes the user
-  typed are shown (system "• dd-mm-yyyy …" lines left out). **Sent by** = the EWO owner's full name.
+- **Embroidery jobber** = Panel Jobber (Panel) or Full Piece Jobber; "Not assigned yet" when empty. **Stitching
+  jobber** = the SCO's supplier (else the SCO PO's), SCO types only.
+- **Customer** = the Sales Order's customer; when there is none, the Notes the user typed. **Sent by** = owner's name.
 
-## Steps and Late
+## Where the goods are (whose move)
 
-- **Panel**, as the PO's panel dialog: 1 Panels in from stitcher (Received from Jobber (Internal)) → 2 At embroidery
-  jobber (Sent to Panel Jobber) → 3 Back from embroidery (Received from Panel Jobber) → 4 Returned to stitcher.
-- **Full Piece / Direct:** 1 At embroidery jobber (or "x of y back") → 2 Back.
-- Each row shows "Step n/N · where it is" and "→ next step". The next step is **red, "our move"**, when the goods are
-  with us (Panel steps 0, 1, 3); amber when waiting on the jobber. The top box counts the "our move" jobs.
-- **Since** = days from the EWO date (when it was sent). **Late** = more than 7 days (`OLD_DAYS`) and not finished;
-  late rows are red.
+Every open job is on exactly one side, so *Jobs open = We must send + Waiting for embroidery jobber*:
 
-## Today
+| Stage (`STAGE_STORY`) | Where the goods are | Next | Side |
+|---|---|---|---|
+| not_started | Panels still with the stitching jobber | Bring panels in | us |
+| to_send | Panels with us, in from the stitcher | Send to embroidery jobber | us |
+| at_jobber | At embroidery jobber, nothing back yet | Receive back | jobber |
+| part | At embroidery jobber, part received back | Receive the rest | jobber |
+| to_return | Panels with us, back from embroidery | Send back to the stitching jobber | us |
 
-- **Sent today:** EWOs created (submitted) today.
-- **Came back / updated today:** Direct — each Receipts row dated today (qty, item → item, warehouse); Panel / Full
-  Piece — each dated line in Notes ("• dd-mm-yyyy hh:mm AM: …") of today, in plain words ("Step 2 of 4: At embroidery
-  jobber", "All pieces received back from embroidery jobber").
+**Since** = days from the WO date (when it was sent); **Late** = more than 7 days (`OLD_DAYS`) and not finished.
+
+## The email
+
+Header ("Embroidery — day, date — N jobs open", what 1 job means) → **Open Embroidery Tracker** button → main cards
+(Jobs open / We must send / Waiting for embroidery jobber) → **1 Today** (cards: Sent / All received / Part received /
+Other updates, then each event with a label) → **2 We must send** (grouped by stage, with "Send to") → **3 Waiting for
+embroidery jobber** (one block per jobber, most pieces first; Sent / Back / Still there / Since). Each heading's count
+equals the lines under it. Excel attachment: Summary (cards + type + came-from × stage breakup), Pending (all
+details, item-wise), Sent today, Received - updated today, Pending by jobber.
+
+**Links:** SCO PO / PO / SO numbers open their document. A **Direct** job's number opens the Order Flow dashboard's
+Embroidery Transfers tab searched for it (`/app/order-flow?tab=uniform&search=EM/…`) — direct embroidery is worked
+from the dashboard, not the WO form.
+
+## What happened today
+
+- **Sent:** WOs created today. In a list where one Ref No. repeats, the Embroidery No. is shown under it.
+- **Direct:** each Receipts row dated today → *All received* / *Part received*.
+- **Panel / Full Piece:** each dated Notes line of today ("• dd-mm-yyyy hh:mm AM: …") in plain words — "Partial
+  Receipt logged" → *Part received*, "Full Receipt Complete" → *All received*, a stage change → *Updated*.
+- Full Piece receiving writes **no** dated line, so a non-direct WO changed today with something back is listed with
+  its running total ("Now 5 of 10 pcs back · 5 still with embroidery jobber"). The email cannot say how many came
+  back on a given day for these.
+
+## Embroidery Tracker page
+
+`/app/embroidery-tracker`, roles **Admin** and **Production Manager** (Page roles; `get_tracker` / `tracker_excel`
+check `Page.is_permitted`).
+
+- Cards — NOW: Jobs open, We must send, Waiting for embroidery jobber, Late; TODAY: Sent, All received, Part
+  received, Other updates. **Clicking a card shows exactly that many jobs** below ("Showing: … — N jobs", Clear).
+- Filters: search (Ref No., Embroidery No., customer, item, notes, jobbers), embroidery jobber, came from, stage —
+  "n of N jobs (filters on)".
+- Same sections as the email. A row opens its details (WO / SCO PO / SCO / SO links, both jobbers, warehouse, Stock
+  Entry, sent by, notes, item lines: sent / comes back as / back / still at jobber).
+- **Action** button (Receive / Receive the rest / Return to stitcher / Send to embroidery / Open panel steps) opens
+  the Order Flow dashboard on that job, where the step is done: Direct → `tab=uniform`, Full Piece →
+  `tab=jobwork&sub=fp`, Panel → `tab=jobwork&sub=pn`, each with `search=<WO>`.
+- Download Excel = the email's attachment.
+
+## Order Flow links (`apply_link_args`)
+
+`/app/order-flow?tab=<tab>&search=<text>[&sub=<sub-tab>]` opens that tab with the search box filled, All orders,
+date window Everything and (Embroidery Transfers) status All, so the job shows however old or finished it is.
+`sub` sets the tab's sub-tab before it loads (the sub-tab buttons are drawn with the data).

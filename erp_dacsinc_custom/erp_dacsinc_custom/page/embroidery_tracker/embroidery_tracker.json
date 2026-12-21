@@ -1,0 +1,27 @@
+{
+ "content": null,
+ "creation": "2026-12-21 12:00:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "list",
+ "idx": 0,
+ "modified": "2026-12-21 12:00:00",
+ "modified_by": "Administrator",
+ "module": "Erp Dacsinc Custom",
+ "name": "embroidery-tracker",
+ "owner": "Administrator",
+ "page_name": "embroidery-tracker",
+ "roles": [
+  {
+   "role": "Admin"
+  },
+  {
+   "role": "Production Manager"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Embroidery Tracker"
+}
