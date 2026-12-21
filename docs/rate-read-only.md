@@ -6,6 +6,13 @@ the Rate from those (`transaction.js` → `price_list_rate` → `apply_pricing_r
 This keeps one way to set a price on every screen. With Rate also editable, a
 row could show a Price List Rate and discount that don't add up to the Rate.
 
+## Rate 0 is refused
+
+`custom_script.validate_non_zero_rate` (validate hook) stops a save with "Row #n: Rate cannot be zero for Item …" on
+Quotation, Sales Order (not bulk / make-to-stock orders), Sales Invoice, **Delivery Note**, Purchase Order and Purchase
+Invoice. A Delivery Note made directly (not from a Sales Order) for an item with no Item Price used to go through at ₹0;
+it is refused now — add the item's price in the price list first.
+
 ## How
 
 - **Property Setters** (shipped in `erp_dacsinc_custom/custom/<doctype>_item.json`,

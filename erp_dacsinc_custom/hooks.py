@@ -542,6 +542,8 @@ doc_events = {
             "erp_dacsinc_custom.merchant_export.guard_merchant_export",
             # a bulk / make-to-stock order is produced into stock, never delivered (bulk_order.py)
             "erp_dacsinc_custom.bulk_order.guard_no_sales_docs_for_bulk",
+            # no line at rate 0 (same rule as Quotation / SO / SI / PO / PI)
+            "erp_dacsinc_custom.custom_script.validate_non_zero_rate",
         ],
         "before_submit": [
             "erp_dacsinc_custom.custom_script.guard_so_fulfillment_route_lock",
