@@ -957,8 +957,11 @@ scheduler_events = {
         #   monthly — 7:30 PM, and the job itself exits unless it is the last
         #             day of the month (cron cannot express "last day")
         "0 20 * * *": [
-            "erp_dacsinc_custom.notifications.send_daily_crm_report",
-            # Daily Embroidery Pending Email (Admin Settings; docs/embroidery-pending-report.md)
+            "erp_dacsinc_custom.notifications.send_daily_crm_report"
+        ],
+        # Daily Embroidery Pending Email, 6:00 PM: pending as of now + today's activity
+        # (Admin Settings; docs/embroidery-pending-report.md)
+        "0 18 * * *": [
             "erp_dacsinc_custom.embroidery_report.send_daily"
         ],
         "45 19 * * 5": [
