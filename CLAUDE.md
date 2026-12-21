@@ -91,6 +91,8 @@ previously-buggy edge cases — are documented in `docs/`:
   every invoice / item, Check Before Filing, Not in GSTR-3B; each row ties out to the form.
 - `docs/embroidery-pending-report.md` — Daily Embroidery Pending email (Admin Settings, 8 PM, EWO list test button):
   types by SCO PO / PO / SO / direct, embroidery + stitching jobber, Step n/N → next (red = our move), Late > 7 days.
+- `docs/grn-po-required.md` — a GRN (Purchase Receipt) can't be saved with a stock item that has no Purchase Order;
+  returns, charge / service lines and job-work GRNs pass; why not ERPNext's po_required setting.
 - `docs/reports.md` — Script Reports: a blank Select option is labelled `<Filter>: All` and must mean All in the
   Python; Finance Billing and Collections (Doc Type All, GST / due / place-of-supply columns, POS payment modes
   without the row-multiplying join); Expense Claim Summary statuses and filters.

@@ -578,6 +578,8 @@ doc_events = {
             "erp_dacsinc_custom.job_work.clear_service_line_warehouse",
             # a Purchase Return only from the Debit Note (return_goods.py)
             "erp_dacsinc_custom.return_goods.guard_purchase_return_from_note",
+            # every stock item only from a Purchase Order — no GRN without PO (grn_po_guard.py)
+            "erp_dacsinc_custom.grn_po_guard.guard_grn_without_po",
         ],
         # a return sends stock back out; cancelling takes the received stock away (stock_hold.py)
         "before_submit": "erp_dacsinc_custom.stock_hold.guard_return",
