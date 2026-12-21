@@ -71,7 +71,17 @@ Side **Sales** (Sales Invoices) or **Purchase** (Purchase Invoices).
   - The Invoice Type filter also offers `CN · Regular` / `CN · POS`.
   - The tiles count the notes too.
 - **Columns** besides party, amount, outstanding and payment status:
-  - Taxable Value (net total) and GST (total taxes).
+  - Taxable Value (net total). Sales: GST (total taxes).
+  - Purchase: the bill's tax rows split by ledger (`_purchase_tax_split`), so taxable value + GST Total
+    + Other Charges − TDS deducted = the bill amount on every row:
+    - **CGST / SGST / IGST**, and **GST Total** (with cess), from the GST Settings accounts.
+    - **TDS**: a row on a TDS ledger, found the same way as the TDS Register (liability named "…TDS…",
+      or a Tax Withholding Category account). It shows the amount cut. A TDS row set to **Add** raises
+      what we owe the supplier instead of lowering it, so it is shown red with "⚠ Added", and a
+      **TDS Added ⚠** tile counts those bills. They need correcting on the bill (Deduct).
+    - **Other Charges**: any other tax row (a Deduct row is negative). Valuation-only rows are left out;
+      they never reach the bill total.
+    - Tiles: **GST** and **TDS Deducted** (bills only, not debit notes).
   - Due Date, and **Overdue (Days)**. Overdue is filled only on an invoice that still has
     something outstanding past its due date. It is blank on returns and paid invoices, and
     shown in red.

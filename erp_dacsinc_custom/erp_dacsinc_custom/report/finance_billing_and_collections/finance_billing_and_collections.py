@@ -131,7 +131,13 @@ def get_purchase_columns(filters):
         # Job work = bill for subcontract (SCO / its receipt); Purchase = other bill of a jobber
         {"fieldname": "jobber",            "label": _("Jobber"),            "fieldtype": "Data",     "width": 85},
         {"fieldname": "taxable_value",     "label": _("Taxable Value"),     "fieldtype": "Currency", "width": 115},
-        {"fieldname": "gst_amount",        "label": _("GST"),               "fieldtype": "Currency", "width": 100},
+        # the bill's tax rows split by ledger (_purchase_tax_split)
+        {"fieldname": "cgst",              "label": _("CGST"),              "fieldtype": "Currency", "width": 95},
+        {"fieldname": "sgst",              "label": _("SGST"),              "fieldtype": "Currency", "width": 95},
+        {"fieldname": "igst",              "label": _("IGST"),              "fieldtype": "Currency", "width": 95},
+        {"fieldname": "gst_amount",        "label": _("GST Total"),         "fieldtype": "Currency", "width": 105},
+        {"fieldname": "tds_amount",        "label": _("TDS"),               "fieldtype": "Currency", "width": 110},
+        {"fieldname": "other_charges",     "label": _("Other Charges"),     "fieldtype": "Currency", "width": 105},
         {"fieldname": "rounded_total",
          "label": _("Amount Reversed" if is_dn else "Amount" if is_all else "Bill Amount"),
          "fieldtype": "Currency", "width": 118},
@@ -162,6 +168,7 @@ def get_purchase_columns(filters):
         {"fieldname": "remarks",           "label": _("Remarks"),            "fieldtype": "Data",    "width": 145},
         # Hidden pass-throughs
         {"fieldname": "supplier",           "label": _("_supp_id"),          "fieldtype": "Data",    "width": 0, "hidden": 1},
+        {"fieldname": "tds_added",          "label": _("_tds_added"),        "fieldtype": "Data",    "width": 0, "hidden": 1},
         {"fieldname": "mode_of_payment_raw","label": _("_mop_raw"),          "fieldtype": "Data",    "width": 0, "hidden": 1},
         {"fieldname": "payment_entry",      "label": _("_pe_names"),         "fieldtype": "Data",    "width": 0, "hidden": 1},
         {"fieldname": "linked_dn_raw",      "label": _("_dn_raw"),           "fieldtype": "Data",    "width": 0, "hidden": 1},
@@ -550,8 +557,10 @@ def get_purchase_data(filters):
         if a
     })
     addr_map = _fetch_addresses(all_addr_names)
+    tax_split = _purchase_tax_split(pi_names)
 
     for r in rows:
+        r.update(tax_split.get(r.purchase_invoice) or _empty_tax_split())
         r.purchase_order = r.purchase_order_raw or "—"
         r.bill_no        = r.bill_no   or "—"
         r.bill_date      = r.bill_date or None
@@ -596,6 +605,59 @@ def get_purchase_data(filters):
 
     rows = _apply_list_filter(rows, "payment_status", filters.get("payment_status"))
     return rows
+
+
+def _empty_tax_split():
+    return {"cgst": 0.0, "sgst": 0.0, "igst": 0.0, "gst_amount": 0.0,
+            "tds_amount": 0.0, "other_charges": 0.0, "tds_added": 0, "tds_deducted": 0.0}
+
+
+def _purchase_tax_split(pi_names):
+    """{bill: split} from each bill's tax rows: CGST / SGST / IGST (+cess in GST Total) by the
+    GST Settings accounts, TDS by the TDS Register's ledger rule (liability named "…TDS…" or a
+    Tax Withholding Category account), anything else as Other Charges. A "Deduct" row counts
+    negative, except TDS, which is shown as the amount cut; a TDS row set to "Add" is flagged.
+    Debit notes keep their negative amounts. Valuation-only rows never reach the bill total."""
+    if not pi_names:
+        return {}
+    gst_type = {}
+    for g in frappe.get_all("GST Account",
+                            fields=["cgst_account", "sgst_account", "igst_account", "cess_account"]):
+        for key in ("cgst", "sgst", "igst", "cess"):
+            if g.get(f"{key}_account"):
+                gst_type[g.get(f"{key}_account")] = key
+    tds = set(frappe.get_all("Account", filters={"is_group": 0, "root_type": "Liability",
+                                                 "account_name": ["like", "%TDS%"]}, pluck="name"))
+    tds.update(frappe.get_all("Tax Withholding Account", pluck="account"))
+
+    out = {}
+    for t in frappe.db.sql("""
+        SELECT parent, account_head, add_deduct_tax, category,
+               base_tax_amount_after_discount_amount AS amount
+        FROM `tabPurchase Taxes and Charges`
+        WHERE parenttype = 'Purchase Invoice' AND parent IN %(names)s
+    """, {"names": tuple(pi_names)}, as_dict=True):
+        if t.category == "Valuation":
+            continue
+        s = out.setdefault(t.parent, _empty_tax_split())
+        amt = flt(t.amount)
+        deduct = t.add_deduct_tax == "Deduct"
+        if t.account_head in tds:
+            s["tds_amount"] += amt
+            if deduct:
+                s["tds_deducted"] += amt
+            else:
+                s["tds_added"] = 1
+            continue
+        signed = -amt if deduct else amt
+        key = gst_type.get(t.account_head)
+        if key:
+            if key != "cess":
+                s[key] += signed
+            s["gst_amount"] += signed
+        else:
+            s["other_charges"] += signed
+    return out
 
 
 def _subcontract_bills(names):
@@ -822,6 +884,20 @@ def get_summary_cards(data, side, doc_type):
             ("Unpaid",      len(unpaid_rows),_lakh_fmt(unpaid_due) + " due",        "#b91c1c", "#fef2f2", "#fecaca"),
             ("Outstanding", _lakh_fmt(total_outstanding), f"{pending} invoices",    out_color, out_bg,    out_bdr),
         ]
+        if is_purchase:
+            tds_rows   = [r for r in invoices if flt(r.get("tds_deducted"))]
+            added_rows = [r for r in invoices if r.get("tds_added")]
+            cards += [
+                ("GST", _lakh_fmt(sum(flt(r.get("gst_amount")) for r in invoices)),
+                 "CGST + SGST + IGST", "#0e7490", "#ecfeff", "#a5f3fc"),
+                ("TDS Deducted", _lakh_fmt(sum(flt(r.get("tds_deducted")) for r in invoices)),
+                 f"{len(tds_rows)} bills", "#7c3aed", "#f5f3ff", "#ddd6fe"),
+            ]
+            if added_rows:
+                cards.append(
+                    ("TDS Added ⚠", len(added_rows),
+                     _lakh_fmt(sum(flt(r.get("tds_amount")) for r in added_rows)) + " — should be Deduct",
+                     "#b91c1c", "#fef2f2", "#fecaca"))
         if not is_purchase:
             cards += [
                 ("POS",     len(pos_rows), _lakh_fmt(sum(flt(r.rounded_total) for r in pos_rows)),

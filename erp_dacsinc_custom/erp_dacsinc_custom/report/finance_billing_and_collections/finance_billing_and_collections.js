@@ -324,6 +324,18 @@ frappe.query_reports["Finance Billing and Collections"] = {
                 frappe.utils.escape_html(data.payment_status)}</span>`;
         }
 
+        // ── TDS (Purchase): deducted in purple; "Add" rows flagged red ─────
+        if (fn === "tds_amount") {
+            if (!(parseFloat(data.tds_amount) || 0)) return "";
+            if (cint(data.tds_added)) {
+                return `<span style="color:#b91c1c;font-weight:700;"
+                    title="${__("TDS is set to Add on this bill: it raises the amount payable. It should be Deduct.")}">${
+                    value} <span style="background:#fef2f2;border-radius:4px;padding:1px 5px;font-size:0.76em;">${
+                    __("⚠ Added")}</span></span>`;
+            }
+            return `<span style="color:#7c3aed;" title="${__("Deducted from the bill")}">${value}</span>`;
+        }
+
         // ── Outstanding (red if > 0) ──────────────────────────────────────
         if (fn === "outstanding_amount" && (parseFloat(data.outstanding_amount) || 0) > 0) {
             return `<span style="color:#dc2626;">${value}</span>`;
