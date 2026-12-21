@@ -6,7 +6,7 @@ The base number is 14 characters, so the amended copy ERPNext makes ("-1") is st
 
 The series is chosen here (before_insert, every listed doctype), never by the user: a return gets its own series
 (CN / DBN / SR / PRR), a Payment Entry RCT / PAY / CTR by payment type, a POS bill the store's code, a subcontracted
-Purchase Order SCO, and a POS day-close (consolidated) Sales Invoice its own per-store series (PJP / PRN / PVA / PVV,
+Purchase Order SCO, a Bulk Production customer's Sales Order BSO, and a POS day-close (consolidated) Sales Invoice its own per-store series (PJP / PRN / PVA / PVV,
 returns PCN) so it is never confused with a Head-Office invoice. Quotation keeps
 SAL-QTN-.YYYY.- (user, 29-10-2026).
 
@@ -39,6 +39,9 @@ SERIES = {
 PAYMENT = {"Receive": "RCT/.FYS./.####", "Pay": "PAY/.FYS./.####", "Internal Transfer": "CTR/.FYS./.####"}
 # a Purchase Order ticked Is Subcontracted (the jobber's PO) has its own series (user, 02-11-2026)
 SUBCONTRACTED_PO = "SCO/.FYS./.#####"
+# a Sales Order for a Bulk Production customer (Customer › custom_is_bulk_production, bulk_order.py) has its own
+# series, kept apart from customer orders (user, 21-12-2026); existing bulk orders keep their SO numbers
+BULK_SO = "BSO/.FYS./.#####"
 # Journal Entry by voucher type: the client's credit / debit note numbers (user, 03-11-2026)
 JOURNAL_NOTES = {"Credit Note": "JCN/.#####", "Debit Note": "JDN/.#####"}
 # series whose document name is only the number (the prefix is just the counter's key) — or number/26-27
@@ -88,6 +91,8 @@ def all_series(doctype):
 	normal, ret = SERIES[doctype]
 	if doctype == "Purchase Order":
 		return [normal, SUBCONTRACTED_PO]
+	if doctype == "Sales Order":
+		return [normal, BULK_SO]
 	if doctype == "Journal Entry":
 		return [normal, *JOURNAL_NOTES.values()]
 	return [normal] + ([ret] if ret else [])
@@ -113,6 +118,8 @@ def set_series(doc, method=None):
 		series = pos_series(POS_STORE.get(wh or "", POS_OTHER))
 	elif dt == "Purchase Order" and doc.get("is_subcontracted"):
 		series = SUBCONTRACTED_PO
+	elif dt == "Sales Order" and doc.get("customer") and frappe.db.get_value("Customer", doc.customer, "custom_is_bulk_production"):
+		series = BULK_SO
 	elif dt == "Journal Entry" and doc.get("voucher_type") in JOURNAL_NOTES:
 		series = JOURNAL_NOTES[doc.voucher_type]
 	elif dt == "Sales Invoice" and doc.get("is_consolidated"):
