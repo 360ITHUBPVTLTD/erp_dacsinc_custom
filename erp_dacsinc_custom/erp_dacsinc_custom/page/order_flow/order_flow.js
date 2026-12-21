@@ -1907,7 +1907,7 @@ class OrderFlow {
                 callback: (r) => {
                     const items = ((r.message || {}).items || []).filter(x => x.action === 'subcontract').map(x => ({ item_code: x.item_code, qty: flt(x.remaining) }));
                     if (!items.length) { frappe.msgprint({ title: __('Nothing to subcontract yet'), message: __('No item on {0} is ready for a Subcontract PO — the raw material still has to arrive in stock first.', [so]), indicator: 'orange' }); return; }
-                    this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk', { sales_order: so, items: JSON.stringify(items) }, so);
+                    this.bpp_confirm_spo(so, items, () => this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk', { sales_order: so, items: JSON.stringify(items) }, so));
                 }
             });
         });
@@ -2013,8 +2013,15 @@ class OrderFlow {
                 this.bpp_build_and_open('erpnext.selling.doctype.sales_order.sales_order.make_purchase_order',
                     { source_name: so, selected_items: JSON.stringify([{ item_code: item }]) }, item);
             else if (act === 'subcontract')
-                this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_order',
-                    { sales_order: so, item_code: item }, item);
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.get_bulk_order_plan', args: { sales_order: so },
+                    callback: (r) => {
+                        const it = ((r.message || {}).items || []).find(x => x.item_code === item && x.action === 'subcontract');
+                        const items = [{ item_code: item, item_name: it && it.item_name, qty: it ? flt(it.remaining) : 0 }];
+                        this.bpp_confirm_spo(so, items, () => this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_order',
+                            { sales_order: so, item_code: item }, item));
+                    }
+                });
             else if (act === 'request_rm') this.open_bulk_rm_request_dialog(so, item);
             else if (act === 'transfer') this.open_bulk_transfer_dialog(so, item);
             else if (act === 'mr') {
@@ -5877,6 +5884,28 @@ class OrderFlow {
 
     // Build a production document (Purchase Order / Subcontract PO) for one item and open the draft. The
     // server method throws a clear message (e.g. raw material not in stock) which frappe.call surfaces.
+    // Ask before raising a Subcontract PO from the Bulk Production tab (the Sales Order form asks too):
+    // which order, which items and how many — the draft opens only on "Create Subcontract PO".
+    bpp_confirm_spo(so, items, go) {
+        const rows = items.map(x => `<tr><td>${of_esc(x.item_code)}${x.item_name && x.item_name !== x.item_code ? `<div class="of-micro text-muted">${of_esc(x.item_name)}</div>` : ''}</td>
+            <td style="text-align:right;font-weight:600;">${x.qty ? of_round2(x.qty) : '—'}</td></tr>`).join('');
+        const d = new frappe.ui.Dialog({
+            title: __('Create Subcontract PO?'),
+            fields: [{ fieldtype: 'HTML', fieldname: 'info' }],
+            primary_action_label: __('Create Subcontract PO'),
+            primary_action: () => { d.hide(); go(); },
+        });
+        d.set_secondary_action_label(__('Cancel'));
+        d.set_secondary_action(() => d.hide());
+        d.fields_dict.info.$wrapper.html(`
+            <p>${__('Sales Order')}: <b>${of_esc(so)}</b></p>
+            <table class="table table-bordered" style="margin-bottom:8px;">
+                <thead><tr><th>${__('Item')}</th><th style="text-align:right;">${__('Qty')}</th></tr></thead>
+                <tbody>${rows}</tbody></table>
+            <p class="text-muted" style="margin:0;">${__('A draft Subcontract PO opens next — pick the jobber and check the rate, then save.')}</p>`);
+        d.show();
+    }
+
     bpp_build_and_open(method, args, item) {
         frappe.call({
             method, args, freeze: true, freeze_message: __('Building the document…'),

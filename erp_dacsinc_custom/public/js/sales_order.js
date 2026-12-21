@@ -80,11 +80,15 @@ frappe.ui.form.on('Sales Order', {
                         <tbody>${rows || `<tr><td colspan="4" class="text-muted text-center">${__('No items.')}</td></tr>`}</tbody></table>`
                 }],
                 primary_action_label: __('Approve & Start Production'),
-                primary_action: () => { settled = true; resolve(); d.hide(); },
+                // freeze again for Frappe's apply_workflow call (it unfreezes once that finishes)
+                primary_action: () => { settled = true; frappe.dom.freeze(); resolve(); d.hide(); },
             });
             d.set_secondary_action_label(__('Cancel'));
             d.set_secondary_action(() => d.hide());
             d.onhide = () => { if (!settled) reject(); };
+            // Frappe freezes the screen before before_workflow_action (form/workflow.js), so this dialog opened
+            // under the grey layer and nothing could be clicked; Cancel left it frozen. Lift it while the dialog is open.
+            frappe.dom.unfreeze();
             d.show();
         });
     },
