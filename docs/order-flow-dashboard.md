@@ -1749,8 +1749,7 @@ many there are ("↩ 1 return — Billing › Returns").
 
 **To Bill** lists submitted **Purchase Receipts** with something still to bill (`get_purchase_flow` ›
 `bill_orders`: not a return, `per_billed` < 100, not fully returned / Return Issued, not subcontracted,
-received in the date range; search on receipt, supplier, PO, Sales Order, supplier bill no; the
-Supplier filter). Oldest first. Each row: receipt (date, creator), supplier with **their bill no / date**
+received in the date range; search below; the Supplier filter). Oldest first. Each row: receipt (date, creator), supplier with **their bill no / date**
 (`custom_supplier_invoice_no` / `_date` from the receipt) and challan, the POs, Sales Order, LR (from the
 receipt), qty received with **↩ returned** qty, **To bill** — Σ (qty − returned) × rate − billed, before
 tax — with % billed when part billed, status, and **Create Invoice** (or **Open Draft** when a draft bill
@@ -1774,6 +1773,19 @@ alone or added to a bill made from a receipt. Returns (Debit Notes) and opening 
 the bill's item picker offers only Service items (`public/js/purchase_invoice.js`). PINV-26-00009 (goods
 billed without a receipt before this rule) was left as it is.
 
+## Purchase Flow / Job Work: the search box (`_purchase_search`)
+
+Every typed word must match the document no., the supplier, or the **same item line** (code or name):
+
+| List | Also matches |
+|---|---|
+| Purchase Orders, Sub POs | item, Sales Order, order confirmation no (Purchase Flow: LR number). A subcontract PO's own item is the stitching charge, so its **finished good** (`fg_item`, code and name) is matched too |
+| Receipts, Sub Receipts, To Bill | item, **supplier invoice no and date** (typed as shown, dd-mm-yyyy); To Bill: PO, Sales Order |
+
+The document is picked in a subquery, so a row found by one of its items still shows the whole document's
+quantities. **Purchase Flow › Receipts** has a **Supplier Invoice** column: `custom_supplier_invoice_no` / `_date`
+of the Purchase Receipt; a Subcontracting Receipt's row shows those of the Purchase Receipt made with it.
+
 ## Purchase Flow tab: LR Number column
 
 The PO sub-tab (`get_purchase_flow` / `purchase_html`) shows an
@@ -1782,8 +1794,7 @@ The PO sub-tab (`get_purchase_flow` / `purchase_html`) shows an
 this is the receiving side's own LR (Lorry Receipt) pair of fields, a
 separate customization from the Logistics tab's own `custom_lr_number` on
 **Sales Invoice** (the dispatch side, see below); the two never share a
-value or a column. The search box matches it too
-(`po.custom_lr_number LIKE ...`, alongside name/supplier/Sales Order/item).
+value or a column. The search box matches it too.
 The Job Work tab's own Sub POs list does not carry this column — it is a
 different query (`get_jobwork_flow`) that never selected the field.
 

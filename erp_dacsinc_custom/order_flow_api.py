@@ -3402,6 +3402,41 @@ def get_activity(days=21, limit=80, merchandiser=None, scope="open", search=None
 # Tab 2 — Purchase flow
 # --------------------------------------------------------------------------
 
+# The supplier's bill no / date typed on a Purchase Receipt; the date is matched as shown on screen (dd-mm-yyyy)
+_SUPPLIER_BILL_MATCH = ("IFNULL({a}.custom_supplier_invoice_no, '') LIKE {k} "
+                        "OR IFNULL(DATE_FORMAT({a}.custom_supplier_invoice_date, '%%d-%%m-%%Y'), '') LIKE {k}")
+
+# Purchase Flow / Job Work search boxes: doctype -> what one item line (i), its document (h) and supplier (s) match on
+_PURCHASE_SEARCH = {
+    # fg_item: a subcontract PO's own item is the stitching charge, the garment is its finished good
+    "Purchase Order": ("LEFT JOIN `tabItem` fg ON fg.name = i.fg_item",
+                       "i.sales_order LIKE {k} OR i.item_code LIKE {k} OR i.item_name LIKE {k}"
+                       " OR i.fg_item LIKE {k} OR fg.item_name LIKE {k} OR h.order_confirmation_no LIKE {k}"),
+    "Purchase Receipt": ("", "i.item_code LIKE {k} OR i.item_name LIKE {k} OR " + _SUPPLIER_BILL_MATCH.format(a="h", k="{k}")),
+    # the bill no / date of a job-work receipt is on the Purchase Receipt made with it
+    "Subcontracting Receipt": ("LEFT JOIN `tabPurchase Receipt` lpr ON lpr.subcontracting_receipt = h.name",
+                               "i.item_code LIKE {k} OR i.item_name LIKE {k} OR "
+                               + _SUPPLIER_BILL_MATCH.format(a="lpr", k="{k}")),
+}
+
+
+def _purchase_search(conditions, params, search, doctype, alias, extra=""):
+    """Every typed word must match the document, its supplier or the same item line. The document is picked in a
+    subquery, so a search on an item still shows the whole document's qty, not only the matching lines'."""
+    words = cstr(search).split()
+    if not words:
+        return
+    join, fields = _PURCHASE_SEARCH[doctype]
+    match = f"(h.name LIKE {{k}} OR h.supplier LIKE {{k}} OR s.supplier_name LIKE {{k}} OR {fields}{extra})"
+    for idx, word in enumerate(words):
+        params[f"ps_{idx}"] = f"%{word}%"
+    where = " AND ".join(match.format(k=f"%(ps_{idx})s") for idx in range(len(words)))
+    conditions.append(f"""{alias}.name IN (SELECT i.parent FROM `tab{doctype} Item` i
+        JOIN `tab{doctype}` h ON h.name = i.parent
+        LEFT JOIN `tabSupplier` s ON s.name = h.supplier {join}
+        WHERE {where})""")
+
+
 @frappe.whitelist()
 def get_purchase_flow(days=120, search=None, scope="open", merchandiser=None,
                        po_page=1, po_page_size=100, mr_page=1, mr_page_size=100,
@@ -3427,14 +3462,7 @@ def get_purchase_flow(days=120, search=None, scope="open", merchandiser=None,
         conditions.append("po.owner = %(me)s")
         params["me"] = frappe.session.user
 
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            conditions.append(f"""(po.name LIKE %({param_key})s OR po.supplier LIKE %({param_key})s
-                                  OR sup.supplier_name LIKE %({param_key})s OR poi.sales_order LIKE %({param_key})s
-                                  OR poi.item_code LIKE %({param_key})s OR po.order_confirmation_no LIKE %({param_key})s
-                                  OR po.custom_lr_number LIKE %({param_key})s)""")
-            params[param_key] = f"%{word}%"
+    _purchase_search(conditions, params, search, "Purchase Order", "po", " OR h.custom_lr_number LIKE {k}")
     # A plain Merchandiser User only sees the lines of a PO/MR/Receipt that
     # are for their own customers — same is_scoped_to_own_customers guard as
     # Tracker/Approval/Billing (see order_flow_permissions.py). Because these
@@ -3497,12 +3525,8 @@ def get_purchase_flow(days=120, search=None, scope="open", merchandiser=None,
                        "IFNULL(pr.per_returned, 0) < 99.99",
                        "pr.status NOT IN ('Closed', 'Cancelled', 'Return Issued')", "IFNULL(pr.is_subcontracted, 0) = 0",
                        "pr.posting_date >= %(from_date)s AND pr.posting_date < %(to_next)s", _NOT_DISABLED_SO]
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            params[f"qb_{idx}"] = f"%{word}%"
-            bill_conditions.append(f"(pr.name LIKE %(qb_{idx})s OR pr.supplier LIKE %(qb_{idx})s OR sup.supplier_name LIKE %(qb_{idx})s"
-                                   f" OR pri.purchase_order LIKE %(qb_{idx})s OR pri.sales_order LIKE %(qb_{idx})s"
-                                   f" OR IFNULL(pr.custom_supplier_invoice_no, '') LIKE %(qb_{idx})s)")
+    _purchase_search(bill_conditions, params, search, "Purchase Receipt", "pr",
+                     " OR i.purchase_order LIKE {k} OR i.sales_order LIKE {k}")
     if is_scoped_to_own_customers("purchase"):
         bill_conditions.append(_merch_scope_so())
     _add_party_filter(bill_conditions, params, supplier="pr.supplier", list_key="purchase.bill")
@@ -3565,12 +3589,8 @@ def get_purchase_flow(days=120, search=None, scope="open", merchandiser=None,
     elif scope == "mine":
         pr_conditions.append("pr.owner = %(me)s")
         scr_conditions.append("scr.owner = %(me)s")
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            pr_conditions.append(f"(pr.name LIKE %({param_key})s OR pr.supplier LIKE %({param_key})s OR sup.supplier_name LIKE %({param_key})s)")
-            scr_conditions.append(f"(scr.name LIKE %({param_key})s OR scr.supplier LIKE %({param_key})s OR sup.supplier_name LIKE %({param_key})s)")
-            params[param_key] = f"%{word}%"
+    _purchase_search(pr_conditions, params, search, "Purchase Receipt", "pr")
+    _purchase_search(scr_conditions, params, search, "Subcontracting Receipt", "scr")
     if is_scoped_to_own_customers("purchase"):
         pr_conditions.append(_merch_scope_so())
         scr_conditions.append(_merch_scope_so())
@@ -3600,11 +3620,13 @@ def get_purchase_flow(days=120, search=None, scope="open", merchandiser=None,
                 GROUP_CONCAT(DISTINCT pri.sales_order ORDER BY pri.sales_order SEPARATOR ', ') AS sales_orders,
                 GROUP_CONCAT(DISTINCT so.customer_name ORDER BY so.customer_name SEPARATOR ', ') AS so_customer_names,
                 GROUP_CONCAT(DISTINCT pri.purchase_order ORDER BY pri.purchase_order SEPARATOR ', ') AS purchase_orders,
-                SUM(pri.received_qty) AS qty, NULL AS linked_pr, MAX(IFNULL(pr.is_return, 0)) AS is_return
+                SUM(pri.received_qty) AS qty, NULL AS linked_pr, MAX(IFNULL(pr.is_return, 0)) AS is_return,
+                pr.custom_supplier_invoice_no, pr.custom_supplier_invoice_date
          FROM {_pr_from_join}
          WHERE {' AND '.join(pr_list_conditions)}
          GROUP BY pr.name, pr.posting_date, pr.status, pr.docstatus, pr.supplier,
-                  sup.supplier_name, pr.is_subcontracted, pr.currency, pr.grand_total, pr.owner)
+                  sup.supplier_name, pr.is_subcontracted, pr.currency, pr.grand_total, pr.owner,
+                  pr.custom_supplier_invoice_no, pr.custom_supplier_invoice_date)
 
         UNION ALL
 
@@ -3616,13 +3638,21 @@ def get_purchase_flow(days=120, search=None, scope="open", merchandiser=None,
                 GROUP_CONCAT(DISTINCT scri.purchase_order ORDER BY scri.purchase_order SEPARATOR ', '),
                 SUM(scri.qty),
                 (SELECT pr2.name FROM `tabPurchase Receipt` pr2
-                 WHERE pr2.subcontracting_receipt = scr.name LIMIT 1), MAX(IFNULL(scr.is_return, 0))
+                 WHERE pr2.subcontracting_receipt = scr.name LIMIT 1), MAX(IFNULL(scr.is_return, 0)),
+                NULL, NULL
          FROM {_scr_from_join}
          WHERE {' AND '.join(scr_list_conditions)}
          GROUP BY scr.name, scr.posting_date, scr.status, scr.docstatus, scr.supplier, sup.supplier_name, scr.owner)
 
         ORDER BY posting_date DESC
     """, params, receipt_page, receipt_page_size)
+    # a job-work receipt's supplier bill is on the Purchase Receipt made with it
+    linked = [r.linked_pr for r in receipts["rows"] if r.linked_pr]
+    bills = {b.name: b for b in frappe.get_all("Purchase Receipt", {"name": ["in", linked]},
+             ["name", "custom_supplier_invoice_no", "custom_supplier_invoice_date"])} if linked else {}
+    for r in receipts["rows"]:
+        if r.linked_pr in bills:
+            r.update({k: bills[r.linked_pr][k] for k in ("custom_supplier_invoice_no", "custom_supplier_invoice_date")})
     receipts["docstatus_counts"] = receipt_docstatus_counts
     receipts["return_count"] = cint(frappe.db.sql("""SELECT
         (SELECT COUNT(*) FROM `tabPurchase Receipt` WHERE docstatus = 1 AND IFNULL(is_return, 0) = 1
@@ -3858,13 +3888,7 @@ def get_jobwork_flow(days=180, search=None, scope="open", merchandiser=None,
         conditions.append("po.owner = %(me)s")
         params["me"] = frappe.session.user
 
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            conditions.append(f"""(po.name LIKE %({param_key})s OR po.supplier LIKE %({param_key})s
-                                  OR sup.supplier_name LIKE %({param_key})s OR poi.sales_order LIKE %({param_key})s
-                                  OR poi.item_code LIKE %({param_key})s OR po.order_confirmation_no LIKE %({param_key})s)""")
-            params[param_key] = f"%{word}%"
+    _purchase_search(conditions, params, search, "Purchase Order", "po")
     # Same is_scoped_to_own_customers guard as Tracker/Approval/Billing/
     # Purchase — see the detailed comment in get_purchase_flow. A plain
     # Merchandiser User only sees the lines of a subcontract PO/Receipt/EWO
@@ -3925,12 +3949,8 @@ def get_jobwork_flow(days=180, search=None, scope="open", merchandiser=None,
         pr_conditions.append("pr.owner = %(me)s")
         scr_conditions.append("scr.owner = %(me)s")
 
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            pr_conditions.append(f"(pr.name LIKE %({param_key})s OR pr.supplier LIKE %({param_key})s OR sup.supplier_name LIKE %({param_key})s)")
-            scr_conditions.append(f"(scr.name LIKE %({param_key})s OR scr.supplier LIKE %({param_key})s OR sup.supplier_name LIKE %({param_key})s)")
-            params[param_key] = f"%{word}%"
+    _purchase_search(pr_conditions, params, search, "Purchase Receipt", "pr")
+    _purchase_search(scr_conditions, params, search, "Subcontracting Receipt", "scr")
     if is_scoped_to_own_customers("jobwork"):
         pr_conditions.append(_merch_scope_so())
         scr_conditions.append(_merch_scope_so())
