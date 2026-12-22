@@ -60,7 +60,7 @@ billed rates of each item, one call):
   already loaded (Rate = Price List Rate × (1 − discount %); a line left alone keeps its saved Rate, a margin line's
   Rate isn't worked out), and the history dialog's Difference follows it.
 - The dialogs open at once; the line and the column fill in when the rates arrive. Nothing is shown (no line,
-  no column) for a user without Sales Invoice read, an order without lines, or an error — approving never
+  no column) for a user who may not see the customer rates (Rules, below), an order without lines, or an error — approving never
   waits on it. Bulk Final Approve (`dacs_confirm_bom_split`) doesn't show it.
 
 `item_rate_history.js` is an `app_include_js` (hooks.py, its own `?v=` — raise it with every change), not a
@@ -79,10 +79,17 @@ with `frappe.require("…js?v=…")` fails: Frappe takes the file type from the 
   words allowed: "ol gr xl"); kept while the table refreshes. The table scrolls (about 320px) under a sticky
   light-blue header.
 - Uses the items **on the form** (unsaved rows too); refreshes on load, party change, item change, row removal.
-- Hidden on returns. Shown only to users who can read Sales Invoice (customer side) / Purchase Order
-  (supplier side); others get an empty field — and nothing in the approval dialogs. Merchandiser Users and
-  the Operations Manager can't read Sales Invoices ("No invoice money", `docs/merchandiser-purchase.md`), so
-  they don't see the approval comparison; the endpoint answers them `{allowed: false}` without any lines.
+- Hidden on returns.
+- **Who sees it** (`_allowed`, checked by every endpoint; others get `{allowed: false}`, an empty field and nothing in
+  the approval dialogs) — **Admin Settings › Sales Order › Previously Supplied Rate — Who Can See**:
+  *Customer Rates — Allowed Roles* (SO, SI, DN, approval dialogs) and *Supplier Rates — Allowed Roles* (PO).
+  - **Filled list:** only those roles, plus Admin / Super Admin / System Manager. Reading Sales Invoices alone is then
+    not enough.
+  - **Empty list:** whoever can read Sales Invoice (customer side) / Purchase Order (supplier side). Merchandiser Users
+    and the Operations Manager can't read Sales Invoices ("No invoice money", `docs/merchandiser-purchase.md`), so they
+    see customer rates only when their role is picked.
+  - A listed role without that read gets rates only for a customer / supplier it may read or pick, and the history
+    shows invoice numbers without a link. It gives no access to the invoices themselves.
 - On the PO it sits below the role-gated Price Check table (`purchase_order.get_po_price_check`), which compares
   suppliers from submitted Purchase Orders; this one is the chosen supplier's own PO history for each item.
 

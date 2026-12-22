@@ -262,6 +262,8 @@
             const res = (r && r.message) || {};
             const rows = res.rows || [];
             const route = slug(res.invoice_doctype || 'Sales Invoice');
+            // a role allowed only by Admin Settings may not be able to open the invoice: number without a link
+            const can_open = frappe.model.can_read(res.invoice_doctype || 'Sales Invoice');
             const first = rows[0] || {};
             const currency = frm.doc.currency;
             const this_label = THIS[frm.doctype] || __('This document');
@@ -301,7 +303,7 @@
                 const keep = p || k === rows.length - 1;
                 return `<tr${p ? ' class="prh-chg-row"' : ''} data-keep="${keep ? 1 : 0}">
                 <td>${dt(x.posting_date)}</td>
-                <td><a href="/app/${route}/${encodeURIComponent(x.invoice)}" target="_blank">${esc(x.invoice)}</a></td>
+                <td>${can_open ? `<a href="/app/${route}/${encodeURIComponent(x.invoice)}" target="_blank">${esc(x.invoice)}</a>` : esc(x.invoice)}</td>
                 <td class="text-right">${qtyf(x.qty)} ${esc(x.uom || '')}</td>
                 <td class="text-right">${money(x.price_list_rate, x.currency)}</td>
                 ${has_disc ? `<td class="text-right">${flt(x.discount_percentage) ? qtyf(x.discount_percentage) + '%' : (flt(x.discount_amount) ? money(x.discount_amount, x.currency) : '—')}</td>` : ''}
@@ -424,7 +426,7 @@
 
     // Sales Order approval dialogs (Verify Customer Details, Final Approve): one short line —
     // "Rate vs last bill: 2 ▼ below last · 1 ▲ above last … [Compare rates]" — and the full table above on the button.
-    // Fills $wrap and resolves a controller, or null (no Sales Invoice access, no lines, an error) with $wrap empty.
+    // Fills $wrap and resolves a controller, or null (may not see the customer rates, no lines, an error) with $wrap empty.
     function order_compare($wrap, so) {
         $wrap.empty();
         return frappe.call({
