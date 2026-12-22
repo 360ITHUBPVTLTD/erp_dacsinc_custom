@@ -76,6 +76,10 @@ from the dashboard, not the WO form.
 `/app/embroidery-tracker`, roles **Admin** and **Production Manager** (Page roles; `get_tracker` / `tracker_excel`
 check `Page.is_permitted`).
 
+- **Open Jobs / Completed / All** and one **Embroidery date** range field (WO date) → `get_tracker(scope, from_date,
+  to_date)` → `build(scope=…)`. Open without dates = the email's numbers; the email always uses `scope="open"`.
+  Completed = WOs no longer pending (Panel "Returned to Jobber (Closed)", others fully received); never Late. TODAY
+  cards ignore the range. List headers stay fixed while a list scrolls.
 - Cards — NOW: Jobs open, We must send, Waiting for embroidery jobber, Late; TODAY: Sent, All received, Part
   received, Other updates. **Clicking a card shows exactly that many jobs** below ("Showing: … — N jobs", Clear).
 - Filters: search (Ref No., Embroidery No., customer, item, notes, jobbers), embroidery jobber, came from, stage —
@@ -85,7 +89,7 @@ check `Page.is_permitted`).
 - **Action** button (Receive / Receive the rest / Return to stitcher / Send to embroidery / Open panel steps) opens
   the Order Flow dashboard on that job, where the step is done: Direct → `tab=uniform`, Full Piece →
   `tab=jobwork&sub=fp`, Panel → `tab=jobwork&sub=pn`, each with `search=<WO>`.
-- Download Excel = the email's attachment.
+- Download Excel = the email's attachment (open jobs only, whatever the page shows).
 
 ## Order Flow links (`apply_link_args`)
 

@@ -962,7 +962,9 @@ scheduler_events = {
         # Daily Embroidery Pending Email, 6:00 PM: pending as of now + today's activity
         # (Admin Settings; docs/embroidery-pending-report.md)
         "0 18 * * *": [
-            "erp_dacsinc_custom.embroidery_report.send_daily"
+            "erp_dacsinc_custom.embroidery_report.send_daily",
+            # Daily Jobber Report Email, 6:00 PM (Admin Settings; docs/jobber-report.md)
+            "erp_dacsinc_custom.jobber_report.send_daily"
         ],
         "45 19 * * 5": [
             "erp_dacsinc_custom.notifications.send_weekly_crm_report"

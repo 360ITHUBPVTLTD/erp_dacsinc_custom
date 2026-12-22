@@ -91,6 +91,8 @@ previously-buggy edge cases — are documented in `docs/`:
   every invoice / item, Check Before Filing, Not in GSTR-3B; each row ties out to the form.
 - `docs/embroidery-pending-report.md` — Daily Embroidery Pending email (6 PM, preview before send) and the Embroidery
   Tracker page (same counts, clickable cards, action → Order Flow link): with us vs at jobber, Late > 7 days.
+- `docs/jobber-report.md` — Daily Jobber Report email (6 PM, preview before send) and the Jobber Tracker page: open /
+  completed SCO POs per stitching jobber, raw material sent less / extra; only the SCO PO number is ever shown.
 - `docs/grn-po-required.md` — a GRN (Purchase Receipt) can't be saved with a stock item that has no Purchase Order;
   returns, charge / service lines and job-work GRNs pass; why not ERPNext's po_required setting.
 - `docs/reports.md` — Script Reports: a blank Select option is labelled `<Filter>: All` and must mean All in the

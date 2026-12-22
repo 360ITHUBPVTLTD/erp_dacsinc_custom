@@ -13,6 +13,11 @@
   "ewo_report_recipients",
   "ewo_report_colbreak",
   "ewo_report_send_now",
+  "jobber_report_section",
+  "jobber_report_enabled",
+  "jobber_report_recipients",
+  "jobber_report_colbreak",
+  "jobber_report_send_now",
   "sending_mails_for_sales_order_creation_section",
   "email_account",
   "send_email",
@@ -990,7 +995,7 @@
   },
   {
    "default": "0",
-   "description": "Every day at 8:00 PM: Embroidery Work Orders created today, received / moved today and still pending (Panel, Full Piece against SCO / PO / Sales Order, direct embroidery), with the full list as Excel.",
+   "description": "Every day at 6:00 PM: Embroidery Work Orders created today, received / moved today and still pending (Panel, Full Piece against SCO / PO / Sales Order, direct embroidery), with the full list as Excel.",
    "fieldname": "ewo_report_enabled",
    "fieldtype": "Check",
    "label": "Send Daily Embroidery Pending Email"
@@ -1006,8 +1011,36 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Sends today's email now to the saved Send To list (save first).",
+   "description": "Shows a preview of today's email; send it from the preview (save first).",
    "fieldname": "ewo_report_send_now",
+   "fieldtype": "Button",
+   "label": "Send Now"
+  },
+  {
+   "fieldname": "jobber_report_section",
+   "fieldtype": "Section Break",
+   "label": "Daily Jobber Report Email"
+  },
+  {
+   "default": "0",
+   "description": "Every day at 6:00 PM: stitching jobbers' open SCO POs \u2014 ordered, received back and pending per jobber, what was received / raised / sent today, with the full list as Excel.",
+   "fieldname": "jobber_report_enabled",
+   "fieldtype": "Check",
+   "label": "Send Daily Jobber Report Email"
+  },
+  {
+   "description": "Email IDs, one per line or separated by commas.",
+   "fieldname": "jobber_report_recipients",
+   "fieldtype": "Small Text",
+   "label": "Jobber Report Email \u2014 Send To"
+  },
+  {
+   "fieldname": "jobber_report_colbreak",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Shows a preview of today's email; send it from the preview (save first).",
+   "fieldname": "jobber_report_send_now",
    "fieldtype": "Button",
    "label": "Send Now"
   },
@@ -1044,7 +1077,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-21 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",

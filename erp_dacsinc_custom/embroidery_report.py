@@ -83,6 +83,9 @@ STAGE_STORY = {
 }
 
 
+DONE_STAGE = (_("Completed"), _("Done"), "done")
+
+
 def _stage_key(w, step_no, ordered, received):
 	if w.work_type == PANEL:
 		if step_no == 0:
@@ -91,6 +94,10 @@ def _stage_key(w, step_no, ordered, received):
 			return "to_send"
 		if step_no == 3:
 			return "to_return"
+		if step_no == 4:
+			return "done"
+	if received >= ordered - 0.001:
+		return "done"
 	return "part" if received > 0.001 else "at_jobber"
 
 
@@ -107,11 +114,15 @@ def _group(w):
 
 
 # ------------------------------------------------------------------ data
-def build(report_date=None, activity_date=None):
+def build(report_date=None, activity_date=None, scope="open", from_date=None, to_date=None):
 	"""Pending as of report_date (today); what was sent / received on activity_date (default: the same day —
-	kept separate so another day's activity can be shown against today's pending)."""
+	kept separate so another day's activity can be shown against today's pending).
+	scope: open (default, for daily email) | completed | all. from_date / to_date filter rows by EWO date."""
 	day = getdate(report_date or nowdate())
 	act = getdate(activity_date or day)
+	scope = scope if scope in ("open", "completed", "all") else "open"
+	fd = getdate(from_date) if from_date else None
+	td = getdate(to_date) if to_date else None
 	wos = frappe.db.sql("""
 		SELECT e.name, e.date, e.creation, e.modified, e.owner, e.work_type, e.panel_stage, e.full_piece_stage, e.status,
 		       COALESCE(NULLIF(e.panel_jobber, ''), e.full_piece_jobber) AS jobber,
@@ -173,7 +184,9 @@ def build(report_date=None, activity_date=None):
 			from_warehouse=w.from_warehouse or "", is_open=is_open,
 			source=SOURCE_OF[_group(w)], stage_key=_stage_key(w, step_no, ordered, received),
 			with_us=received if w.work_type == PANEL and step_no == 3 else (ordered if w.work_type == PANEL and step_no in (0, 1) else 0))
-		if is_open:
+		row_date = getdate(w.date) if w.date else getdate(w.creation)
+		in_range = (not fd or row_date >= fd) and (not td or row_date <= td)
+		if in_range and ((scope == "open" and is_open) or (scope == "completed" and not is_open) or scope == "all"):
 			rows.append(row)
 		if getdate(w.creation) == act:
 			created.append(row)
@@ -756,14 +769,22 @@ def _doc_url(doctype, name):
 
 
 @frappe.whitelist()
-def get_tracker():
-	"""Embroidery Tracker page: the same build() as the daily email, so every count on the page equals the mail."""
+def get_tracker(scope="open", from_date=None, to_date=None):
+	"""Embroidery Tracker page: the same build() as the daily email, so every count on the page equals the mail.
+	scope: open | completed | all. from_date / to_date filter on the EWO date."""
 	_check_tracker()
-	d = build(nowdate())
+	scope = scope if scope in ("open", "completed", "all") else "open"
+	from_date = getdate(from_date) if from_date else None
+	to_date = getdate(to_date) if to_date else None
+	d = build(nowdate(), scope=scope, from_date=from_date, to_date=to_date)
 	created_names = {r.name for r in d.created}
 	moved_kind = {}
 	for m in d.moved:
 		moved_kind.setdefault(m.name, set()).add(m.kind)
+
+	stages_out = {k: {"where": v[0], "next": v[1], "side": v[2]} for k, v in STAGE_STORY.items()}
+	if scope != "open":
+		stages_out["done"] = {"where": _("Completed"), "next": _("Done"), "side": "done"}
 
 	def row(r):
 		return {
@@ -776,7 +797,7 @@ def get_tracker():
 			"sales_order": r.sales_order, "purchase_order": r.purchase_order, "sco": r.sco,
 			"so_url": _doc_url("Sales Order", r.sales_order), "po_url": _doc_url("Purchase Order", r.purchase_order),
 			"sco_url": _doc_url("Subcontracting Order", r.sco),
-			"date": str(r.date), "days": r.days, "late": r.days > OLD_DAYS,
+			"date": str(r.date), "days": r.days, "late": r.is_open and r.days > OLD_DAYS,
 			"ordered": r.ordered, "received": r.received, "pending": r.pending, "with_us": r.with_us,
 			"item_list": r.item_list, "created_by": r.created_by, "stock_entry": r.stock_entry,
 			"from_warehouse": r.from_warehouse, "is_open": r.is_open,
@@ -788,13 +809,14 @@ def get_tracker():
 		}
 
 	return {
-		"day": str(d.day), "late_days": OLD_DAYS,
+		"day": str(d.day), "late_days": OLD_DAYS, "scope": scope,
+		"from_date": str(from_date or ""), "to_date": str(to_date or ""),
 		"rows": [row(r) for r in d.rows],
 		"created": [row(r) for r in d.created],
 		"moved": [{"name": m.name, "ref": m.ref, "ref_url": _doc_url(m.ref_dt, m.ref), "type": GROUPS[m.group][0],
 		           "jobber": m.jobber, "stitch_jobber": m.stitch_jobber, "time": m.time, "what": m.what, "kind": m.kind,
 		           "qty": m.qty} for m in d.moved],
-		"stages": {k: {"where": v[0], "next": v[1], "side": v[2]} for k, v in STAGE_STORY.items()},
+		"stages": stages_out,
 		"sources": SOURCES,
 	}
 

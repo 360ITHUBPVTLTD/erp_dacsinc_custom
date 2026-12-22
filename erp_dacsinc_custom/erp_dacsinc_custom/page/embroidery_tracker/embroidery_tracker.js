@@ -18,8 +18,9 @@ const ET_N = (x) => {
 class EmbroideryTracker {
 	constructor(page) {
 		this.page = page;
-		this.view = 'open';            // card filter: open | us | jobber | late | sent | all_rx | part_rx | update
+		this.view = 'open';            // card filter: open | us | jobber | late | done | sent | all_rx | part_rx | update
 		this.filters = { q: '', jobber: '', source: '', stage: '' };
+		this.scope = { scope: 'open', from_date: '', to_date: '' };
 		this.open_rows = new Set();
 		page.set_primary_action(__('Refresh'), () => this.load(), 'refresh');
 		page.add_inner_button(__('Download Excel'), () => {
@@ -31,7 +32,7 @@ class EmbroideryTracker {
 	}
 
 	load() {
-		frappe.call({ method: 'erp_dacsinc_custom.embroidery_report.get_tracker', freeze: !this.data })
+		frappe.call({ method: 'erp_dacsinc_custom.embroidery_report.get_tracker', args: this.scope, freeze: !this.data })
 			.then((r) => { this.data = r.message || {}; this.render(); });
 	}
 
@@ -39,15 +40,21 @@ class EmbroideryTracker {
 	views() {
 		const d = this.data, rows = d.rows || [], moved = d.moved || [];
 		const names = (kind) => [...new Set(moved.filter((m) => m.kind === kind).map((m) => m.name))];
+		const scopeLabel = { open: __('Jobs open'), completed: __('Jobs completed'), all: __('All jobs') }[d.scope || 'open'];
 		return {
-			open: { title: __('Jobs open'), list: rows, color: 'var(--et-accent)',
-				sub: () => __('not finished — {0} with us + {1} at jobbers', [rows.filter((r) => r.who === 'us').length, rows.filter((r) => r.who === 'jobber').length]) },
+			open: { title: scopeLabel, list: rows, color: 'var(--et-accent)',
+				sub: () => d.scope === 'completed'
+					? __('{0} pcs received back', [ET_N(rows.reduce((a, r) => a + r.received, 0))])
+					: __('{0} with us + {1} at jobbers{2}', [rows.filter((r) => r.who === 'us').length, rows.filter((r) => r.who === 'jobber').length,
+						d.scope === 'all' ? ` + ${rows.filter((r) => r.who === 'done').length} done` : '']) },
 			us: { title: __('We must send'), list: rows.filter((r) => r.who === 'us'), color: 'var(--et-red)',
 				sub: (l) => __('goods with us · {0} pcs', [ET_N(l.reduce((a, r) => a + r.with_us, 0))]) },
 			jobber: { title: __('Waiting for embroidery jobber'), list: rows.filter((r) => r.who === 'jobber'), color: 'var(--et-amber)',
 				sub: (l) => __('{0} pcs at jobbers', [ET_N(l.reduce((a, r) => a + r.pending, 0))]) },
 			late: { title: __('Late'), list: rows.filter((r) => r.late), color: 'var(--et-red)',
 				sub: () => __('sent more than {0} days ago, not finished', [d.late_days]) },
+			done: { title: __('Completed'), list: rows.filter((r) => r.who === 'done'), color: 'var(--et-green)',
+				sub: (l) => __('{0} pcs received back', [ET_N(l.reduce((a, r) => a + r.received, 0))]) },
 			sent: { today: true, title: __('Sent today'), list: d.created || [], color: 'var(--et-blue)',
 				sub: (l) => __('{0} pcs sent to embroidery', [ET_N(l.reduce((a, r) => a + r.ordered, 0))]) },
 			all_rx: { today: true, kind: 'all', title: __('All received today'), list: names('all'), color: 'var(--et-green)', sub: () => __('fully back from embroidery') },
@@ -73,10 +80,17 @@ class EmbroideryTracker {
 		this.$root.html(`
 			<div class="et-head">
 				<div><div class="et-h1">${__('Embroidery — {0}', [day])}</div>
-				<div class="et-muted">${__('1 job = 1 Embroidery Work Order = one lot of goods sent to an embroidery jobber. Same numbers as the daily email.')}</div></div>
+				<div class="et-muted">${__('1 job = 1 Embroidery Work Order = one lot of goods sent to an embroidery jobber.')}</div></div>
 			</div>
-			<div class="et-label">${__('NOW')}</div>
-			<div class="et-cards">${['open', 'us', 'jobber', 'late'].map((k) => this.card(k, V[k])).join('')}</div>
+			<div class="et-scope">
+				<div class="et-seg">${[['open', __('Open Jobs')], ['completed', __('Completed')], ['all', __('All')]].map(([k, t]) =>
+					`<button class="btn btn-sm ${(d.scope || 'open') === k ? 'btn-primary' : 'btn-default'} et-scope-btn" data-scope="${k}">${t}</button>`).join('')}</div>
+				<div class="et-daterange-wrap"></div>
+				${d.from_date || d.to_date ? `<button class="btn btn-xs btn-default et-date-clear">${__('Clear dates')}</button>` : ''}
+				<span class="et-muted">${(d.scope || 'open') === 'open' ? __('Open = same numbers as the daily email.') : d.scope === 'completed' ? __('Finished Embroidery Work Orders only.') : __('Open and finished Embroidery Work Orders.')}</span>
+			</div>
+			<div class="et-label">${d.scope === 'completed' ? __('STATUS') : __('NOW')}</div>
+			<div class="et-cards" style="--n:${d.scope === 'all' ? 5 : 4}">${(d.scope === 'completed' ? ['open', 'done'] : d.scope === 'all' ? ['open', 'us', 'jobber', 'late', 'done'] : ['open', 'us', 'jobber', 'late']).map((k) => this.card(k, V[k])).join('')}</div>
 			<div class="et-label">${__('TODAY')}</div>
 			<div class="et-cards">${['sent', 'all_rx', 'part_rx', 'update'].map((k) => this.card(k, V[k])).join('')}</div>
 			<div class="et-showing"></div>
@@ -90,7 +104,36 @@ class EmbroideryTracker {
 					${Object.entries(d.stages || {}).map(([k, v]) => `<option value="${k}" ${this.filters.stage === k ? 'selected' : ''}>${ET_E(v.where)}</option>`).join('')}</select>
 			</div>
 			<div class="et-body"></div>`);
+		this.mount_daterange(d.from_date, d.to_date);
 		this.render_body();
+	}
+
+	mount_daterange(from_date, to_date) {
+		const $wrap = this.$root.find('.et-daterange-wrap').empty();
+		this.daterange_ctrl = frappe.ui.form.make_control({
+			parent: $wrap,
+			df: {
+				fieldtype: 'DateRange',
+				fieldname: 'date_range',
+				placeholder: __('Embroidery date: from – to'),
+				change: () => {
+					const val = this.daterange_ctrl.get_value();
+					const fd = Array.isArray(val) && val[0] ? val[0] : '';
+					const td = Array.isArray(val) && val[1] ? val[1] : '';
+					if (fd !== this.scope.from_date || td !== this.scope.to_date) {
+						this.scope.from_date = fd;
+						this.scope.to_date = td;
+						this.view = 'open';
+						this.load();
+					}
+				},
+			},
+			render_input: true,
+		});
+		if (from_date && to_date) {
+			this.daterange_ctrl.set_value([from_date, to_date]);
+		}
+		$wrap.find('.frappe-control').css('margin-bottom', 0);
 	}
 
 	filtered(list) {
@@ -113,7 +156,7 @@ class EmbroideryTracker {
 		const rows = this.filtered(v.list);
 		this.showing(v, rows.length, v.list.length, any_filter);
 		if (!rows.length) { $b.html(`<div class="et-empty">${__('Nothing here.')}</div>`); return; }
-		const us = rows.filter((r) => r.who === 'us'), at = rows.filter((r) => r.who === 'jobber');
+		const us = rows.filter((r) => r.who === 'us'), at = rows.filter((r) => r.who === 'jobber'), done = rows.filter((r) => r.who === 'done');
 		let html = '';
 		if (us.length) {
 			html += this.section(__('WE MUST SEND — {0} jobs', [us.length]), __('the goods are with us'), 'var(--et-red)');
@@ -132,6 +175,11 @@ class EmbroideryTracker {
 					html += this.group(`${ET_E(j)} — ${__('{0} jobs, {1} pcs still there', [rs.length, ET_N(rs.reduce((a, r) => a + r.pending, 0))])}`,
 						__('oldest {0} days', [Math.max(...rs.map((r) => r.days))]), rs);
 				});
+		}
+		if (done.length) {
+			html += this.section(__('COMPLETED — {0} jobs, {1} pcs received', [done.length, ET_N(done.reduce((a, r) => a + r.received, 0))]),
+				__('fully finished embroidery work orders'), 'var(--et-green)');
+			html += this.group(__('Completed Embroidery Jobs — {0}', [done.length]), '', done);
 		}
 		$b.html(html);
 	}
@@ -168,19 +216,22 @@ class EmbroideryTracker {
 		const today = (r.today || []).map((k) => ({ sent: [__('sent today'), 'blue'], all: [__('all received today'), 'green'],
 			part: [__('part received today'), 'orange'], update: [__('updated today'), 'gray'] }[k])).filter(Boolean)
 			.map(([t, c]) => `<span class="indicator-pill ${c} et-pill">${t}</span>`).join(' ');
+		const isDone = r.who === 'done';
 		return `<tr class="et-row${r.late ? ' is-late' : ''}" data-name="${ET_E(r.name)}">
 			<td class="et-tog"><i class="fa fa-chevron-${open ? 'down' : 'right'}"></i></td>
 			<td class="nw"><a href="${r.ref_url}" target="_blank" class="et-ref">${ET_E(r.ref)}</a>
-				${r.ref !== r.name ? `<div class="et-sub">${ET_E(r.name)}</div>` : ''}${today ? `<div>${today}</div>` : ''}</td>
+				${r.ref !== r.name ? `<div class="et-sub">${ET_E(r.name)}</div>` : ''}
+				${r.sales_order ? `<div class="et-sub">${__('SO')}: <b>${ET_E(r.sales_order)}</b></div>` : ''}
+				${today ? `<div>${today}</div>` : ''}</td>
 			<td class="nw">${ET_E(r.came_from)}<div class="et-sub">${ET_E(r.type)}</div></td>
-			<td>${ET_E(r.customer || r.notes || '—')}</td>
+			<td>${r.customer ? `<div><b>${ET_E(r.customer)}</b></div>${r.notes ? `<div class="et-sub">${ET_E(r.notes)}</div>` : ''}` : ET_E(r.notes || '—')}</td>
 			<td>${ET_E(r.item_list)}</td>
 			<td class="r">${ET_N(r.ordered)}</td><td class="r">${back}</td>
-			<td class="r"><b>${ET_N(us ? 0 : r.pending)}</b></td>
-			<td class="nw ${r.late ? 'et-red' : ''}">${r.days} ${__('days')}<div class="et-sub">${frappe.datetime.str_to_user(r.date)}</div></td>
+			<td class="r"><b>${ET_N(us || isDone ? 0 : r.pending)}</b></td>
+			<td class="nw ${r.late ? 'et-red' : ''}">${isDone ? frappe.datetime.str_to_user(r.date) : `${r.days} ${__('days')}<div class="et-sub">${frappe.datetime.str_to_user(r.date)}</div>`}</td>
 			<td><div>${__('Step {0}/{1}', [r.step_no, r.step_total])} · ${ET_E(r.stage)}</div>
-				<div class="${us ? 'et-red' : 'et-amber'}"><b>→ ${ET_E(r.next_step)}${us ? ' (' + __('our move') + ')' : ''}</b></div></td>
-			<td class="nw"><a class="btn btn-xs ${us ? 'btn-danger' : 'btn-warning'} et-act" href="${r.action_url}" target="_blank"
+				<div class="${isDone ? 'et-green' : us ? 'et-red' : 'et-amber'}"><b>${isDone ? '✓ ' + __('Done') : '→ ' + ET_E(r.next_step) + (us ? ' (' + __('our move') + ')' : '')}</b></div></td>
+			<td class="nw"><a class="btn btn-xs ${isDone ? 'btn-default' : us ? 'btn-danger' : 'btn-warning'} et-act" href="${r.action_url}" target="_blank"
 				title="${__('Opens the Order Flow dashboard on this job, where the step is done')}">${ET_E(this.action_label(r))}</a></td>
 		</tr>${open ? this.detail_html(r) : ''}`;
 	}
@@ -250,6 +301,8 @@ class EmbroideryTracker {
 			});
 			this.render_body();
 		});
+		this.$root.on('click', '.et-scope-btn', (e) => { this.scope.scope = $(e.currentTarget).data('scope'); this.view = 'open'; this.load(); });
+		this.$root.on('click', '.et-date-clear', () => { this.scope.from_date = ''; this.scope.to_date = ''; this.load(); });
 		this.$root.on('click', '.et-clear', () => {
 			this.view = 'open';
 			this.filters = { q: '', jobber: '', source: '', stage: '' };
@@ -272,7 +325,7 @@ class EmbroideryTracker {
 			.et-head { margin:6px 0 4px; } .et-h1 { font-size:20px; font-weight:700; }
 			.et-muted { color:var(--text-muted); font-size:12.5px; font-weight:400; }
 			.et-label { margin:16px 0 6px; font-size:12px; font-weight:700; letter-spacing:.05em; color:var(--text-muted); }
-			.et-cards { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; }
+			.et-cards { display:grid; grid-template-columns:repeat(var(--n, 4), minmax(0,1fr)); gap:10px; }
 			@media (max-width: 900px) { .et-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 			.et-card { text-align:left; background:var(--card-bg); border:1px solid var(--border-color); border-top:4px solid var(--c);
 				border-radius:8px; padding:10px 12px; cursor:pointer; transition:box-shadow .15s; }
@@ -289,16 +342,22 @@ class EmbroideryTracker {
 			.et-section { margin:22px 0 4px; border-left:5px solid var(--c); padding-left:10px; }
 			.et-section-title { font-size:16px; font-weight:700; color:var(--c); }
 			.et-group-title { margin:14px 0 5px; font-weight:700; font-size:13.5px; }
-			.et-table-wrap { overflow-x:auto; border:1px solid var(--border-color); border-radius:8px; }
-			.et-table { width:100%; border-collapse:collapse; font-size:12.5px; background:var(--card-bg); }
-			.et-table th { background:var(--subtle-fg); color:var(--text-muted); font-weight:700; padding:7px 8px; text-align:left; white-space:nowrap; border-bottom:1px solid var(--border-color); }
-			.et-table td { padding:7px 8px; border-bottom:1px solid var(--border-color); vertical-align:top; }
+			.et-scope { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0 4px; padding:10px 12px; background:var(--card-bg); border:1px solid var(--border-color); border-radius:10px; }
+			.et-daterange-wrap { width:250px; }
+			.et-daterange-wrap .frappe-control, .et-daterange-wrap .form-group { margin:0; }
+			.et-daterange-wrap .clearfix, .et-daterange-wrap .help-box { display:none; }
+			.et-seg { display:inline-flex; gap:4px; }
+			.et-table-wrap { overflow:auto; max-height:70vh; border:1px solid var(--border-color); border-radius:10px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
+			.et-table { width:100%; border-collapse:separate; border-spacing:0; font-size:12.5px; background:var(--card-bg); }
+			.et-table thead th { position:sticky; top:0; z-index:2; background:var(--subtle-fg); color:var(--text-muted); font-weight:700; padding:9px 10px; text-align:left; white-space:nowrap; border-bottom:2px solid var(--border-color); }
+			.et-table .et-lines thead th { position:static; }
+			.et-table td { padding:8px 10px; border-bottom:1px solid var(--border-color); vertical-align:top; }
 			.et-table .r { text-align:right; } .et-table .nw { white-space:nowrap; }
 			.et-row { cursor:pointer; } .et-row:hover td { background:var(--subtle-accent); }
 			.et-row.is-late td { background:rgba(254,226,226,.45); }
 			.et-tog { width:18px; color:var(--text-muted); }
 			.et-ref { font-weight:600; } .et-sub { font-size:11px; color:var(--text-muted); }
-			.et-red { color:var(--et-red); } .et-amber { color:var(--et-amber); }
+			.et-red { color:var(--et-red); } .et-amber { color:var(--et-amber); } .et-green { color:var(--et-green); }
 			.et-pill { font-size:10.5px; margin-top:3px; }
 			.et-detail td { background:var(--subtle-fg); }
 			.et-detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:4px 24px; margin:4px 0 10px; line-height:1.7; }
