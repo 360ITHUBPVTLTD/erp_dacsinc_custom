@@ -25,8 +25,9 @@ of the values (`filters.get("x") or "Invoice"`). If the report needs a default, 
 
 ## Total row on every report
 
-Every app report has **Add Total Row** on (Report JSON `add_total_row: 1`; migrate syncs it). Tax and
-Statutory Filing Tracker is the exception: it has no amounts. The total is the sum of the rows that are
+Every app report has **Add Total Row** on (Report JSON `add_total_row: 1`; migrate syncs it). Two exceptions:
+Tax and Statutory Filing Tracker has no amounts, and Closing Stock Summary is a tree that writes its own
+subtotals and Grand Total (docs/closing-stock-summary.md). The total is the sum of the rows that are
 shown, so it follows the filters and the column filter boxes. Debit / credit notes are negative and net off.
 
 A column where a sum means nothing carries **`disable_total: 1`** in its column definition, and its total
