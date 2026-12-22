@@ -595,8 +595,8 @@ Approval, `WorkflowOverride.show_actions`) and on the **Order Flow page** (SO Ap
   Rate, **Last bill**, Amount, **BOM → Subcontract PO** or **Normal item** — with Net / Grand Total. Above them
   "**Rate vs last bill:** N ▼ below last · N ▲ above last …" with **Compare rates**; the Last bill column is the last
   billed rate to this customer, its date, this line against it and **All dates** (the item's history) — both follow
-  the Price List Rates typed here, and both are left out for a user who can't read Sales Invoices
-  (docs/item-rate-history.md › "In the Sales Order approval dialogs");
+  the Price List Rates typed here, and both are left out for a user who may not see the customer rates
+  (Admin Settings › Sales Order role list; docs/item-rate-history.md › "In the Sales Order approval dialogs");
 - the tick "I have checked which rows have a BOM (Subcontract PO) and which are normal items" (required);
 - the customer's details (`wf_customer_verify_fields`, the same fields as Verify Customer Details below) and the skip
   comment.
@@ -661,8 +661,8 @@ approval of one order uses the one-step Final Approve dialog instead (above).
 Backed by `verify_customer_details(sales_order)` in `order_flow_api.py`.
 
 - Under the notice, both copies show "**Rate vs last bill:** … **Compare rates**" (`dacs_rate_compare`, filled
-  after the dialog opens; nothing for a user who can't read Sales Invoices — Merchandiser Users and the Operations
-  Manager don't see it). docs/item-rate-history.md › "In the Sales Order approval dialogs".
+  after the dialog opens; nothing for a user who may not see the customer rates — Merchandiser Users and the
+  Operations Manager only when picked in Admin Settings › Sales Order › Customer Rates — Allowed Roles). docs/item-rate-history.md › "In the Sales Order approval dialogs".
 
 - **Billing/Shipping Address** are real `Address` Link fields (not flat
   Data fields), scoped to this Sales Order only — picking or creating an

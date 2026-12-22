@@ -54,7 +54,8 @@ previously-buggy edge cases — are documented in `docs/`:
   (patch), "Add charges" on sales and purchase drafts, why not tax-template rows.
 - `docs/item-rate-history.md` — Previously Supplied Rate under the items of SO / SI / DN / PO: last 3 billed
   rates per item for the customer / supplier, full date-wise history on click; "Rate vs last bill" + Compare rates
-  in the SO approval dialogs, Last bill column in Final Approve (Sales Invoice readers only).
+  in the SO approval dialogs, Last bill column in Final Approve; who sees it: role lists in
+  Admin Settings › Sales Order (empty = Sales Invoice / Purchase Order readers).
 - `docs/export-letter-head.md` — the letter head (Admin Settings › Letter Head on Exports) on every report / list /
   dashboard export: Excel (Frappe's export endpoints overridden, app workbooks), report Print / PDF, statement
   PDFs; CSV and document prints untouched.

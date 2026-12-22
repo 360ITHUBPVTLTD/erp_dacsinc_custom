@@ -14,13 +14,32 @@ SOURCES = {
 }
 
 
-def _source(party_type):
+# Admin Settings › Sales Order › Previously Supplied Rate: the roles that see each side
+ROLE_FIELDS = {"Customer": "customer_rate_history_roles", "Supplier": "supplier_rate_history_roles"}
+
+
+def _allowed(party_type, party=None):
+    """Who sees the rates. A filled role list decides alone (admins always see them); an empty list = whoever can
+    read the source document. A listed role needs no read on it, but then only gets a party it may read or pick."""
+    from erp_dacsinc_custom.order_flow_permissions import is_admin
+
+    can_read_source = frappe.has_permission(SOURCES[party_type][0], "read")
+    settings = frappe.get_cached_doc("Admin Settings")
+    roles = {d.role for d in (settings.get(ROLE_FIELDS[party_type]) or []) if d.role}
+    if not roles:
+        return can_read_source
+    if is_admin():
+        return True
+    if not roles & set(frappe.get_roles()):
+        return False
+    return bool(can_read_source or not party or frappe.has_permission(party_type, "read", doc=party)
+                or frappe.has_permission(party_type, "select", doc=party))
+
+
+def _source(party_type, party=None):
     if party_type not in SOURCES:
         frappe.throw(_("Invalid party type"))
-    src = SOURCES[party_type]
-    if not frappe.has_permission(src[0], "read"):
-        return None
-    return src
+    return SOURCES[party_type] if _allowed(party_type, party) else None
 
 
 def _parse_items(items):
@@ -32,7 +51,7 @@ def _parse_items(items):
 @frappe.whitelist()
 def get_recent_rates(party_type, party, items, exclude=None, limit=3):
     """Last `limit` billed rates per item for this customer / supplier."""
-    src = _source(party_type)
+    src = _source(party_type, party)
     item_codes = _parse_items(items)
     if not src or not party or not item_codes:
         return {"allowed": bool(src), "rows": {}}
@@ -74,11 +93,13 @@ def get_recent_rates(party_type, party, items, exclude=None, limit=3):
 def get_order_rate_comparison(sales_order):
     """Sales Order approval dialogs (Verify Customer Details, Final Approve): the order's lines and the last 3 billed
     rates of each item to its customer — the form's Previously Supplied Rate. Nothing (allowed False, no lines) for
-    a user who cannot read Sales Invoices, as everywhere else."""
+    a user who may not see the customer rates (_allowed), as everywhere else."""
     frappe.has_permission("Sales Order", "read", doc=sales_order, throw=True)
     if not _source("Customer"):
         return {"allowed": False}
     doc = frappe.get_doc("Sales Order", sales_order)
+    if not _source("Customer", doc.customer):
+        return {"allowed": False}
     lines = [{"name": r.name, "item_code": r.item_code, "item_name": r.item_name, "qty": r.qty, "uom": r.uom,
               "rate": r.rate, "amount": r.amount} for r in doc.items if r.item_code]
     out = get_recent_rates("Customer", doc.customer, [x["item_code"] for x in lines], exclude=doc.name)
@@ -89,7 +110,7 @@ def get_order_rate_comparison(sales_order):
 @frappe.whitelist()
 def get_rate_history(party_type, party, item_code, exclude=None):
     """Full date-wise billed history of one item for this customer / supplier."""
-    src = _source(party_type)
+    src = _source(party_type, party)
     if not src:
         frappe.throw(_("Not permitted"), frappe.PermissionError)
     parent_dt, child_dt, party_field, name_field, date_field, extra = src

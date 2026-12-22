@@ -489,11 +489,11 @@ window.dacs_confirm_bom_split = function (sales_orders) {
 // Rate vs last bill in the Sales Order approval dialogs (merchandiser Approve, Final Approve): one short line with a
 // "Compare rates" button, filled into $wrap after the dialog opens (item_rate_history.js order_compare — an
 // app_include_js like this file, each with its own ?v= in hooks.py). Resolves its controller, or null — $wrap left
-// empty — for a user who can't read Sales Invoices (the same rule as the form's Previously Supplied Rate;
-// docs/item-rate-history.md), an order without lines, or an error.
+// empty — for a user who may not see the customer rates (the server decides, the same rule as the form's Previously
+// Supplied Rate; docs/item-rate-history.md), an order without lines, or an error.
 window.dacs_rate_compare = function ($wrap, so) {
     const rh = window.dacs_rate_history;
-    if (!$wrap || !so || !frappe.model.can_read("Sales Invoice") || !rh || !rh.order_compare) return Promise.resolve(null);
+    if (!$wrap || !so || !rh || !rh.order_compare) return Promise.resolve(null);
     return rh.order_compare($wrap, so);
 };
 
@@ -798,7 +798,7 @@ window.dacs_final_approve_dialog = function (so, opts) {
         });
         // Rate vs last bill: the summary line above the table and the Last bill column (last billed rate, its date,
         // this line against it, "All dates" → the item's history), following the Price List Rates typed here (a line
-        // left alone keeps its saved Rate; a margin line's Rate isn't worked out). Hidden without Sales Invoice access.
+        // left alone keeps its saved Rate; a margin line's Rate isn't worked out). Hidden from a user who may not see rates.
         let prh = null;
         const live_lines = () => d0.rows.map((x) => {
             const plr = flt($w.find(`tr[data-row="${CSS.escape(x.name)}"] .ofp-plr`).val());

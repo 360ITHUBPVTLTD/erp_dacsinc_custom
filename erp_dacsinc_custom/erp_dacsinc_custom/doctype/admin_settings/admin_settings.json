@@ -51,6 +51,10 @@
   "sales_order_tab",
   "sales_order_final_approval",
   "bulk_production_approval",
+  "rate_history_section",
+  "customer_rate_history_roles",
+  "rate_history_colbreak",
+  "supplier_rate_history_roles",
   "order_flow_tab",
   "order_flow_access_section",
   "of_tab_approval_roles",
@@ -371,7 +375,7 @@
    "options": "Multiselect User"
   },
   {
-   "description": "Who may approve a Bulk / make-to-stock Order (Order Flow › Sales Tracker › Bulk Production). Any one of these users can approve a bulk order in one step. Independent of Sales Order Final Approval.",
+   "description": "Who may approve a Bulk / make-to-stock Order (Order Flow \u203a Sales Tracker \u203a Bulk Production). Any one of these users can approve a bulk order in one step. Independent of Sales Order Final Approval.",
    "fieldname": "bulk_production_approval",
    "fieldtype": "Table MultiSelect",
    "label": "Bulk Production Approval",
@@ -383,6 +387,30 @@
    "fieldtype": "Table MultiSelect",
    "label": "SI Return Approval",
    "options": "Multiselect User"
+  },
+  {
+   "description": "Who sees the last rates table under the items. Only the roles picked here see it (Admin, Super Admin and System Manager always do). Empty = as before: everyone who can read Sales Invoices (customer rates) or Purchase Orders (supplier rates). Picking a role does not let it open the invoices.",
+   "fieldname": "rate_history_section",
+   "fieldtype": "Section Break",
+   "label": "Previously Supplied Rate \u2014 Who Can See"
+  },
+  {
+   "description": "Sales Order, Sales Invoice, Delivery Note, and the rate comparison in the Sales Order approval windows.",
+   "fieldname": "customer_rate_history_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Customer Rates \u2014 Allowed Roles",
+   "options": "Order Flow Tab Role"
+  },
+  {
+   "fieldname": "rate_history_colbreak",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Purchase Order, including SCO PO.",
+   "fieldname": "supplier_rate_history_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Supplier Rates \u2014 Allowed Roles",
+   "options": "Order Flow Tab Role"
   },
   {
    "fieldname": "order_flow_tab",
@@ -1077,7 +1105,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 18:00:00.000000",
+ "modified": "2026-12-22 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",
