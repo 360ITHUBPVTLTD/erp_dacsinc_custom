@@ -7,7 +7,8 @@ their chain, and the statement of account as a PDF on the letter head. Finance r
   Invoice → payments / credit notes; Supplier: Purchase Order → Purchase Receipt → Purchase Invoice →
   payments / debit notes.
 - statement_pdf: the ledger (GL Entries of the party, not cancelled) for the dates — opening balance,
-  every entry with a running balance, closing — on the default Letter Head, as the receipts are.
+  every entry with a running balance, closing — on the export letter head (Admin Settings › Letter Head on
+  Exports, export_letter_head.py), as every report export is.
 """
 
 import frappe
@@ -272,7 +273,8 @@ def _statement_data(party_type, party, from_date, to_date, company):
 def statement_pdf(party_type, party, from_date=None, to_date=None, company=None, letter_head=1):
 	"""The statement of account as a PDF download (opened in a new tab by the form)."""
 	from frappe.utils.pdf import get_pdf
-	from frappe.www.printview import get_letter_head
+
+	from erp_dacsinc_custom.export_letter_head import letter_head_html
 
 	_guard(party_type, party)
 	company = company or frappe.defaults.get_user_default("Company")
@@ -280,8 +282,7 @@ def statement_pdf(party_type, party, from_date=None, to_date=None, company=None,
 	from_date = getdate(from_date or add_months(to_date, -12))
 	opening, entries, closing, receivable = _statement_data(party_type, party, from_date, to_date, company)
 	pdoc = frappe.get_doc(party_type, party)
-	lh = get_letter_head(frappe._dict(company=company), not cint(letter_head)) or {}
-	lh_html = frappe.render_template(lh.get("content") or "", {"doc": frappe._dict(company=company)}) if lh.get("content") else ""
+	lh_html = letter_head_html(company) if cint(letter_head) else ""
 	address = ""
 	addr_name = pdoc.get("customer_primary_address" if receivable else "supplier_primary_address")
 	if addr_name:

@@ -239,6 +239,13 @@
 // };
 
 frappe.query_reports["Lead Report"] = {
+	formatter(value, row, column, data, default_formatter) {
+		// Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+		// a column not added up stays blank, and no row badge or link is drawn on the row.
+		if (column.disable_total && value === "") return "";
+		if (data && data.is_total_row) return default_formatter(value, row, column, data);
+		return default_formatter(value, row, column, data);
+	},
 	filters: [
 		{
 			fieldname: "inverse_report",
@@ -286,7 +293,7 @@ frappe.query_reports["Lead Report"] = {
 			fieldname: "custom_lead_category",
 			label: "Lead Category",
 			fieldtype: "Select",
-			options: "\nEnquiry\nPipeline\nOrder\nLost Enquiry\nLost Pipeline",
+			options: [{ value: "", label: __("Lead Category: All") }, "Enquiry", "Pipeline", "Order", "Lost Enquiry", "Lost Pipeline"],
 			reqd: 0,
 		},
 		{
@@ -320,7 +327,7 @@ frappe.query_reports["Lead Report"] = {
 			fieldname: "custom_created_at_option",
 			label: "Created / Activity Date Filter",
 			fieldtype: "Select",
-			options: "\nToday\nUpcoming\nOverdue\nThis Month\nThis Week\nCustom",
+			options: [{ value: "", label: __("Date: All") }, "Today", "Upcoming", "Overdue", "This Month", "This Week", "Custom"],
 			// default: "Today",
 			reqd: 0,
 			on_change: function () {
@@ -340,21 +347,21 @@ frappe.query_reports["Lead Report"] = {
 			fieldname: "lead_activity_status",
 			label: "Lead Activity Status",
 			fieldtype: "Select",
-			options: "\nWith Activity\nWithout Activity",
+			options: [{ value: "", label: __("Lead Activity Status: All") }, "With Activity", "Without Activity"],
 			reqd: 0,
 		},
 		{
 			fieldname: "lead_type",
 			label: "Type",
 			fieldtype: "Select",
-			options: "\nHOT\nCOLD\nWARM",
+			options: [{ value: "", label: __("Type: All") }, "HOT", "COLD", "WARM"],
 			reqd: 0,
 		},
 		{
 			fieldname: "direction_type",
 			label: "Direction Type",
 			fieldtype: "Select",
-			options: "\nInbound\nOutbound",
+			options: [{ value: "", label: __("Direction Type: All") }, "Inbound", "Outbound"],
 			reqd: 0,
 		},
 		{
@@ -368,15 +375,15 @@ frappe.query_reports["Lead Report"] = {
 			fieldname: "category",
 			label: "Activity Category",
 			fieldtype: "Select",
-			options:
-				"\nInitial Call\nFollow up Call\nInitial Meeting\nFollow up meetings\nMeeting (Sample)\nProposal/Quotation\nOrder Closure",
+			options: [{ value: "", label: __("Activity Category: All") }, "Initial Call", "Follow up Call",
+				"Initial Meeting", "Follow up meetings", "Meeting (Sample)", "Proposal/Quotation", "Order Closure"],
 			reqd: 0,
 		},
 		{
 			fieldname: "status",
 			label: "Activity Status",
 			fieldtype: "Select",
-			options: "\nOpen\nCompleted\nCancelled",
+			options: [{ value: "", label: __("Activity Status: All") }, "Open", "Completed", "Cancelled"],
 			default: "Open",
 			reqd: 0,
 		},

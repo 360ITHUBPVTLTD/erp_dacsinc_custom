@@ -209,6 +209,9 @@ def get_b2cs_excel(company_gstin, from_date, to_date, company=None):
 
     payload = _build_full_payload(company_gstin, from_date, to_date, company=company)
     wb = _build_workbook(payload, company_gstin, from_date, to_date)
+    # letter head on top of every sheet (docs/export-letter-head.md)
+    from erp_dacsinc_custom.export_letter_head import add_to_workbook, period_line
+    add_to_workbook(wb, f"GSTR-1 B2CS — {company_gstin}", [period_line(from_date, to_date)], company=company)
 
     buf = io.BytesIO()
     wb.save(buf)

@@ -80,17 +80,17 @@ class EmbroideryTracker {
 		this.$root.html(`
 			<div class="et-head">
 				<div><div class="et-h1">${__('Embroidery — {0}', [day])}</div>
-				<div class="et-muted">${__('1 job = 1 Embroidery Work Order = one lot of goods sent to an embroidery jobber. Same numbers as the daily email.')}</div></div>
+				<div class="et-muted">${__('1 job = 1 Embroidery Work Order = one lot of goods sent to an embroidery jobber.')}</div></div>
 			</div>
 			<div class="et-scope">
 				<div class="et-seg">${[['open', __('Open Jobs')], ['completed', __('Completed')], ['all', __('All')]].map(([k, t]) =>
 					`<button class="btn btn-sm ${(d.scope || 'open') === k ? 'btn-primary' : 'btn-default'} et-scope-btn" data-scope="${k}">${t}</button>`).join('')}</div>
 				<div class="et-daterange-wrap"></div>
 				${d.from_date || d.to_date ? `<button class="btn btn-xs btn-default et-date-clear">${__('Clear dates')}</button>` : ''}
-				<span class="et-muted">${(d.scope || 'open') === 'open' ? __('Open = same numbers as the daily email.') : __('Showing completed Embroidery Work Orders for the selected date range.')}</span>
+				<span class="et-muted">${(d.scope || 'open') === 'open' ? __('Open = same numbers as the daily email.') : d.scope === 'completed' ? __('Finished Embroidery Work Orders only.') : __('Open and finished Embroidery Work Orders.')}</span>
 			</div>
 			<div class="et-label">${d.scope === 'completed' ? __('STATUS') : __('NOW')}</div>
-			<div class="et-cards">${(d.scope === 'completed' ? ['open', 'done'] : d.scope === 'all' ? ['open', 'us', 'jobber', 'late', 'done'] : ['open', 'us', 'jobber', 'late']).map((k) => this.card(k, V[k])).join('')}</div>
+			<div class="et-cards" style="--n:${d.scope === 'all' ? 5 : 4}">${(d.scope === 'completed' ? ['open', 'done'] : d.scope === 'all' ? ['open', 'us', 'jobber', 'late', 'done'] : ['open', 'us', 'jobber', 'late']).map((k) => this.card(k, V[k])).join('')}</div>
 			<div class="et-label">${__('TODAY')}</div>
 			<div class="et-cards">${['sent', 'all_rx', 'part_rx', 'update'].map((k) => this.card(k, V[k])).join('')}</div>
 			<div class="et-showing"></div>
@@ -115,7 +115,7 @@ class EmbroideryTracker {
 			df: {
 				fieldtype: 'DateRange',
 				fieldname: 'date_range',
-				placeholder: __('Embroidery Date Range (From - To)'),
+				placeholder: __('Embroidery date: from – to'),
 				change: () => {
 					const val = this.daterange_ctrl.get_value();
 					const fd = Array.isArray(val) && val[0] ? val[0] : '';
@@ -224,7 +224,7 @@ class EmbroideryTracker {
 				${r.sales_order ? `<div class="et-sub">${__('SO')}: <b>${ET_E(r.sales_order)}</b></div>` : ''}
 				${today ? `<div>${today}</div>` : ''}</td>
 			<td class="nw">${ET_E(r.came_from)}<div class="et-sub">${ET_E(r.type)}</div></td>
-			<td><div><b>${ET_E(r.customer || '—')}</b></div>${r.notes ? `<div class="et-sub">${ET_E(r.notes)}</div>` : ''}</td>
+			<td>${r.customer ? `<div><b>${ET_E(r.customer)}</b></div>${r.notes ? `<div class="et-sub">${ET_E(r.notes)}</div>` : ''}` : ET_E(r.notes || '—')}</td>
 			<td>${ET_E(r.item_list)}</td>
 			<td class="r">${ET_N(r.ordered)}</td><td class="r">${back}</td>
 			<td class="r"><b>${ET_N(us || isDone ? 0 : r.pending)}</b></td>
@@ -325,7 +325,7 @@ class EmbroideryTracker {
 			.et-head { margin:6px 0 4px; } .et-h1 { font-size:20px; font-weight:700; }
 			.et-muted { color:var(--text-muted); font-size:12.5px; font-weight:400; }
 			.et-label { margin:16px 0 6px; font-size:12px; font-weight:700; letter-spacing:.05em; color:var(--text-muted); }
-			.et-cards { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; }
+			.et-cards { display:grid; grid-template-columns:repeat(var(--n, 4), minmax(0,1fr)); gap:10px; }
 			@media (max-width: 900px) { .et-cards { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 			.et-card { text-align:left; background:var(--card-bg); border:1px solid var(--border-color); border-top:4px solid var(--c);
 				border-radius:8px; padding:10px 12px; cursor:pointer; transition:box-shadow .15s; }
@@ -343,11 +343,14 @@ class EmbroideryTracker {
 			.et-section-title { font-size:16px; font-weight:700; color:var(--c); }
 			.et-group-title { margin:14px 0 5px; font-weight:700; font-size:13.5px; }
 			.et-scope { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0 4px; padding:10px 12px; background:var(--card-bg); border:1px solid var(--border-color); border-radius:10px; }
-			.et-daterange-wrap { min-width:240px; }
+			.et-daterange-wrap { width:250px; }
+			.et-daterange-wrap .frappe-control, .et-daterange-wrap .form-group { margin:0; }
+			.et-daterange-wrap .clearfix, .et-daterange-wrap .help-box { display:none; }
 			.et-seg { display:inline-flex; gap:4px; }
 			.et-table-wrap { overflow:auto; max-height:70vh; border:1px solid var(--border-color); border-radius:10px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
 			.et-table { width:100%; border-collapse:separate; border-spacing:0; font-size:12.5px; background:var(--card-bg); }
 			.et-table thead th { position:sticky; top:0; z-index:2; background:var(--subtle-fg); color:var(--text-muted); font-weight:700; padding:9px 10px; text-align:left; white-space:nowrap; border-bottom:2px solid var(--border-color); }
+			.et-table .et-lines thead th { position:static; }
 			.et-table td { padding:8px 10px; border-bottom:1px solid var(--border-color); vertical-align:top; }
 			.et-table .r { text-align:right; } .et-table .nw { white-space:nowrap; }
 			.et-row { cursor:pointer; } .et-row:hover td { background:var(--subtle-accent); }

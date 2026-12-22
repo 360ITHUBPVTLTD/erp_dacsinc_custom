@@ -201,12 +201,25 @@ then it carries its **own negative outstanding**:
 - **Credit Note DAC** (Sales Invoice) and **Debit Note DAC** (Purchase Invoice) — app print formats
   in the layout of "Sales invoice Print Format 4": the company Letter Head on every copy (these are
   full-HTML formats, so the template places `{{ letter_head }}` itself — Frappe adds it only to
-  builder formats like Format 4), CREDIT NOTE / DEBIT NOTE heading, number, date,
-  the original invoice / supplier bill no. and date, party with GSTIN and place of supply, items
+  builder formats like Format 4), CREDIT NOTE / DEBIT NOTE heading, number, date, party with GSTIN
+  and place of supply, a right-hand detail grid (per format, below), items
   returned with ₹ amounts, the HSN-wise tax table (`gst_breakup_table`, built at print time),
   totals and amount in words (all positive), the effect line, **Reason / Remarks**, no
   invoice Terms & Conditions, signatory; copies as the multi-copy master (draft → DRAFT COPY,
   `?print_all=1` → four, `?copy_name=` → one).
+- **Credit Note DAC right grid:** **Original Invoice** no., **Original Invoice Date** (`dd-MMM-yyyy`,
+  the `return_against` invoice's date — labelled "Original" so it is not read as the note's own date),
+  Order No. / Date, **Original IRN** (when set, the original invoice's e-invoice reference), then the
+  invoice's own e-way / transport block — **Eway Bill No.** and **Transporter** (shown when set),
+  **L.R. No. / Date**, **Transport**, **Vehicle No.** (always printed, blank to write in by hand;
+  `{{ x or "" }}` so an empty value never prints "None"). No "Type" line.
+- **Credit Note DAC e-Invoice box:** when the credit note itself has an IRN (`doc.irn`), a bordered
+  full-width **E-Invoice (Credit Note)** box prints between the header and the item table — the note's
+  own IRN, Ack No. / Date (from its `e-Invoice Log`) and the signed-QR image (`get_qr_code`), the same
+  box the Sales Invoice uses; "(IRN cancelled)" when the log says so. Absent when there is no IRN.
+- **Debit Note DAC right grid:** **Your Bill No. / Date** (the supplier's bill no. and date), **Our
+  Ref. (Purchase Inv.)** with date, **Our GSTIN** (when set) and a **Type** line ("Purchase return /
+  debit to supplier"); no e-way block.
 - A return opens with them in the Print view (`dacs_load_return_actions`), and the form's "Print
   Credit Note" button (Sales Invoice Multi Copy Master) hands a return to Credit Note DAC. All the
   formats and the copy rules: `docs/print-formats.md`.

@@ -53,7 +53,11 @@ previously-buggy edge cases — are documented in `docs/`:
 - `docs/charges.md` — freight / packing / insurance as item lines at the goods' GST rate: the charge items
   (patch), "Add charges" on sales and purchase drafts, why not tax-template rows.
 - `docs/item-rate-history.md` — Previously Supplied Rate under the items of SO / SI / DN / PO: last 3 billed
-  rates per item for the customer / supplier, full date-wise history on click.
+  rates per item for the customer / supplier, full date-wise history on click; "Rate vs last bill" + Compare rates
+  in the SO approval dialogs, Last bill column in Final Approve (Sales Invoice readers only).
+- `docs/export-letter-head.md` — the letter head (Admin Settings › Letter Head on Exports) on every report / list /
+  dashboard export: Excel (Frappe's export endpoints overridden, app workbooks), report Print / PDF, statement
+  PDFs; CSV and document prints untouched.
 - `docs/rate-read-only.md` — item Rate is read-only on Quotation / SO / SI / PO / PI; users change
   the Price List Rate and the discount.
 - `docs/overall-discount.md` — overall (Additional) discount on Quotation / SO / DN / SI /
@@ -80,6 +84,20 @@ previously-buggy edge cases — are documented in `docs/`:
   stock only), the Break Kit value split, Production Manager only (Admin Settings + access sheet row).
 - `docs/stock-hold.md` — stock held for Sales Orders (Pick Lists, jobber, earmarks)
   can't be delivered, moved, reconciled or cancelled away by anything else.
+- `docs/tds-report.md` — TDS Register: every TDS deducted (bill Deduct rows, Pay-prompt TDS, Journal Entries) and
+  deposited, read from the TDS ledgers' GL; section per ledger, PAN / No PAN, by ledger / month (due 7th) / supplier.
+- `docs/gstr3b-purchase.md` — GSTR-3B Purchase Detail page (and View / Export Excel on the GSTR 3B Report form): the
+  whole GSTR-3B form (India Compliance's get_data in memory), purchases by supplier category × GST rate, debit notes,
+  every invoice / item, Check Before Filing, Not in GSTR-3B; each row ties out to the form.
+- `docs/embroidery-pending-report.md` — Daily Embroidery Pending email (6 PM, preview before send) and the Embroidery
+  Tracker page (same counts, clickable cards, action → Order Flow link): with us vs at jobber, Late > 7 days.
+- `docs/jobber-report.md` — Daily Jobber Report email (6 PM, preview before send) and the Jobber Tracker page: open /
+  completed SCO POs per stitching jobber, raw material sent less / extra; only the SCO PO number is ever shown.
+- `docs/grn-po-required.md` — a GRN (Purchase Receipt) can't be saved with a stock item that has no Purchase Order;
+  returns, charge / service lines and job-work GRNs pass; why not ERPNext's po_required setting.
+- `docs/reports.md` — Script Reports: a blank Select option is labelled `<Filter>: All` and must mean All in the
+  Python; Finance Billing and Collections (Doc Type All, GST / due / place-of-supply columns, POS payment modes
+  without the row-multiplying join); Expense Claim Summary statuses and filters.
 
 - `www/project-guide.html` (`/project-guide`, signed-in staff) — the one-page project
   guide for newcomers: overview, business flow, roles & where access is controlled, BRD,

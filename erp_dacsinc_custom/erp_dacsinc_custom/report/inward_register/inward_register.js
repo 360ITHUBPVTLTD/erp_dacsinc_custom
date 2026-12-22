@@ -13,7 +13,7 @@ frappe.query_reports["Inward Register"] = {
             fieldname: "receipt_type",
             label: __("Receipt Type"),
             fieldtype: "Select",
-            options: "\nMaterial Inward\nJob Work",
+            options: [{ value: "", label: __("Receipt Type: All") }, "Material Inward", "Job Work"],
         },
         {
             fieldname: "supplier",
@@ -37,14 +37,14 @@ frappe.query_reports["Inward Register"] = {
             fieldname: "status",
             label: __("Status"),
             fieldtype: "Select",
-            options: "\nDraft\nTo Bill\nCompleted\nReturn Issued",
+            options: [{ value: "", label: __("Status: All") }, "Draft", "To Bill", "Completed", "Closed", "Return Issued"],
         },
         {
             // Driven by clicking a KPI tile; also usable as a normal dropdown.
             fieldname: "bucket",
             label: __("View"),
             fieldtype: "Select",
-            options: "\nMaterial Inward\nJob Work\nWith Rejections\nHigh Value",
+            options: [{ value: "", label: __("View: All") }, "Material Inward", "Job Work", "With Rejections", "High Value"],
         },
         {
             fieldname: "show_draft",
@@ -88,6 +88,11 @@ frappe.query_reports["Inward Register"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        const raw = value;   // Print's Total row passes row 1's data on Float cells — use the cell's own value
+        // Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+        // a column not added up stays blank, and no row badge or link is drawn on the row.
+        if (column.disable_total && value === "") return "";
+        if (data && data.is_total_row) return default_formatter(value, row, column, data);
         value = default_formatter(value, row, column, data);
         if (!data) return value;
         const fn = column.fieldname;
@@ -130,7 +135,7 @@ frappe.query_reports["Inward Register"] = {
 
         // Rejected Qty — red when > 0
         if (fn === "rejected_qty") {
-            const qty = flt(data.rejected_qty);
+            const qty = flt(raw);
             value = qty > 0
                 ? `<span style="color:#dc2626;font-weight:700;">${qty}</span>`
                 : `<span style="color:#9ca3af;">0</span>`;
@@ -164,6 +169,7 @@ frappe.query_reports["Inward Register"] = {
                 "Draft":          ["#6b7280", "#f9fafb"],
                 "To Bill":        ["#f59e0b", "#fffbeb"],
                 "Completed":      ["#16a34a", "#f0fdf4"],
+                "Closed":         ["#16a34a", "#f0fdf4"],
                 "Return Issued":  ["#7c3aed", "#f5f3ff"],
                 "Cancelled":      ["#dc2626", "#fef2f2"],
             };

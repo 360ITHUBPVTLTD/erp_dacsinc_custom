@@ -123,8 +123,8 @@ the parties in it or in a group under it.
   credits in green (set off with Adjust on that party's Account Summary). The bar at the bottom shows the ticked
   total. **Receive ₹… / Pay ₹…** opens the prompt with those members and items in full, and **Receive payment for
   the group** (nothing ticked) opens it with every member that owes, where the amount spreads oldest first.
-  **Print** gives the same list on paper (`get_group_outstanding`), under the company's default letter head (as the
-  statement of account and the receipts).
+  **Print** gives the same list on paper (`get_group_outstanding`), under the export letter head (Admin Settings ›
+  Letter Head on Exports, as the statement of account and every report export — docs/export-letter-head.md).
 - **By group | By customer (supplier)** in the top bar next to Customers | Suppliers (By customer every time the page
   opens — not remembered, so a look at the groups doesn't change the next visit; a link with a group opens it): by
   group as above (with the Group field), or every customer / supplier with something open

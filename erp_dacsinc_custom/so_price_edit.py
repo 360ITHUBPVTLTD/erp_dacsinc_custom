@@ -50,13 +50,9 @@ def _view(doc):
 	}
 
 
-def _set_tax_templates(doc, rows):
-	"""What the form does when a price changes (erpnext transaction.js, the rate trigger): the line's GST template
-	for its new net rate (an item's 5% / 18% slab, docs/item-taxes.md), from ERPNext's own get_item_tax_template —
-	so the save finds every template right, as after an edit on the form (no "Item Tax template updated" alert),
-	and the taxes are worked out with it."""
+def _recalc_rates(doc):
+	"""Run ERPNext's taxes_and_totals calculation without triggering template-switch alerts."""
 	from erpnext.controllers.taxes_and_totals import calculate_taxes_and_totals
-	from erpnext.stock.get_item_details import get_item_tax_map, get_item_tax_template
 
 	class _Rates(calculate_taxes_and_totals):
 		"""The form's own on-screen calculation: Rate, bill discount and net rate, without the save's template check
@@ -65,7 +61,18 @@ def _set_tax_templates(doc, rows):
 		def validate_item_tax_template(self):
 			pass
 
-	_Rates(doc)  # the new Rate / net rate of the changed lines (and the bill discount over them)
+	_Rates(doc)
+
+
+def _set_tax_templates(doc, rows):
+	"""What the form does when a price changes (erpnext transaction.js, the rate trigger): the line's GST template
+	for its new net rate (an item's 5% / 18% slab, docs/item-taxes.md), from ERPNext's own get_item_tax_template —
+	so the save finds every template right, as after an edit on the form (no "Item Tax template updated" alert),
+	and the taxes are worked out with it."""
+	from erpnext.stock.get_item_details import get_item_tax_map, get_item_tax_template
+
+	_recalc_rates(doc)  # the new Rate / net rate of the changed lines (and the bill discount over them)
+	tmpl_changed = False
 	for r in rows:
 		if not (r.item_code and r.rate):
 			continue
@@ -77,25 +84,14 @@ def _set_tax_templates(doc, rows):
 		if tmpl and tmpl != r.item_tax_template:
 			r.item_tax_template = tmpl
 			r.item_tax_rate = get_item_tax_map(doc.company, tmpl, as_json=True)
+			tmpl_changed = True
+	return tmpl_changed
 
 
-@frappe.whitelist()
-def get_price_lines(sales_order):
-	doc = frappe.get_doc("Sales Order", sales_order)
-	_check(doc)
-	return _view(doc)
-
-
-@frappe.whitelist()
-def save_price_lines(sales_order, rows, modified):
-	"""rows: [{name, price_list_rate}] — only lines whose Price List Rate changed are touched.
-	Refused if the order changed since the prompt opened (modified)."""
-	doc = frappe.get_doc("Sales Order", sales_order)
-	_check(doc)
-	if str(doc.modified) != str(modified):
-		frappe.throw(_("{0} was changed by someone else after you opened it. Close this and open Final Approve again.").format(doc.name))
+def _apply_price_rows(doc, rows):
+	"""Apply changed Price List Rates in memory onto doc.items; returns touched rows."""
 	by_name = {r.name: r for r in doc.items}
-	changed, touched = 0, []
+	touched = []
 	for x in frappe.parse_json(rows) or []:
 		r = by_name.get(x.get("name"))
 		if not r:
@@ -110,8 +106,44 @@ def save_price_lines(sales_order, rows, modified):
 			r.rate = flt(plr - flt(r.discount_amount), r.precision("rate"))  # the amount discount stays
 		else:
 			r.rate = 0  # ERPNext sets it again on save from the Price List Rate, the discount % and any margin
-		changed += 1
 		touched.append(r)
+	return touched
+
+
+@frappe.whitelist()
+def get_price_lines(sales_order):
+	doc = frappe.get_doc("Sales Order", sales_order)
+	_check(doc)
+	return _view(doc)
+
+
+@frappe.whitelist()
+def preview_price_totals(sales_order, rows):
+	"""Read-only preview of Net Total and Grand Total after Price List Rate edits without saving."""
+	doc = frappe.get_doc("Sales Order", sales_order)
+	_check(doc)
+	touched = _apply_price_rows(doc, rows)
+	if touched:
+		if _set_tax_templates(doc, touched):
+			_recalc_rates(doc)
+	return {
+		"net_total": doc.net_total,
+		"total_taxes_and_charges": doc.total_taxes_and_charges,
+		"grand_total": doc.grand_total,
+		"rounded_total": doc.rounded_total,
+	}
+
+
+@frappe.whitelist()
+def save_price_lines(sales_order, rows, modified):
+	"""rows: [{name, price_list_rate}] — only lines whose Price List Rate changed are touched.
+	Refused if the order changed since the prompt opened (modified)."""
+	doc = frappe.get_doc("Sales Order", sales_order)
+	_check(doc)
+	if str(doc.modified) != str(modified):
+		frappe.throw(_("{0} was changed by someone else after you opened it. Close this and open Final Approve again.").format(doc.name))
+	touched = _apply_price_rows(doc, rows)
+	changed = len(touched)
 	if changed:
 		_set_tax_templates(doc, touched)
 		doc.save()

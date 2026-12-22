@@ -28,14 +28,14 @@ frappe.query_reports["Tax and Statutory Filing Tracker"] = {
             fieldname: "category",
             label: __("Category"),
             fieldtype: "Select",
-            options: "\nGST\nTDS\nPF / ESI\nProfessional Tax\nIncome Tax\nMCA",
+            options: [{ value: "", label: __("Category: All") }, "GST", "TDS", "PF / ESI", "Professional Tax", "Income Tax", "MCA"],
         },
         {
             // Driven by tile clicks — not shown as a visible filter
             fieldname: "bucket",
             label: __("Filter"),
             fieldtype: "Select",
-            options: "\nOverdue\nDue This Week\nDue This Month\nUpcoming",
+            options: [{ value: "", label: __("Filter: All") }, "Overdue", "Due This Week", "Due This Month", "Upcoming"],
             hidden: 1,
         },
     ],

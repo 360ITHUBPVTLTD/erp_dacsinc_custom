@@ -231,8 +231,19 @@ def all_bulk_so_names():
 	return frappe.get_all("Sales Order", filters={SO_FLAG: 1}, pluck="name")
 
 
+def _so_of_pos(pos):
+	"""Sales Orders linked on the lines of these Purchase Orders."""
+	pos = [p for p in pos if p]
+	if not pos:
+		return set()
+	return {r.sales_order for r in frappe.get_all("Purchase Order Item",
+	        filters={"parent": ("in", pos)}, fields=["sales_order"]) if r.sales_order}
+
+
 def _so_names_for_doc(doctype, name):
-	"""The Sales Order(s) a document traces back to — direct line links, or via its Purchase Order."""
+	"""The Sales Order(s) a document traces back to — direct line links, or via its Purchase Order.
+	Only fields ERPNext really has: Purchase Invoice Item and the Subcontracting Receipt header carry no
+	sales_order / purchase_order, so those go through their lines' Purchase Order / Receipt / SCO."""
 	if doctype == "Material Request":
 		rows = frappe.get_all("Material Request Item", filters={"parent": name}, fields=["sales_order"])
 		return {r.sales_order for r in rows if r.sales_order}
@@ -240,8 +251,12 @@ def _so_names_for_doc(doctype, name):
 		rows = frappe.get_all("Purchase Order Item", filters={"parent": name}, fields=["sales_order"])
 		return {r.sales_order for r in rows if r.sales_order}
 	if doctype == "Purchase Invoice":
-		rows = frappe.get_all("Purchase Invoice Item", filters={"parent": name}, fields=["sales_order"])
-		return {r.sales_order for r in rows if r.sales_order}
+		rows = frappe.get_all("Purchase Invoice Item", filters={"parent": name},
+		                      fields=["purchase_order", "purchase_receipt"])
+		so = _so_of_pos({r.purchase_order for r in rows})
+		for pr in {r.purchase_receipt for r in rows if r.purchase_receipt}:
+			so |= _so_names_for_doc("Purchase Receipt", pr)
+		return so
 	if doctype == "Delivery Note":
 		rows = frappe.get_all("Delivery Note Item", filters={"parent": name}, fields=["against_sales_order"])
 		return {r.against_sales_order for r in rows if r.against_sales_order}
@@ -251,19 +266,16 @@ def _so_names_for_doc(doctype, name):
 	if doctype == "Purchase Receipt":
 		rows = frappe.get_all("Purchase Receipt Item", filters={"parent": name}, fields=["sales_order", "purchase_order"])
 		so = {r.sales_order for r in rows if r.sales_order}
+		return so | _so_of_pos({r.purchase_order for r in rows})
+	if doctype == "Subcontracting Order":
+		return _so_of_pos([frappe.db.get_value(doctype, name, "purchase_order")])
+	if doctype == "Subcontracting Receipt":
+		rows = frappe.get_all("Subcontracting Receipt Item", filters={"parent": name},
+		                      fields=["purchase_order", "subcontracting_order"])
 		pos = {r.purchase_order for r in rows if r.purchase_order}
-		if pos:
-			so |= {r.sales_order for r in frappe.get_all("Purchase Order Item",
-			        filters={"parent": ("in", list(pos))}, fields=["sales_order"]) if r.sales_order}
-		return so
-	if doctype in ("Subcontracting Order", "Subcontracting Receipt"):
-		po = frappe.db.get_value(doctype, name, "purchase_order")
-		if not po and doctype == "Subcontracting Receipt":
-			sco = frappe.db.get_value(doctype, name, "subcontracting_order")
-			po = frappe.db.get_value("Subcontracting Order", sco, "purchase_order") if sco else None
-		if po:
-			return {r.sales_order for r in frappe.get_all("Purchase Order Item",
-			        filters={"parent": po}, fields=["sales_order"]) if r.sales_order}
+		for sco in {r.subcontracting_order for r in rows if r.subcontracting_order}:
+			pos.add(frappe.db.get_value("Subcontracting Order", sco, "purchase_order"))
+		return _so_of_pos(pos)
 	return set()
 
 
@@ -691,13 +703,17 @@ def get_bulk_order_plan(sales_order):
 # --------------------------------------------------------------------------
 
 @frappe.whitelist()
-def get_bulk_orders(days=120, search=None, scope="open", **kwargs):
+def get_bulk_orders(days=120, search=None, scope="open", include_closed=0, **kwargs):
 	"""Rows for the Order Flow › Bulk Production tab: the flagged Sales Orders with their stage, produced
-	quantity and item summary. Opening one shows the real SO's full Item Stock & Action Plan."""
+	quantity and item summary. Opening one shows the real SO's full Item Stock & Action Plan.
+
+	`include_closed`: also return Closed / Completed orders (flagged `is_closed`) even when `scope` is "open"
+	— the tab's own Status filter (Open / Closed / All) picks among them. `total` still counts only the
+	rows `scope` asks for, so the Bulk Production count card is unchanged."""
 	from erp_dacsinc_custom.custom_script import check_bom_raw_materials_in_stock
 	conds = [f"so.`{SO_FLAG}` = 1", "so.docstatus < 2"]
 	vals = {}
-	if scope == "open":
+	if scope == "open" and not cint(include_closed):
 		conds.append("so.status NOT IN ('Closed', 'Completed', 'Cancelled')")
 	if days:
 		conds.append("so.transaction_date >= %(fr)s")
@@ -736,8 +752,9 @@ def get_bulk_orders(days=120, search=None, scope="open", **kwargs):
 		# Order-level production stage (the Item Plan on the order has the precise per-line picture).
 		if o.docstatus == 0:
 			stage, key = _("Draft — Awaiting Approval"), "draft"
-		elif o.status in ("Closed", "Completed"):
-			stage, key = _("Produced"), "done"
+		elif o.status in ("Closed", "Completed") and not (ordered and received >= ordered - 0.001):
+			# Closed by hand before every line was produced (auto-close only fires once fully produced).
+			stage, key = _("Closed"), "closed"
 		elif ordered and received >= ordered - 0.001:
 			stage, key = _("Produced"), "done"
 		elif on_order > 0.001:
@@ -748,8 +765,12 @@ def get_bulk_orders(days=120, search=None, scope="open", **kwargs):
 			stage, key = _("To Produce"), "todo"
 		o["stage"] = stage
 		o["stage_key"] = key
+		o["is_closed"] = 1 if o.status in ("Closed", "Completed") else 0
 		rows.append(o)
-	return {"rows": rows, "total": len(rows)}
+	in_scope = [o for o in rows if not (scope == "open" and o.is_closed)]
+	return {"rows": rows, "total": len(in_scope),
+	        "open_count": sum(1 for o in rows if not o.is_closed),
+	        "closed_count": sum(1 for o in rows if o.is_closed)}
 
 
 # --------------------------------------------------------------------------

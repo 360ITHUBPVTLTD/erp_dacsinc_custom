@@ -45,6 +45,8 @@ frappe.query_reports["Stock Balance Summary"] = {
 	],
 	"formatter": function(value, row, column, data) {
 		if (!value || value === "null") return "";
+		// total row (no row data): the summed quantity, rounded
+		if (!data) return typeof value === "number" ? format_number(value, null, 2) : value;
 
 		if (column.fieldname === "actual_qty") {
             let color = (parseFloat(value) <= 5) ? "red" : "green";

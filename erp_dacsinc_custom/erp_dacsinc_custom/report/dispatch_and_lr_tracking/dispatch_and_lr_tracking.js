@@ -59,13 +59,13 @@ frappe.query_reports["Dispatch and LR Tracking"] = {
             fieldname: "invoice_type",
             label: __("Invoice Type"),
             fieldtype: "Select",
-            options: "\nNormal\nPOS",
+            options: [{ value: "", label: __("Invoice Type: All") }, "Normal", "POS"],
         },
         {
             fieldname: "has_lr",
             label: __("LR Status"),
             fieldtype: "Select",
-            options: "\nYes\nNo",
+            options: [{ value: "", label: __("LR Status: All") }, "Yes", "No"],
         },
     ],
     onload: function (report) {

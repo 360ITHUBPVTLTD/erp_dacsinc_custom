@@ -114,13 +114,14 @@ def get_columns():
         {"label": "Category",           "fieldname": "order_category",   "fieldtype": "Data",     "width": 85},
         {"label": "Committed Delivery", "fieldname": "committed_date",   "fieldtype": "Date",     "width": 112},
         {"label": "Last Dispatch",      "fieldname": "actual_dispatch",  "fieldtype": "Date",     "width": 100},
-        {"label": "Days Late / Early",  "fieldname": "delay_days",       "fieldtype": "Data",     "width": 100},
+        {"label": "Days Late / Early",  "fieldname": "delay_days",       "fieldtype": "Data",     "width": 100,
+         "disable_total": 1},
         {"label": "On-Time",            "fieldname": "on_time",          "fieldtype": "Data",     "width": 95},
         {"label": "Fulfilment Stage",   "fieldname": "stage",            "fieldtype": "Data",     "width": 150},
         {"label": "Dispatch Status",    "fieldname": "dispatch_status",  "fieldtype": "Data",     "width": 125},
         {"label": "Billing Status",     "fieldname": "billing_status",   "fieldtype": "Data",     "width": 115},
-        {"label": "% Delivered",        "fieldname": "per_delivered",    "fieldtype": "Percent",  "width": 78},
-        {"label": "% Billed",           "fieldname": "per_billed",       "fieldtype": "Percent",  "width": 70},
+        {"label": "% Delivered",        "fieldname": "per_delivered",    "fieldtype": "Percent",  "width": 78, "disable_total": 1},
+        {"label": "% Billed",           "fieldname": "per_billed",       "fieldtype": "Percent",  "width": 70, "disable_total": 1},
         {"label": "Pending Qty",        "fieldname": "pending_qty",      "fieldtype": "Float",    "width": 82},
         {"label": "Qty Planned",        "fieldname": "qty_planned",      "fieldtype": "Float",    "width": 82},
         {"label": "Qty Delivered",      "fieldname": "qty_delivered",    "fieldtype": "Float",    "width": 88},
@@ -128,7 +129,7 @@ def get_columns():
         {"label": "Sales Person",       "fieldname": "sales_persons",    "fieldtype": "Data",     "width": 165},
         # Hidden pass-throughs for JS formatter
         {"label": "Customer ID",        "fieldname": "customer",         "fieldtype": "Data",     "hidden": 1},
-        {"label": "Is Bulk Order",      "fieldname": "is_bulk_order",    "fieldtype": "Int",      "hidden": 1},
+        {"label": "Is Bulk Order",      "fieldname": "is_bulk_order",    "fieldtype": "Int",      "hidden": 1, "disable_total": 1},
     ]
 
 
@@ -253,6 +254,8 @@ def get_data(filters):
                 r.stage = "Closed (Partial Dispatch)"
             else:
                 r.stage = "Closed (No Dispatch)"
+        elif r.status == "On Hold":
+            r.stage = "On Hold"
         elif r.status == "Completed" or (pd >= 100 and pb >= 100):
             r.stage = "Delivered & Billed"
         elif pd >= 100:
@@ -283,6 +286,9 @@ def get_data(filters):
         if r.status == "Closed" and not is_delivered:
             r.delay_days = None
             r.on_time = "Closed"
+        elif r.status == "On Hold" and not is_delivered:
+            r.delay_days = None
+            r.on_time = "On Hold"
         elif is_delivered:
             if committed and dispatch:
                 diff = date_diff(dispatch, committed)

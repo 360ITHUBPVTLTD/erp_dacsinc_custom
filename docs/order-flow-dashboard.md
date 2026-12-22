@@ -540,6 +540,25 @@ purpose Raw Material). Nothing to request → a plain "Nothing to request".
 must stay stable; `stage_label` is free text rendered as-is and safe to
 reword without touching any client-side logic.
 
+## ERPNext Close / Hold: Closed = Completed, On Hold = a label
+
+The standard **Close** and **Hold** on Sales Order / Purchase Order (Close on Purchase Receipt, Hold Invoice on
+Purchase Invoice) are used as they are — no extra counts or filters were built for them.
+
+- **Closed counts as Completed everywhere.** A Closed Sales Order gets the `completed` stage labelled **Closed**
+  (lock icon, no action, no secondary billing action, RM-ready / ready-to-ship indicators cleared), so every filter,
+  count and the Pending DN/SI "All" scope treat it as done; the "Open" scope SQL already leaves Closed out. PO table
+  filters Not / Partly received / billed leave a Closed PO out; the receipt filter "Completed" includes Closed.
+- **On Hold is shown, not acted on.** A held Sales Order gets stage `on_hold` (amber **On Hold**, no action, no
+  secondary action, indicators cleared) and is not counted as an open order or in any stage count; it stays in the
+  lists (ERPNext refuses to deliver / bill a held order anyway). `of_doc_status` paints "On Hold" amber on every
+  document table (PO, receipts, SCO…).
+- **Held Purchase Invoice** (`on_hold`): Finance › Supplier / Jobber Payables shows an amber **On Hold** (until the
+  release date) under its status and no **Pay** button; it still counts in what is owed.
+- **Reports:** Order Fulfilment shows stage / on-time **On Hold** (not Overdue, not in the on-time %), Closed as
+  before; PO & Vendor Performance shows **⏸ On Hold** instead of Overdue; Inward Register has a **Closed** status
+  and its **Completed** filter includes Closed receipts.
+
 ## Who can edit a draft Sales Order in each workflow state
 
 The Sales Order Workflow (`order_flow_api.setup_sales_order_workflow`) makes a draft read-only for everyone except
@@ -572,8 +591,12 @@ Approval, `WorkflowOverride.show_actions`) and on the **Order Flow page** (SO Ap
 `handle_final_approval`): `dacs_final_approve_dialog` in `public/js/workflow.js` (loaded on every desk page;
 `hooks.py` › `app_include_js` version bumped when it changes). It shows:
 
-- the order's lines — item, qty, **Price List Rate (editable)**, discount, Rate, Amount, **BOM → Subcontract PO** or
-  **Normal item** — with Net / Grand Total;
+- the order's lines — item, qty, **Price List Rate (editable**; a discount shows under it as "less N% discount"),
+  Rate, **Last bill**, Amount, **BOM → Subcontract PO** or **Normal item** — with Net / Grand Total. Above them
+  "**Rate vs last bill:** N ▼ below last · N ▲ above last …" with **Compare rates**; the Last bill column is the last
+  billed rate to this customer, its date, this line against it and **All dates** (the item's history) — both follow
+  the Price List Rates typed here, and both are left out for a user who can't read Sales Invoices
+  (docs/item-rate-history.md › "In the Sales Order approval dialogs");
 - the tick "I have checked which rows have a BOM (Subcontract PO) and which are normal items" (required);
 - the customer's details (`wf_customer_verify_fields`, the same fields as Verify Customer Details below) and the skip
   comment.
@@ -592,17 +615,22 @@ Settings › Sales Order Final Approval, only on a draft in Pending Merchandiser
 was not changed since the dialog opened (`modified`). A comment on the order records how many lines changed and who
 changed them.
 
+**Totals while typing.** The items table ends in a **Total · N** row (qty, amount). As a Price List Rate is typed, the
+line's Rate / Amount, the Amount total and the **Net Total / Grand Total** under the table change at once — first an
+estimate scaled from the line amounts, then ERPNext's own figures from `so_price_edit.preview_price_totals` (250 ms
+after the last key): the same calculation and GST slab as the save below, on the order in memory — nothing is saved.
+
 **GST slab** (docs/item-taxes.md: e.g. 5% below ₹2,501, 18% from it): as the form does when a price changes
 (erpnext `transaction.js`, the rate trigger → `get_item_tax_template`), the save first works the new net rate out
-without the save's template check (`so_price_edit._set_tax_templates`, a `calculate_taxes_and_totals` subclass whose
+without the save's template check (`so_price_edit._recalc_rates`, a `calculate_taxes_and_totals` subclass whose
 `validate_item_tax_template` does nothing), sets each changed line's template from that net rate with ERPNext's
-`get_item_tax_template`, then saves — so no "Item Tax template updated" alert, like a save on the form. Checked
+`get_item_tax_template` (`_set_tax_templates`), then saves — so no "Item Tax template updated" alert, like a save on the form. Checked
 In-State (CGST + SGST) and Out-State (IGST): ₹400 → ₹3,000 / ₹2,600 → 18%, taxes and totals identical to ERPNext's
 own save. With a **bill discount on Grand Total** near the slab ERPNext's save checks the slab before and after the
 discount and shows that alert itself — on the form too; the line still ends on the right template and GST.
 
-Unchanged: Bulk Final Approve (BOM check below, then approve), Reject, and the merchandiser approval (Verify
-Customer Details).
+Bulk Final Approve (BOM check below, then approve) and Reject are separate and show no rate comparison; the
+merchandiser approval (Verify Customer Details, below) has the "Rate vs last bill" line but no lines table.
 
 ## Final approval: BOM rows vs normal rows
 
@@ -631,6 +659,10 @@ call the same server methods and must be kept in sync when either changes. Final
 approval of one order uses the one-step Final Approve dialog instead (above).
 
 Backed by `verify_customer_details(sales_order)` in `order_flow_api.py`.
+
+- Under the notice, both copies show "**Rate vs last bill:** … **Compare rates**" (`dacs_rate_compare`, filled
+  after the dialog opens; nothing for a user who can't read Sales Invoices — Merchandiser Users and the Operations
+  Manager don't see it). docs/item-rate-history.md › "In the Sales Order approval dialogs".
 
 - **Billing/Shipping Address** are real `Address` Link fields (not flat
   Data fields), scoped to this Sales Order only — picking or creating an
@@ -2469,8 +2501,8 @@ The export is **what the table shows, in full** — not just the visible page:
   parallel server-side exporter, so the file can never drift from the eleven tabs' displays. Scraping
   routes through the one paint chokepoint (`paint_keeping_view`), which re-applies the client-only
   "Only Bulk" filter; server-side filters (days / scope / search / category / docstatus / the
-  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search is
-  re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
+  per-table selects / party) ride along in the re-fetch; the Bulk Production in-card search / Status /
+  stage / category filters are re-applied before the scrape. Rows hidden by a filter and the **Action** column are dropped, so the
   file matches the filtered view — but every matching *row* is included (the page size is blown open
   first), not just the visible page.
 - **Cells export in full, not truncated to the on-screen "+N more".** A collapsed link column keeps
@@ -2481,8 +2513,9 @@ The export is **what the table shows, in full** — not just the visible page:
   are a nested structure, not the row's own columns, and flattening them would garble the sheet.
 - The rows are POSTed to `order_flow_api.export_table_to_excel`, which **re-checks `can_export()`**
   (so a forged client that never saw the button still can't export), builds the `.xlsx` with
-  `make_xlsx`, and returns it base64 for a browser download. The table then snaps back to its normal
-  page.
+  `make_xlsx` — the letter head on top, the table's name as title, the header row bold, columns fitted
+  (`export_letter_head.xlsx_letter_head`, docs/export-letter-head.md) — and returns it base64 for a
+  browser download. The table then snaps back to its normal page.
 
 Values export as the displayed text (₹-formatted, "Sent X · Received Y", etc.), faithful to the
 display but with each cell's full list rather than its collapsed form. The button is injected

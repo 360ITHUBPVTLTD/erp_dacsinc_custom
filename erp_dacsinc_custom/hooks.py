@@ -31,10 +31,16 @@ app_license = "mit"
 extend_bootinfo = [
     "erp_dacsinc_custom.custom_customer.extend_bootinfo",
     "erp_dacsinc_custom.si_return_approval.extend_bootinfo",
+    # letter head for report / list Print and PDF (export_letter_head.py)
+    "erp_dacsinc_custom.export_letter_head.extend_bootinfo",
 ]
 
 app_include_js = [
-    "/assets/erp_dacsinc_custom/js/workflow.js?v=1.0.8",
+    # SO workflow buttons, Verify Customer Details / Final Approve dialogs (+ rate vs last bill, dacs_rate_compare)
+    "/assets/erp_dacsinc_custom/js/workflow.js?v=1.1.2",
+    # Previously Supplied Rate under the items of SO / SI / DN / PO, and the rate vs last bill line of the SO
+    # approval dialogs (item_rate_history.js — loaded here, not as doctype_js, so every page has one versioned copy)
+    "/assets/erp_dacsinc_custom/js/item_rate_history.js?v=1.1.3",
     # New-Address prompt: default the Address Title to the party NAME (address_quick_entry.js)
     "/assets/erp_dacsinc_custom/js/address_quick_entry.js?v=1.0.1",
     # ↻ refresh icon next to each fetched field (address text …) to re-pull it from its source (address_refresh.js)
@@ -64,12 +70,18 @@ app_include_js = [
     "/assets/erp_dacsinc_custom/js/gstr1_b2cs_export.js?v=1.0.5",
     # SO / SI / DN / PO / PI / PR / PE: remove the standard Print icon + menu item until the doc is
     # submitted (custom Print buttons are gated at source) — print_submitted_only.js
-    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.0.0"
+    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.0.0",
+    # report / list Print and PDF: "With Letter head" ticked with the export letter head (export_letter_head.py)
+    "/assets/erp_dacsinc_custom/js/export_letter_head.js?v=1.0.0",
 ]
 
 app_include_css = [
     "/assets/erp_dacsinc_custom/style.css?v=1.0.6",
-    "/assets/erp_dacsinc_custom/css/order_flow.css?v=1.0.12"
+    "/assets/erp_dacsinc_custom/css/order_flow.css?v=1.0.12",
+    # so-* design system (Sales Order "Item Stock & Action Plan", incl. the bulk / make-to-stock view): loaded
+    # globally so the form and the Order Flow dashboard render the same so-* markup; sales_order.js no longer
+    # injects these styles itself (inject_so_styles is a no-op) — bump ?v= on every edit
+    "/assets/erp_dacsinc_custom/css/so_design_system.css?v=1.0.3"
 ]
 
 # include js, css files in header of web template
@@ -104,16 +116,16 @@ doctype_js = {
 	# a typed Price List Rate is kept on Qty / UOM / Customer change; a new Price List re-prices all lines
 	# (keep_price_list_rate.js, also on Quotation and Sales Invoice)
 	# bulk_flag_form.js: "BULK PRODUCTION" flag on documents that belong to a bulk / make-to-stock order (bulk_order.py)
-	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Sales Order": ["public/js/sales_order.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/bulk_flag_form.js"],
 	"Item": "public/js/item.js",
-	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Purchase Order": ["public/js/so_qty_cap.js", "public/js/purchase_order.js", "public/js/bulk_flag_form.js"],
 	"Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/bulk_flag_form.js"],
 	"Material Request": ["public/js/so_qty_cap.js", "public/js/material_request.js", "public/js/pos_stock.js", "public/js/bulk_flag_form.js"],
 	# "Material Transfer Challan" quick-print button (Material Transfer DAC format) — stock_entry_print.js
 	"Stock Entry": ["public/js/pos_stock.js", "public/js/stock_entry_type_filter.js", "public/js/stock_entry_embroidery.js", "public/js/stock_entry_print.js"],
 	"BOM": "public/js/bom.js",
-	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
-	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/item_rate_history.js", "public/js/bulk_flag_form.js"],
+	"Sales Invoice": ["public/js/sales_invoice.js", "public/js/merchant_export.js", "public/js/keep_price_list_rate.js", "public/js/bulk_flag_form.js"],
+	"Delivery Note": ["public/js/delivery_note.js", "public/js/merchant_export.js", "public/js/bulk_flag_form.js"],
 	# the "Merchant Export - GST 0.1%" tick (merchant_export.py)
 	"Quotation": ["public/js/merchant_export.js", "public/js/keep_price_list_rate.js"],
 	# Purchase Return: Debit Note status + "Make Debit Note" (return_goods.py)
@@ -125,6 +137,8 @@ doctype_js = {
 	"Supplier": ["public/js/party_summary.js", "public/js/party_overview.js"],
 	# "Outstanding" → Group Outstanding page (party_group.py)
 	"Customer Group": "public/js/party_group_form.js",
+	# "Purchase Detail" › View / Export Excel: the purchases behind the form's 3.1(d), 4 and 5 (gstr3b_purchase.py)
+	"GSTR 3B Report": "public/js/gstr3b_purchase_button.js",
 	"Supplier Group": "public/js/party_group_form.js",
 	# job work is received from the Sub PO ("Receive Finished Goods"), not from the SCO
 	"Subcontracting Order": ["public/js/subcontracting_order.js", "public/js/bulk_flag_form.js"]
@@ -528,6 +542,8 @@ doc_events = {
             "erp_dacsinc_custom.merchant_export.guard_merchant_export",
             # a bulk / make-to-stock order is produced into stock, never delivered (bulk_order.py)
             "erp_dacsinc_custom.bulk_order.guard_no_sales_docs_for_bulk",
+            # no line at rate 0 (same rule as Quotation / SO / SI / PO / PI)
+            "erp_dacsinc_custom.custom_script.validate_non_zero_rate",
         ],
         "before_submit": [
             "erp_dacsinc_custom.custom_script.guard_so_fulfillment_route_lock",
@@ -562,6 +578,8 @@ doc_events = {
             "erp_dacsinc_custom.job_work.clear_service_line_warehouse",
             # a Purchase Return only from the Debit Note (return_goods.py)
             "erp_dacsinc_custom.return_goods.guard_purchase_return_from_note",
+            # every stock item only from a Purchase Order — no GRN without PO (grn_po_guard.py)
+            "erp_dacsinc_custom.grn_po_guard.guard_grn_without_po",
         ],
         # a return sends stock back out; cancelling takes the received stock away (stock_hold.py)
         "before_submit": "erp_dacsinc_custom.stock_hold.guard_return",
@@ -941,6 +959,13 @@ scheduler_events = {
         "0 20 * * *": [
             "erp_dacsinc_custom.notifications.send_daily_crm_report"
         ],
+        # Daily Embroidery Pending Email, 6:00 PM: pending as of now + today's activity
+        # (Admin Settings; docs/embroidery-pending-report.md)
+        "0 18 * * *": [
+            "erp_dacsinc_custom.embroidery_report.send_daily",
+            # Daily Jobber Report Email, 6:00 PM (Admin Settings; docs/jobber-report.md)
+            "erp_dacsinc_custom.jobber_report.send_daily"
+        ],
         "45 19 * * 5": [
             "erp_dacsinc_custom.notifications.send_weekly_crm_report"
         ],
@@ -1027,6 +1052,9 @@ override_whitelisted_methods = {
     "frappe.core.page.permission_manager.permission_manager.update": "erp_dacsinc_custom.access_reverse.rpm_update",
     "frappe.core.page.permission_manager.permission_manager.remove": "erp_dacsinc_custom.access_reverse.rpm_remove",
     "frappe.core.page.permission_manager.permission_manager.reset": "erp_dacsinc_custom.access_reverse.rpm_reset",
+    # Excel from any report / list / Report Builder carries the letter head (export_letter_head.py)
+    "frappe.desk.query_report.export_query": "erp_dacsinc_custom.export_letter_head.query_report_export_query",
+    "frappe.desk.reportview.export_query": "erp_dacsinc_custom.export_letter_head.reportview_export_query",
 }
 
 

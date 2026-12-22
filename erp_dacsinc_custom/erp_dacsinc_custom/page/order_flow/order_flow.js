@@ -12,6 +12,8 @@ frappe.pages['order-flow'].on_page_load = function (wrapper) {
     });
     const dashboard = new OrderFlow(page);
     wrapper.on_page_show = function () {
+        // A link like /app/order-flow?tab=uniform&search=EM/26-27/00097 (the daily embroidery email) opens that tab searched.
+        if (dashboard.allowed_tabs && dashboard.apply_link_args()) return;
         dashboard.refresh(true);
     };
 };
@@ -404,7 +406,7 @@ class OrderFlow {
                     const landing = (remembered && this.allowed_tabs.includes(remembered))
                         ? remembered
                         : this.allowed_tabs[0];
-                    this.switch_tab(landing);
+                    if (!this.apply_link_args()) this.switch_tab(landing);
                 });
         });
 
@@ -554,6 +556,7 @@ class OrderFlow {
         this.paint(data);
         this.restore_view_state(state);
         this.apply_all_bulk_filters();
+        this.apply_bpp_filter();
         // Export to Excel: put the (role-gated) button on every table, and — if a
         // full-rows export is in flight — scrape the now fully-painted, fully-filtered
         // table. This is the one chokepoint every tab's repaint flows through, so both
@@ -595,6 +598,41 @@ class OrderFlow {
 
     apply_all_bulk_filters() {
         Object.keys(this.only_bulk).forEach(k => this.only_bulk[k] && this.apply_bulk_filter(k));
+    }
+
+    // Bulk Production tab — the Status filter's starting value: Open, or All while the toolbar shows "All".
+    bpp_default_status() {
+        return this.scope === 'all' ? 'all' : 'open';
+    }
+
+    // Bulk Production tab — client-side search / Status (Open · Closed · All) / stage / category over the
+    // rendered rows. The values are kept in this.bpp_filter, so a refresh repaints with the same filter.
+    apply_bpp_filter() {
+        const $tools = this.$body.find('.of-bpp-tools');
+        if (!$tools.length) return;
+        const q = ($tools.find('.of-bpp-search').val() || '').toLowerCase().trim();
+        const status = $tools.find('.of-bpp-status').val() || 'all';
+        const stage = $tools.find('.of-bpp-stage').val() || '';
+        const cat = $tools.find('.of-bpp-category').val() || '';
+        this.bpp_filter = Object.assign(this.bpp_filter || {}, {
+            q: $tools.find('.of-bpp-search').val() || '', stage, cat,
+        });
+        let shown = 0, total = 0;
+        this.$body.find('.bpp-order-row').each(function () {
+            const $r = $(this);
+            total += 1;
+            const ok = (!q || ($r.attr('data-search') || '').indexOf(q) >= 0)
+                && (status === 'all' || ($r.attr('data-status') || 'open') === status)
+                && (!stage || ($r.attr('data-stage') || '') === stage)
+                && (!cat || ($r.attr('data-category') || '') === cat);
+            $r.toggle(ok);
+            if (!ok) {
+                $r.next('.bpp-detail').addClass('of-hidden');
+                $r.find('.bpp-caret').removeClass('fa-caret-down').addClass('fa-caret-right');
+            } else { shown += 1; }
+        });
+        $tools.find('.of-bpp-count').text((q || stage || cat || status !== 'all') ? __('{0} of {1}', [shown, total]) : '');
+        this.$body.find('.bpp-none-match').toggle(total > 0 && shown === 0);
     }
 
     capture_view_state() {
@@ -1871,7 +1909,7 @@ class OrderFlow {
                 callback: (r) => {
                     const items = ((r.message || {}).items || []).filter(x => x.action === 'subcontract').map(x => ({ item_code: x.item_code, qty: flt(x.remaining) }));
                     if (!items.length) { frappe.msgprint({ title: __('Nothing to subcontract yet'), message: __('No item on {0} is ready for a Subcontract PO — the raw material still has to arrive in stock first.', [so]), indicator: 'orange' }); return; }
-                    this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk', { sales_order: so, items: JSON.stringify(items) }, so);
+                    this.bpp_confirm_spo(so, items, () => this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_orders_bulk', { sales_order: so, items: JSON.stringify(items) }, so));
                 }
             });
         });
@@ -1935,36 +1973,22 @@ class OrderFlow {
                 });
             }
         });
-        // Bulk Production tab — client-side search + stage / category filters over the rendered rows.
-        const apply_bpp_filter = () => {
-            const $tools = this.$body.find('.of-bpp-tools');
-            if (!$tools.length) return;
-            const q = ($tools.find('.of-bpp-search').val() || '').toLowerCase().trim();
-            const stage = $tools.find('.of-bpp-stage').val() || '';
-            const cat = $tools.find('.of-bpp-category').val() || '';
-            let shown = 0, total = 0;
-            this.$body.find('.bpp-order-row').each(function () {
-                const $r = $(this);
-                total += 1;
-                const ok = (!q || ($r.attr('data-search') || '').indexOf(q) >= 0)
-                    && (!stage || ($r.attr('data-stage') || '') === stage)
-                    && (!cat || ($r.attr('data-category') || '') === cat);
-                $r.toggle(ok);
-                if (!ok) {
-                    $r.next('.bpp-detail').addClass('of-hidden');
-                    $r.find('.bpp-caret').removeClass('fa-caret-down').addClass('fa-caret-right');
-                } else { shown += 1; }
-            });
-            $tools.find('.of-bpp-count').text((q || stage || cat) ? __('{0} of {1}', [shown, total]) : '');
-        };
-        this.$body.on('input', '.of-bpp-search', apply_bpp_filter);
-        this.$body.on('change', '.of-bpp-stage, .of-bpp-category', apply_bpp_filter);
+        // Bulk Production tab — client-side search / Status / stage / category filters (apply_bpp_filter).
+        this.$body.on('input', '.of-bpp-search', () => this.apply_bpp_filter());
+        this.$body.on('change', '.of-bpp-stage, .of-bpp-category', () => this.apply_bpp_filter());
+        this.$body.on('change', '.of-bpp-status', (e) => {
+            // Chosen by hand → kept; until then it follows the toolbar's Open / All.
+            this.bpp_filter = Object.assign(this.bpp_filter || {}, { status: e.target.value });
+            this.apply_bpp_filter();
+        });
         this.$body.on('click', '.of-bpp-clear', (e) => {
             e.preventDefault();
             const $tools = this.$body.find('.of-bpp-tools');
             $tools.find('.of-bpp-search').val('');
             $tools.find('.of-bpp-stage, .of-bpp-category').val('');
-            apply_bpp_filter();
+            if (this.bpp_filter) delete this.bpp_filter.status;
+            $tools.find('.of-bpp-status').val(this.bpp_default_status());
+            this.apply_bpp_filter();
         });
         // Expand a BOM item to see its raw-material breakdown (needed / in stock / short) — lazy-loaded.
         this.$body.on('click', '.bpp-item-expandable', (e) => {
@@ -1991,8 +2015,15 @@ class OrderFlow {
                 this.bpp_build_and_open('erpnext.selling.doctype.sales_order.sales_order.make_purchase_order',
                     { source_name: so, selected_items: JSON.stringify([{ item_code: item }]) }, item);
             else if (act === 'subcontract')
-                this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_order',
-                    { sales_order: so, item_code: item }, item);
+                frappe.call({
+                    method: 'erp_dacsinc_custom.bulk_order.get_bulk_order_plan', args: { sales_order: so },
+                    callback: (r) => {
+                        const it = ((r.message || {}).items || []).find(x => x.item_code === item && x.action === 'subcontract');
+                        const items = [{ item_code: item, item_name: it && it.item_name, qty: it ? flt(it.remaining) : 0 }];
+                        this.bpp_confirm_spo(so, items, () => this.bpp_build_and_open('erp_dacsinc_custom.custom_script.make_subcontract_purchase_order',
+                            { sales_order: so, item_code: item }, item));
+                    }
+                });
             else if (act === 'request_rm') this.open_bulk_rm_request_dialog(so, item);
             else if (act === 'transfer') this.open_bulk_transfer_dialog(so, item);
             else if (act === 'mr') {
@@ -3203,6 +3234,36 @@ class OrderFlow {
         this.$body.find('#of-merchandiser').toggle(show);
     }
 
+    // ?tab=<tab key>&search=<text>[&sub=<sub-tab>] in the URL (the daily embroidery email, the Embroidery Tracker page):
+    // open that tab with its search box filled, status filter cleared, All orders and the date window at Everything,
+    // so the job shows however old or finished it is. Returns true when it handled the URL.
+    apply_link_args() {
+        const q = frappe.utils.get_query_params() || {};
+        const tab = String(q.tab || '');
+        if (!tab || !this.can_see(tab)) return false;
+        if (q.search) {
+            this.searches[tab] = String(q.search).trim();
+            this.days = '3650';
+            this.scope = 'all';   // a job finished today (all received) must still show
+            if (tab === 'uniform') this.uniform_status_filter = '';
+            this.apply_view_prefs_to_controls();
+        }
+        // &sub=<sub-tab key> (e.g. Job Work › fp / pn, from the Embroidery Tracker page): the sub-tab buttons are drawn
+        // with the data, so set the tab's sub-tab before it loads rather than clicking a button that isn't there yet.
+        const sub = String(q.sub || '');
+        const sub_field = { tracker: 'tracker_subtab', purchase: 'pur_subtab', jobwork: 'job_subtab', accounts: 'acc_subtab', approval: 'approval_subtab' }[tab];
+        if (sub && sub_field) this[sub_field] = sub;
+        if (tab === this.active) {
+            this.search = this.searches[tab] || '';
+            this.$body.find('#of-search').val(this.search);
+            this.reset_all_pagination();
+            this.refresh(true);
+        } else {
+            this.switch_tab(tab);
+        }
+        return true;
+    }
+
     switch_tab(tab) {
         if (!tab || tab === this.active) return;
         // A backstop for every caller, not just the click delegate in bind()
@@ -4411,7 +4472,9 @@ class OrderFlow {
             // material is ready shows nothing here (its Create Subcontract PO button sits below);
             // anything else names its stage, so a waiting order never reads as done.
             const no_action_html = st.stage_key === 'completed'
-                ? `<span class="of-micro" style="color:var(--of-green);font-weight:600;"><i class="fa fa-check-circle"></i> Completed</span>`
+                ? `<span class="of-micro" style="color:var(--of-green);font-weight:600;"><i class="fa fa-${st.closed ? 'lock' : 'check-circle'}"></i> ${st.closed ? 'Closed' : 'Completed'}</span>`
+                : st.stage_key === 'on_hold'
+                ? `<span class="of-micro" style="color:var(--of-amber);font-weight:600;"><i class="fa fa-pause-circle"></i> On Hold</span>`
                 : (st.rm_ready_stage || o.rm_ready_for_sco)
                     ? ''
                     : `<span class="of-micro text-muted">${of_esc(st.stage_label || '')}</span>`;
@@ -5630,7 +5693,7 @@ class OrderFlow {
             const map = {
                 done: ['of-pill--done', 'check-circle'], ready: ['of-pill--ready', 'check'],
                 wait: ['of-pill--wait', 'cog'], blocked: ['of-pill--blocked', 'flask'],
-                todo: ['', 'clock-o'], draft: ['', 'clock-o']
+                todo: ['', 'clock-o'], draft: ['', 'clock-o'], closed: ['', 'lock']
             }[o.stage_key] || ['', 'circle'];
             const gray = map[0] ? '' : ' style="background:#6c757d;color:#fff;"';
             return `<span class="of-pill ${map[0]}"${gray}><i class="fa fa-${map[1]}"></i> ${of_esc(o.stage || '')}</span>`;
@@ -5664,7 +5727,9 @@ class OrderFlow {
                 // first — Request RM → Subcontract PO → Purchase Order — then the Transfer Produced button.
                 // Labels and order mirror the Sales Order form's Item Stock & Action Plan (so_buy_btn):
                 // Request Raw Material (blocked) → Subcontract PO (ready) → Purchase Order (plain FG).
-                if (has('request_rm'))
+                // A Closed order raises nothing new; only its produced stock can still be transferred.
+                if (o.is_closed) { /* no production actions */ }
+                else if (has('request_rm'))
                     b.push(`<button class="of-btn of-btn--warning bpp-rm-all" data-so="${of_esc(o.name)}"><i class="fa fa-flask"></i> ${__('Request Raw Material')}</button>`);
                 else if (has('subcontract'))
                     b.push(`<button class="of-btn of-btn--primary bpp-spo-all" data-so="${of_esc(o.name)}"><i class="fa fa-cogs"></i> ${__('Subcontract PO')}</button>`);
@@ -5678,6 +5743,8 @@ class OrderFlow {
                 // say so (matches the form's "RM requested — waiting for stock"). Otherwise open the row.
                 if (o.docstatus === 1 && o.stage_key === 'done' && tx_qty <= 0.001)
                     b.push(`<span class="of-pill of-pill--done"><i class="fa fa-check-circle"></i> ${__('Completed')}</span>`);
+                else if (o.is_closed)
+                    b.push(`<span class="of-micro text-muted"><i class="fa fa-lock"></i> ${__('Closed — nothing to do')}</span>`);
                 else if (o.docstatus === 1 && has('track'))
                     b.push(`<span class="of-micro text-muted"><i class="fa fa-clock-o"></i> ${__('In production — waiting for stock')}</span>`);
                 else
@@ -5706,10 +5773,13 @@ class OrderFlow {
             const items_txt = (o.items || []).map(i => `${of_esc(i.item_name || i.item_code)} (${of_round2(i.qty)})`).join(', ');
             // Lower-cased haystack for the client-side search (order, customer, items, category, stage, warehouse).
             const hay = `${o.name} ${o.customer_name || ''} ${o.customer || ''} ${(o.items || []).map(i => (i.item_name || '') + ' ' + (i.item_code || '')).join(' ')} ${o.custom_order_category || ''} ${o.stage || ''} ${o.set_warehouse || ''}`.toLowerCase();
-            return `<tr class="bpp-order-row" data-order="${of_esc(o.name)}" data-search="${of_esc(hay)}" data-stage="${of_esc(o.stage_key || '')}" data-category="${of_esc(o.custom_order_category || '')}" style="cursor:pointer;">
+            const closed_badge = o.is_closed
+                ? ` <span class="of-pill" style="background:#6c757d;color:#fff;font-size:10px;padding:1px 7px;margin-left:4px;"><i class="fa fa-lock"></i> ${__(o.status === 'Completed' ? 'Completed' : 'Closed')}</span>`
+                : '';
+            return `<tr class="bpp-order-row" data-order="${of_esc(o.name)}" data-search="${of_esc(hay)}" data-status="${o.is_closed ? 'closed' : 'open'}" data-stage="${of_esc(o.stage_key || '')}" data-category="${of_esc(o.custom_order_category || '')}" style="cursor:pointer;">
                 <td style="text-align:left;">
                     <i class="fa fa-caret-right bpp-caret" style="margin-right:6px;color:var(--text-light);"></i>
-                    <a href="/app/sales-order/${encodeURIComponent(o.name)}" target="_blank" style="font-weight:700;">${of_esc(o.name)}</a>
+                    <a href="/app/sales-order/${encodeURIComponent(o.name)}" target="_blank" style="font-weight:700;">${of_esc(o.name)}</a>${closed_badge}
                     <div class="of-micro" style="margin-left:14px;">${of_esc(o.customer_name || o.customer || '')}</div>
                     <div class="of-micro text-muted" style="margin-left:14px;">${of_date(o.transaction_date)} &middot; ${of_esc(o.custom_order_category || '')} &middot; ${of_esc(o.set_warehouse || '')}${o.custom_bulk_produce_mode === 'Only Shortfall' ? ' &middot; ' + __('Only Shortfall') : ''}</div>
                     <div class="of-micro text-muted" style="margin-left:14px;">${o.item_count || 0} ${__('item(s)')}${items_txt ? ' · ' + of_esc(items_txt) : ''}</div>
@@ -5723,24 +5793,34 @@ class OrderFlow {
             </tr>${item_detail(o)}`;
         }).join('');
         const categories = [...new Set(rows.map(o => o.custom_order_category).filter(Boolean))].sort();
+        // Filter values survive a refresh (apply_bpp_filter keeps them); Status follows the toolbar until chosen.
+        const f = this.bpp_filter || {};
+        const status = f.status || this.bpp_default_status();
+        const n_closed = rows.filter(o => o.is_closed).length, n_open = rows.length - n_closed;
+        const sel = (v, cur) => (v === (cur || '') ? ' selected' : '');
         return of_card(__('Bulk Production Orders'), 'industry', `
             <div style="margin-bottom:8px;"><span class="text-muted" style="font-size:12px;">${__('Make-to-stock production — a Sales Order produced into stock (no delivery or invoice). Use the + Create menu (top right) to add one. Click a row to see its items and raise production.')}</span></div>
             <div class="of-bpp-tools" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span class="of-tf-field" style="display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:3px 8px;">
                     <i class="fa fa-search text-muted"></i>
-                    <input type="search" class="of-bpp-search" autocomplete="off" placeholder="${__('Search order, customer, item…')}" style="border:none;outline:none;background:transparent;font-size:12px;min-width:200px;">
+                    <input type="search" class="of-bpp-search" autocomplete="off" value="${of_esc(f.q || '')}" placeholder="${__('Search order, customer, item…')}" style="border:none;outline:none;background:transparent;font-size:12px;min-width:200px;">
                 </span>
+                <select class="of-bpp-status" title="${__('Open, Closed or all bulk orders')}" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
+                    <option value="open"${sel('open', status)}>${__('Open')} (${n_open})</option>
+                    <option value="closed"${sel('closed', status)}>${__('Closed')} (${n_closed})</option>
+                    <option value="all"${sel('all', status)}>${__('All statuses')} (${rows.length})</option>
+                </select>
                 <select class="of-bpp-stage" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
                     <option value="">${__('All stages')}</option>
-                    <option value="done">${__('Produced')}</option>
-                    <option value="ready">${__('Ready')}</option>
-                    <option value="wait">${__('In Production')}</option>
-                    <option value="blocked">${__('RM Needed')}</option>
-                    <option value="todo">${__('To Produce')}</option>
+                    <option value="done"${sel('done', f.stage)}>${__('Produced')}</option>
+                    <option value="ready"${sel('ready', f.stage)}>${__('Ready')}</option>
+                    <option value="wait"${sel('wait', f.stage)}>${__('In Production')}</option>
+                    <option value="blocked"${sel('blocked', f.stage)}>${__('RM Needed')}</option>
+                    <option value="todo"${sel('todo', f.stage)}>${__('To Produce')}</option>
                 </select>
                 ${categories.length ? `<select class="of-bpp-category" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
                     <option value="">${__('All categories')}</option>
-                    ${categories.map(c => `<option value="${of_esc(c)}">${of_esc(c)}</option>`).join('')}
+                    ${categories.map(c => `<option value="${of_esc(c)}"${sel(c, f.cat)}>${of_esc(c)}</option>`).join('')}
                 </select>` : ''}
                 <a href="#" class="of-bpp-clear text-muted" style="font-size:12px;"><i class="fa fa-times"></i> ${__('Clear')}</a>
                 <span class="of-bpp-count of-micro text-muted" style="margin-left:auto;"></span>
@@ -5755,7 +5835,9 @@ class OrderFlow {
                     <th style="text-align:left;">${__('Action Required')}</th>
                     <th style="text-align:left;">${__('Last Activity')}</th>
                 </tr></thead>
-                <tbody>${body || `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Click New Bulk Production Order to start.')}</td></tr>`}</tbody>
+                <tbody>${body
+                    ? `${body}<tr class="bpp-none-match" style="display:none;"><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders match this filter — try Status: All statuses.')}</td></tr>`
+                    : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Click New Bulk Production Order to start.')}</td></tr>`}</tbody>
             </table>
             </div>
         `);
@@ -5834,6 +5916,28 @@ class OrderFlow {
 
     // Build a production document (Purchase Order / Subcontract PO) for one item and open the draft. The
     // server method throws a clear message (e.g. raw material not in stock) which frappe.call surfaces.
+    // Ask before raising a Subcontract PO from the Bulk Production tab (the Sales Order form asks too):
+    // which order, which items and how many — the draft opens only on "Create Subcontract PO".
+    bpp_confirm_spo(so, items, go) {
+        const rows = items.map(x => `<tr><td>${of_esc(x.item_code)}${x.item_name && x.item_name !== x.item_code ? `<div class="of-micro text-muted">${of_esc(x.item_name)}</div>` : ''}</td>
+            <td style="text-align:right;font-weight:600;">${x.qty ? of_round2(x.qty) : '—'}</td></tr>`).join('');
+        const d = new frappe.ui.Dialog({
+            title: __('Create Subcontract PO?'),
+            fields: [{ fieldtype: 'HTML', fieldname: 'info' }],
+            primary_action_label: __('Create Subcontract PO'),
+            primary_action: () => { d.hide(); go(); },
+        });
+        d.set_secondary_action_label(__('Cancel'));
+        d.set_secondary_action(() => d.hide());
+        d.fields_dict.info.$wrapper.html(`
+            <p>${__('Sales Order')}: <b>${of_esc(so)}</b></p>
+            <table class="table table-bordered" style="margin-bottom:8px;">
+                <thead><tr><th>${__('Item')}</th><th style="text-align:right;">${__('Qty')}</th></tr></thead>
+                <tbody>${rows}</tbody></table>
+            <p class="text-muted" style="margin:0;">${__('A draft Subcontract PO opens next — pick the jobber and check the rate, then save.')}</p>`);
+        d.show();
+    }
+
     bpp_build_and_open(method, args, item) {
         frappe.call({
             method, args, freeze: true, freeze_message: __('Building the document…'),
@@ -6551,7 +6655,7 @@ class OrderFlow {
                 <td style="color:${out > 0 ? 'var(--of-red)' : 'var(--text-muted)'};font-weight:700;">${of_money(out, p.currency)}</td>
                 <td>${status_pill}${of_return_chips(p.returns, 'Purchase Invoice')}</td>
                 <td><div class="of-po-actions">
-                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
+                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 && !cint(p.on_hold) ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
                         <i class="fa fa-inr"></i> ${__('Pay')}</button>` : ''}
 <button class="of-btn of-print-copies-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}" data-is-return="${flt_of(p.is_return) ? 1 : 0}" data-docstatus="${p.docstatus}" title="${__('Print — choose Original / Duplicate / Triplicate / Quadruplicate')}"><i class="fa fa-print"></i></button>
                     <a class="of-btn" href="/app/purchase-invoice/${encodeURIComponent(p.name)}" target="_blank">
@@ -6583,7 +6687,7 @@ class OrderFlow {
                 <td style="color:${out > 0 ? 'var(--of-red)' : 'var(--text-muted)'};font-weight:700;">${of_money(out, p.currency)}</td>
                 <td>${status_pill}${of_return_chips(p.returns, 'Purchase Invoice')}</td>
                 <td><div class="of-po-actions">
-                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
+                    ${out > 0 && data.can_pay && flt_of(p.docstatus) === 1 && !cint(p.on_hold) ? `<button class="of-btn of-btn--primary of-pay-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}">
                         <i class="fa fa-inr"></i> ${__('Pay')}</button>` : ''}
 <button class="of-btn of-print-copies-btn" data-doctype="Purchase Invoice" data-name="${of_esc(p.name)}" data-is-return="${flt_of(p.is_return) ? 1 : 0}" data-docstatus="${p.docstatus}" title="${__('Print — choose Original / Duplicate / Triplicate / Quadruplicate')}"><i class="fa fa-print"></i></button>
                     <a class="of-btn" href="/app/purchase-invoice/${encodeURIComponent(p.name)}" target="_blank">
@@ -7089,6 +7193,8 @@ class OrderFlow {
                     </div>
                 `
             },
+            // Rate vs last bill + "Compare rates" (workflow.js dacs_rate_compare, filled after the dialog opens)
+            { fieldtype: 'HTML', fieldname: 'rate_cmp' },
             {
                 fieldtype: 'Section Break',
                 label: __('Customer Profile')
@@ -7302,6 +7408,7 @@ class OrderFlow {
 
         of_enable_new_address_customer_prefill(dialog, res.customer);
         dialog.show();
+        dacs_rate_compare(dialog.fields_dict.rate_cmp.$wrapper, so);
     }
 
     uniform_html(data) {
@@ -8559,7 +8666,8 @@ function of_doc_status(status) {
     if (!status) return '<span class="of-val--zero">—</span>';
     const s = String(status).toLowerCase();
     let kind = 'draft';
-    if (/(completed|closed|paid|received|delivered)/.test(s)) kind = 'ready';
+    if (/on hold/.test(s)) kind = 'warn';
+    else if (/(completed|closed|paid|received|delivered)/.test(s)) kind = 'ready';
     else if (/(overdue|cancelled|return|stopped)/.test(s))    kind = 'blocked';
     else if (/(to deliver|to receive|to bill|partly|pending)/.test(s)) kind = 'wait';
     else if (/(submitted|open|in progress|ordered|transferred)/.test(s)) kind = 'dn';
@@ -8989,7 +9097,11 @@ const OF_INVOICE_STATUS_PILL = {
 };
 function of_invoice_status_html(d) {
     const st = d.status || (flt_of(d.outstanding_amount) <= 0 ? 'Paid' : 'Unpaid');
-    const pill = `<span class="of-pill of-pill--${OF_INVOICE_STATUS_PILL[st] || 'wait'}">${of_esc(__(st))}</span>`;
+    let pill = `<span class="of-pill of-pill--${OF_INVOICE_STATUS_PILL[st] || 'wait'}">${of_esc(__(st))}</span>`;
+    // Purchase Invoice › Hold Invoice: payment blocked until the release date (no Pay button on the row)
+    if (cint(d.on_hold) && d.docstatus == 1 && flt_of(d.outstanding_amount) > 0) {
+        pill += `<div style="margin-top:4px;"><span class="of-pill of-pill--warn"><i class="fa fa-pause-circle"></i> ${__('On Hold')}</span>${d.release_date ? `<div class="of-micro text-muted">${__('until')} ${of_date(d.release_date)}</div>` : ''}</div>`;
+    }
     const g = d.goods_status;
     if (!g) return pill;
     const tone = /^(Delivered|Received)$/.test(g) ? 'var(--of-green)' : (/^Partly/.test(g) ? 'var(--of-orange)' : 'var(--text-muted)');

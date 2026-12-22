@@ -125,7 +125,7 @@ class JobberTracker {
 			df: {
 				fieldtype: 'DateRange',
 				fieldname: 'date_range',
-				placeholder: __('SCO PO Date Range (From - To)'),
+				placeholder: __('SCO PO date: from – to'),
 				change: () => {
 					const val = this.daterange_ctrl.get_value();
 					const fd = Array.isArray(val) && val[0] ? val[0] : '';
@@ -191,7 +191,7 @@ class JobberTracker {
 		return `<div class="jt-group-title">${JT_E(jobber)} — ${__('{0} SCO POs, {1} pcs pending', [rows.length, JT_N(JT_SUM(rows, 'pending'))])}
 				<span class="jt-muted">(${__('oldest {0} days', [Math.max(...rows.map((r) => r.days))])}${flags ? ' · ' + __('raw material') + ': ' + flags : ''})</span></div>
 			<div class="jt-table-wrap"><table class="jt-table">
-				<thead><tr><th></th><th>${__('SCO PO / Jobber / Sales Order · Customer')}</th><th>${__('Item')}</th>
+				<thead><tr><th></th><th>${__('SCO PO')}</th><th>${__('Item')}</th>
 					<th class="r">${__('Ordered')}</th><th class="r">${__('Received')}</th><th class="r">${__('Pending')}</th>
 					<th>${__('Next step')}</th><th>${__('Raw material sent')}</th><th>${__('Since')}</th><th>${__('Action')}</th></tr></thead>
 				<tbody>${rows.map((r) => this.row_html(r)).join('')}</tbody></table></div>`;
@@ -257,7 +257,7 @@ class JobberTracker {
 			<td class="nw" style="color:${s.color}"><b>${r.stage === 'done' ? '✓' : '→'} ${JT_E(s.title)}</b></td>
 			<td>${this.rm_html(r, false)}</td>
 			<td class="nw ${r.late ? 'jt-red' : ''}">${r.stage === 'done' ? frappe.datetime.str_to_user(r.date) : r.days + ' ' + __('days')}</td>
-			<td class="nw"><a class="btn btn-xs btn-default jt-act" href="${r.url}" target="_blank">${__('Open SCO PO')}</a></td>
+			<td class="nw"><a class="btn btn-xs btn-default jt-act" href="${r.url}" target="_blank" title="${__('Open the SCO PO')}">${__('Open')}</a></td>
 		</tr>${open ? this.detail_html(r) : ''}`;
 	}
 
@@ -321,7 +321,6 @@ class JobberTracker {
 			this.render_body();
 		});
 		this.$root.on('click', '.jt-scope-btn', (e) => { this.scope.scope = $(e.currentTarget).data('scope'); this.view = 'open'; this.load(); });
-		this.$root.on('change', '.jt-date', (e) => { this.scope[$(e.currentTarget).data('d')] = e.target.value; this.view = 'open'; this.load(); });
 		this.$root.on('click', '.jt-date-clear', () => { this.scope.from_date = ''; this.scope.to_date = ''; this.load(); });
 		this.$root.on('click', '.jt-rmj-toggle', () => { this.show_rmj = !this.show_rmj; this.render(); });
 		this.$root.on('click', '.jt-rmj', (e) => {
@@ -371,6 +370,7 @@ class JobberTracker {
 			.jt-table-wrap { overflow:auto; max-height:70vh; border:1px solid var(--border-color); border-radius:10px; box-shadow:0 1px 3px rgba(0,0,0,.04); }
 			.jt-table { width:100%; border-collapse:separate; border-spacing:0; font-size:12.5px; background:var(--card-bg); }
 			.jt-table thead th { position:sticky; top:0; z-index:2; background:var(--subtle-fg); color:var(--text-muted); font-weight:700; padding:9px 10px; text-align:left; white-space:nowrap; border-bottom:2px solid var(--border-color); }
+			.jt-table .jt-lines thead th { position:static; }
 			.jt-table td { padding:8px 10px; border-bottom:1px solid var(--border-color); vertical-align:top; }
 			.jt-table .r { text-align:right; } .jt-table .nw, .jt-table td .nw { white-space:nowrap; }
 			.jt-row { cursor:pointer; } .jt-row:hover td { background:var(--subtle-accent); }
@@ -384,7 +384,9 @@ class JobberTracker {
 			.jt-detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:4px 24px; margin:4px 0 6px; line-height:1.7; }
 			.jt-lines { max-width:900px; border:1px solid var(--border-color); }
 			.jt-scope { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:12px 0 4px; padding:10px 12px; background:var(--card-bg); border:1px solid var(--border-color); border-radius:10px; }
-			.jt-daterange-wrap { min-width:240px; }
+			.jt-daterange-wrap { width:250px; }
+			.jt-daterange-wrap .frappe-control, .jt-daterange-wrap .form-group { margin:0; }
+			.jt-daterange-wrap .clearfix, .jt-daterange-wrap .help-box { display:none; }
 			.jt-seg { display:inline-flex; gap:4px; }
 			.jt-rmj-head { margin:8px 0 0; } .jt-rmj-toggle { font-weight:700; cursor:pointer; margin-right:8px; }
 			.jt-rmj { cursor:pointer; text-decoration:underline; }

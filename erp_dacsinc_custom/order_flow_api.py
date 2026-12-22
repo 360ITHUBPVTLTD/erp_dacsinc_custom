@@ -448,16 +448,16 @@ _LPR_TO_BILL = ("EXISTS (SELECT 1 FROM `tabPurchase Receipt` lpr WHERE lpr.subco
                 "AND lpr.docstatus = 1 AND lpr.status = 'To Bill')")
 _STATUS_SQL = {
     "po": {
-        "not_received": "po.docstatus = 1 AND IFNULL(po.per_received, 0) <= 0",
-        "partly_received": "po.per_received > 0 AND po.per_received < 100",
+        "not_received": "po.docstatus = 1 AND IFNULL(po.per_received, 0) <= 0 AND po.status != 'Closed'",
+        "partly_received": "po.per_received > 0 AND po.per_received < 100 AND po.status != 'Closed'",
         "fully_received": "po.per_received >= 100",
-        "not_billed": "po.docstatus = 1 AND IFNULL(po.per_billed, 0) <= 0",
-        "partly_billed": "po.per_billed > 0 AND po.per_billed < 100",
+        "not_billed": "po.docstatus = 1 AND IFNULL(po.per_billed, 0) <= 0 AND po.status != 'Closed'",
+        "partly_billed": "po.per_billed > 0 AND po.per_billed < 100 AND po.status != 'Closed'",
         "fully_billed": "po.per_billed >= 100",
         "overdue": ("po.docstatus = 1 AND IFNULL(po.per_received, 0) < 100 AND po.schedule_date < CURDATE() "
                     "AND po.status NOT IN ('Closed', 'Completed')"),
     },
-    "pr": {"to_bill": "pr.status = 'To Bill'", "completed": "pr.status = 'Completed'",
+    "pr": {"to_bill": "pr.status = 'To Bill'", "completed": "pr.status IN ('Completed', 'Closed')",
            "returns": "IFNULL(pr.is_return, 0) = 1"},
     "scr": {"to_bill": _LPR_TO_BILL, "completed": f"scr.docstatus = 1 AND NOT {_LPR_TO_BILL}",
             "returns": "IFNULL(scr.is_return, 0) = 1"},
@@ -1552,7 +1552,7 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         # qty that a Sales Return pulled out of delivered_qty — those goods WERE shipped and then came
         # back, so there is nothing left to make / ship / source. Clear the RM-ready action AND the
         # ready-to-ship / shortfall indicators, so Action Required shows only "Completed".
-        if o["stage"].get("stage_key") == "completed":
+        if o["stage"].get("stage_key") in ("completed", "on_hold"):
             o["rm_ready_for_sco"] = False
             o["rm_ready_fg_qty"] = 0.0
             o["rm_ready_items"] = []
@@ -1699,8 +1699,9 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
     # Bulk / make-to-stock orders — their own Sales-Tracker sub-tab (full production tracking), keyed on the
     # customer's Bulk Production flag (mirrored to the order as custom_is_bulk_order). These orders are kept
     # out of every OTHER list/count here (_NOT_BULK_SO); this sub-tab is the one place they surface.
+    # Closed ones come too (include_closed) — the sub-tab's own Status filter shows Open / Closed / All.
     from erp_dacsinc_custom import bulk_order
-    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search)
+    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search, include_closed=1)
 
     return {
         "rows": page_rows,
@@ -2536,7 +2537,7 @@ def _compute_stage_info(order):
     # per_delivered is by qty and per_billed is by amount, so an order whose
     # one delivered line is fully invoiced (SAL-ORD-2026-00147: 29% delivered
     # by qty, 19% billed by amount) still read "+ Needs Invoice".
-    if _needs_invoice(order) and result.get("stage_key") not in ("need_to_bill", "completed"):
+    if _needs_invoice(order) and result.get("stage_key") not in ("need_to_bill", "completed", "on_hold"):
         result["secondary_action"] = _resolve_secondary_billing_action(order)
 
     return result
@@ -2557,6 +2558,30 @@ def _compute_primary_stage_info(order):
             "target_doctype": "Sales Order",
             "action_label": "Approve Sales Order",
             "action_btn_class": "of-btn--warning"
+        }
+
+    # ERPNext's Close / Hold on the order: Closed counts as Completed everywhere; On Hold is a paused
+    # order — shown with its status, no action (ERPNext refuses to deliver / bill a held order anyway).
+    if order.get("status") == "Closed":
+        return {
+            "stage_key": "completed",
+            "stage_label": "Closed",
+            "badge_class": "of-pill--done",
+            "icon": "lock",
+            "action_type": "none",
+            "action_label": "Closed",
+            "action_btn_class": "of-btn-disabled",
+            "closed": True,
+        }
+    if order.get("status") == "On Hold":
+        return {
+            "stage_key": "on_hold",
+            "stage_label": "On Hold",
+            "badge_class": "of-pill--warn",
+            "icon": "pause-circle",
+            "action_type": "none",
+            "action_label": "On Hold",
+            "action_btn_class": "of-btn-disabled",
         }
 
     delivered = flt(order.get("per_delivered"))
@@ -4256,13 +4281,15 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
                    IFNULL(sup.custom_is_jobber, 0) AS is_jobber,
                    IF(IFNULL(pi.rounded_total, 0) = 0, pi.grand_total, pi.rounded_total) AS grand_total,
                    pi.outstanding_amount, pi.owner, IF(pi.remarks LIKE 'Against Supplier Invoice %%', NULL, NULLIF(TRIM(pi.remarks), 'No Remarks')) AS remarks,
+                   IFNULL(pi.on_hold, 0) AS on_hold, pi.release_date,
                    ((IF(IFNULL(pi.rounded_total, 0) = 0, pi.grand_total, pi.rounded_total) - pi.outstanding_amount)) AS paid_amount,
                    GROUP_CONCAT(DISTINCT poi.sales_order ORDER BY poi.sales_order SEPARATOR ', ') AS sales_orders,
                    GROUP_CONCAT(DISTINCT so.customer_name ORDER BY so.customer_name SEPARATOR ', ') AS so_customer_names
             FROM {_pi_from_join}
             WHERE {' AND '.join(_pi_conds(jobber_flag, docstatus))}
             GROUP BY pi.name, pi.posting_date, pi.due_date, pi.status, pi.docstatus,
-                     pi.supplier, sup.supplier_name, sup.custom_is_jobber, pi.currency, pi.bill_no, pi.bill_date, pi.grand_total, pi.rounded_total, pi.outstanding_amount, pi.owner, pi.remarks
+                     pi.supplier, sup.supplier_name, sup.custom_is_jobber, pi.currency, pi.bill_no, pi.bill_date, pi.grand_total, pi.rounded_total, pi.outstanding_amount, pi.owner, pi.remarks,
+                     pi.on_hold, pi.release_date
             ORDER BY pi.posting_date DESC, pi.name DESC
         """
 
@@ -6932,14 +6959,18 @@ def export_table_to_excel(data, title=None, sheet_name=None):
             r = [r]
         clean.append([cstr(c)[:_EXPORT_MAX_CELL] for c in list(r)[:_EXPORT_MAX_COLS]])
 
-    from frappe.utils.xlsxutils import make_xlsx
+    from frappe.utils import xlsxutils
     import base64
 
     sheet = (cstr(sheet_name or title or "Export").strip() or "Export")[:31]
     # Excel forbids these in a sheet name; strip rather than error.
     for ch in "[]:*?/\\":
         sheet = sheet.replace(ch, " ")
-    xlsx = make_xlsx(clean, sheet.strip() or "Export")
+    # letter head on top, the scraped header row bold, columns fitted (docs/export-letter-head.md);
+    # xlsxutils.make_xlsx looked up inside the block, where the letter head hook is installed
+    from erp_dacsinc_custom.export_letter_head import xlsx_letter_head
+    with xlsx_letter_head(cstr(title or sheet_name or _("Order Flow"))):
+        xlsx = xlsxutils.make_xlsx(clean, sheet.strip() or "Export")
     b64 = base64.b64encode(xlsx.getvalue()).decode()
 
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", cstr(title or "order-flow-export")).strip("_") or "order-flow-export"

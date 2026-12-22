@@ -13,7 +13,7 @@ the desk.
 | **Purchase Invoice DAC** | Purchase Invoice (form › Print Purchase Invoice, with the copy choice; a return prints as Debit Note DAC) | the supplier's bill: supplier, their bill no. / date, due date, our PO and receipt numbers, items, GST summary, totals, remarks — the Debit Note's layout |
 | **Payment Receipt DAC** | Payment Entry (default print format, `custom/payment_entry.json`) | Receipt Voucher / Payment Voucher / Contra Voucher ; notes "Part of Bulk Payment …" |
 | **Bulk Payment Receipt** | Bulk Payment (default) | one Receipt / Payment Voucher for the whole amount: parties, invoices, set-off, Payment Entry per party — see `docs/bulk-payment.md` |
-| **Sales Order Print Format 3** | Sales Order (default; form button with "DAC Letter Header") | Format 4's layout for an order |
+| **Sales Order Print Format 3** | Sales Order (default; form button with "DAC Letter Header") | Format 4's layout for an order; heading "No · Date · Delivery Date"; amount in words printed once as "Rupees … Only" (Frappe's "INR … only." wording stripped) |
 | **Purchase Order Print Format** | Purchase Order (default; Print PO on a submitted PO, on a saved draft of a normal PO, and in Order Flow; no letter head) | its own company header (bordered box) + Format 4's layout |
 | **Subcontracting Order Print Format 3** | Subcontracting Order (Print SCO / Order Flow, no letter head) | Goods Issue Note: issue and receivable tables |
 | **Proforma Invoice Quotation** | Quotation (default) | proforma invoice — the same body as the Quotation PDF (`templates/print/quotation_body.html`), titled PROFORMA INVOICE, no GSTIN line |
@@ -32,7 +32,9 @@ own, **"DAC Letter Header Sales Invoice"** (same box, accounts contact: Mob.No. 
 created by `patches/si_letter_head.py`, not default): Sales Invoice Multi Copy Master prints it as the page header on
 every invoice, old ones too, whatever the invoice's Letter Head field says (the quotation one when it's missing or
 disabled). Its text is edited in Letter Head itself. Format 4 opened straight from the Print menu still shows the
-invoice's own Letter Head field.
+invoice's own Letter Head field. Report / list / dashboard exports (Excel, report Print / PDF, statement of account)
+use one letter head of their own, Admin Settings › Letter Head on Exports ("DAC Letter Header") —
+docs/export-letter-head.md; document prints are not affected by it.
 
 ## Copies (Original / Duplicate / Triplicate / Quadruplicate)
 

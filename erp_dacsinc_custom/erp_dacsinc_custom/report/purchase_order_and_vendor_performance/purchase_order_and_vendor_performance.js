@@ -18,7 +18,7 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
             fieldname: "po_type",
             label: __("PO Type"),
             fieldtype: "Select",
-            options: "\nSubcontracting\nNormal",
+            options: [{ value: "", label: __("PO Type: All") }, "Subcontracting", "Normal"],
         },
         {
             fieldname: "supplier",
@@ -82,14 +82,14 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
             fieldname: "sco_status",
             label: __("SCO Status"),
             fieldtype: "Select",
-            options: "\nSCO Created\nNo SCO",
+            options: [{ value: "", label: __("SCO Status: All") }, "SCO Created", "No SCO"],
             depends_on: "eval:doc.po_type !== 'Normal'",
         },
         {
             fieldname: "so_linked",
             label: __("SO Link"),
             fieldtype: "Select",
-            options: "\nAgainst SO\nNot Against SO",
+            options: [{ value: "", label: __("SO Link: All") }, "Against SO", "Not Against SO"],
         },
     ],
 
@@ -127,6 +127,10 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        // Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+        // a column not added up stays blank, and no row badge or link is drawn on the row.
+        if (column.disable_total && value === "") return "";
+        if (data && data.is_total_row) return default_formatter(value, row, column, data);
         value = default_formatter(value, row, column, data);
         if (!data) return value;
 
@@ -234,8 +238,7 @@ frappe.query_reports["Purchase Order and Vendor Performance"] = {
 
         // PO Value — formatted currency
         if (fn === "grand_total" && data.grand_total != null) {
-            const fmt = frappe.format(data.grand_total, {fieldtype: "Currency"});
-            value = `<span style="font-weight:600;">${fmt}</span>`;
+            value = `<span style="font-weight:600;">${value}</span>`;   // value: also the Print total
         }
 
         // SCO Status badge

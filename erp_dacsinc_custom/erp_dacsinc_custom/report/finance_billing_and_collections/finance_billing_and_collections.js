@@ -14,32 +14,33 @@ frappe.query_reports["Finance Billing and Collections"] = {
             options: "Sales\nPurchase",
             default: "Sales",
         },
-        // ── Doc Type (Sales) ─────────────────────────────────────────────
+        // ── Doc Type (Sales) — "Doc Type: All" (blank) = invoices and credit notes together ──
         {
             fieldname: "doc_type",
             label: __("Doc Type"),
             fieldtype: "Select",
-            options: "\nInvoice\nCredit Note",
+            options: [{ value: "", label: __("Doc Type: All") }, "Invoice", "Credit Note"],
             default: "Invoice",
             depends_on: "eval:doc.side!='Purchase'",
         },
-        // ── Doc Type (Purchase) ───────────────────────────────────────────
+        // ── Doc Type (Purchase) — blank = bills and debit notes together ──
         {
             fieldname: "doc_type_pi",
             label: __("Doc Type"),
             fieldtype: "Select",
-            options: "\nInvoice\nDebit Note",
+            options: [{ value: "", label: __("Doc Type: All") }, "Invoice", "Debit Note"],
             default: "Invoice",
             depends_on: "eval:doc.side=='Purchase'",
         },
-        // ── Invoice Type (Sales Invoice only) ─────────────────────────────
+        // ── Invoice Type (Sales; with Doc Type: All also the credit note types) ──
         {
             fieldname: "invoice_type",
             label: __("Invoice Type"),
             fieldtype: "MultiSelectList",
             depends_on: "eval:doc.side!='Purchase' && doc.doc_type!='Credit Note'",
             get_data: function (txt) {
-                return ["Normal", "POS"].filter(v =>
+                const all = !frappe.query_report.get_filter_value("doc_type");
+                return ["Normal", "POS"].concat(all ? ["CN · Regular", "CN · POS"] : []).filter(v =>
                     !txt || v.toLowerCase().includes(txt.toLowerCase())
                 ).map(v => ({ value: v, description: "" }));
             },
@@ -102,6 +103,21 @@ frappe.query_reports["Finance Billing and Collections"] = {
             label: __("Supplier Group"),
             fieldtype: "Link",
             options: "Supplier Group",
+            depends_on: "eval:doc.side=='Purchase'",
+        },
+        // ── Job work: Subcontracted = bills for SCO work (FG + service item); blank = all bills ──
+        {
+            fieldname: "subcontract",
+            label: __("Subcontract"),
+            fieldtype: "Select",
+            options: [{ value: "", label: __("Subcontract: All") }, "Subcontracted", "Not Subcontracted"],
+            depends_on: "eval:doc.side=='Purchase'",
+        },
+        // ── Jobbers only: every bill of a supplier ticked Is Jobber (job work and other purchases) ──
+        {
+            fieldname: "jobber_only",
+            label: __("Jobbers only"),
+            fieldtype: "Check",
             depends_on: "eval:doc.side=='Purchase'",
         },
         // ── Reference / GSTIN search ──────────────────────────────────────
@@ -177,6 +193,12 @@ frappe.query_reports["Finance Billing and Collections"] = {
             });
         });
 
+        // Items popup (Purchase): the bill's lines, FG + service item on job work
+        $wrap.off("click.fbc-items").on("click.fbc-items", ".fbc-items-btn", function (e) {
+            e.stopPropagation();
+            fbc_show_bill_items($(this).attr("data-bill"));
+        });
+
         // Address popup
         $wrap.off("click.fbc-addr").on("click.fbc-addr", ".fbc-addr-btn", function (e) {
             e.stopPropagation();
@@ -233,6 +255,10 @@ frappe.query_reports["Finance Billing and Collections"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        // Total row (screen: no row data; Print: is_total_row, or row 1's data on Currency / Float):
+        // a column not added up stays blank, and no row badge or link is drawn on the row.
+        if (column.disable_total && value === "") return "";
+        if (data && data.is_total_row) return default_formatter(value, row, column, data);
         value = default_formatter(value, row, column, data);
         if (!data) return value;
 
@@ -252,6 +278,23 @@ frappe.query_reports["Finance Billing and Collections"] = {
             return `<a href="/app/supplier/${enc}" style="color:#1F4E78;font-weight:500;
                        text-decoration:none;" onclick="event.stopPropagation()">${
                        frappe.utils.escape_html(data.supplier_name || data.supplier)}</a>`;
+        }
+
+        // ── Items (Purchase) — click for the bill's lines ──────────────────
+        if (fn === "items" && data.purchase_invoice && data.items) {
+            return `<span class="fbc-items-btn" data-bill="${frappe.utils.escape_html(data.purchase_invoice)}"
+                style="color:#4338ca;cursor:pointer;font-weight:600;text-decoration:underline dotted;
+                       white-space:nowrap;" title="${__("Click to see the items")}">${
+                frappe.utils.escape_html(data.items)} ↗</span>`;
+        }
+
+        // ── Jobber (Purchase): Job work / Purchase badge ───────────────────
+        if (fn === "jobber") {
+            if (!data.jobber) return "";
+            const [fg, bg] = data.jobber === "Job work" ? ["#7c2d12", "#ffedd5"] : ["#1e40af", "#dbeafe"];
+            return `<span style="color:${fg};background:${bg};font-size:0.76em;font-weight:600;
+                        border-radius:4px;padding:2px 7px;white-space:nowrap;">${
+                        frappe.utils.escape_html(__(data.jobber))}</span>`;
         }
 
         // ── Invoice Type badge ────────────────────────────────────────────
@@ -279,6 +322,18 @@ frappe.query_reports["Finance Billing and Collections"] = {
             const cfg = map[data.payment_status];
             if (cfg) return `<span style="color:${cfg[0]};font-weight:${cfg[1]};">${
                 frappe.utils.escape_html(data.payment_status)}</span>`;
+        }
+
+        // ── TDS (Purchase): deducted in purple; "Add" rows flagged red ─────
+        if (fn === "tds_amount") {
+            if (!(parseFloat(data.tds_amount) || 0)) return "";
+            if (cint(data.tds_added)) {
+                return `<span style="color:#b91c1c;font-weight:700;"
+                    title="${__("TDS is set to Add on this bill: it raises the amount payable. It should be Deduct.")}">${
+                    value} <span style="background:#fef2f2;border-radius:4px;padding:1px 5px;font-size:0.76em;">${
+                    __("⚠ Added")}</span></span>`;
+            }
+            return `<span style="color:#7c3aed;" title="${__("Deducted from the bill")}">${value}</span>`;
         }
 
         // ── Outstanding (red if > 0) ──────────────────────────────────────
@@ -374,6 +429,20 @@ frappe.query_reports["Finance Billing and Collections"] = {
             return `<span style="color:#374151;">${frappe.utils.escape_html(r)}</span>`;
         }
 
+        // ── Overdue days (red) ───────────────────────────────────────────
+        if (fn === "overdue_days") {
+            const n = parseInt(data.overdue_days) || 0;
+            return n > 0 ? `<span style="color:#dc2626;font-weight:600;">${n}</span>` : "";
+        }
+
+        // ── e-Invoice status ─────────────────────────────────────────────
+        if (fn === "einvoice_status" && data.einvoice_status) {
+            const s = data.einvoice_status;
+            const color = /generated/i.test(s) ? "#15803d" : /cancel|fail/i.test(s) ? "#dc2626"
+                : /pending|retry/i.test(s) ? "#b45309" : "#6b7280";
+            return `<span style="color:${color};font-weight:600;">${frappe.utils.escape_html(s)}</span>`;
+        }
+
         // ── Customer / Supplier GSTIN ─────────────────────────────────────
         if (fn === "customer_gstin" || fn === "supplier_gstin") {
             const g = (data[fn] || "").trim();
@@ -384,3 +453,94 @@ frappe.query_reports["Finance Billing and Collections"] = {
         return value;
     },
 };
+
+// ── Items popup: one Purchase Invoice / Debit Note's lines ──────────────────
+// Job work lines are grouped by SCO with the finished good beside the service item; every
+// group and the bill have a Total row. Amounts are the lines' amounts (before taxes).
+function fbc_show_bill_items(bill) {
+    if (!bill) return;
+    frappe.call({
+        method: "erp_dacsinc_custom.erp_dacsinc_custom.report.finance_billing_and_collections.finance_billing_and_collections.get_bill_items",
+        args: { bill },
+        freeze: true,
+        callback: (r) => {
+            const d = r.message;
+            if (!d) return;
+            const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+            const cur = (v) => format_currency(v || 0);
+            const num = (v) => (v == null ? "—" : format_number(v, null, 2).replace(/\.00$/, ""));
+            const link = (dt, n) => n
+                ? `<a href="/app/${frappe.router.slug(dt)}/${encodeURIComponent(n)}" target="_blank">${esc(n)}</a>` : "—";
+            const fg = d.has_fg;
+            const cols = fg ? 9 : 8;
+            const th = (t, right) => `<th style="padding:6px 8px;${right ? "text-align:right;" : ""}
+                position:sticky;top:0;background:#f8fafc;border-bottom:1px solid #e2e8f0;">${t}</th>`;
+            const head = fg
+                ? ["#", __("FG Item"), __("FG Qty"), __("Service Item"), __("Qty"), __("UOM"), __("Rate"), __("Amount"), __("GRN")]
+                : ["#", __("Item"), __("Item Name"), __("Qty"), __("UOM"), __("Rate"), __("Amount"), __("PO / GRN")];
+            const right = fg ? [2, 4, 6, 7] : [3, 5, 6];
+            const td = (v, r) => `<td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;${r ? "text-align:right;" : ""}">${v}</td>`;
+            const line = (l) => fg
+                ? `<tr>${td(l.idx)}${td(l.fg_item ? `<b>${esc(l.fg_item)}</b>${l.fg_item_name && l.fg_item_name !== l.fg_item
+                        ? `<div style="color:#64748b;font-size:11px;">${esc(l.fg_item_name)}</div>` : ""}` : `<span style="color:#94a3b8;">—</span>`)}${
+                    td(num(l.fg_qty), 1)}${td(esc(l.item_code))}${td(num(l.qty), 1)}${td(esc(l.uom))}${
+                    td(cur(l.rate), 1)}${td(cur(l.amount), 1)}${td(link("Purchase Receipt", l.purchase_receipt))}</tr>`
+                : `<tr>${td(l.idx)}${td(`<b>${esc(l.item_code)}</b>`)}${td(esc(l.item_name !== l.item_code ? l.item_name : ""))}${
+                    td(num(l.qty), 1)}${td(esc(l.uom))}${td(cur(l.rate), 1)}${td(cur(l.amount), 1)}${
+                    td([l.purchase_order && link("Purchase Order", l.purchase_order),
+                        l.purchase_receipt && link("Purchase Receipt", l.purchase_receipt)].filter(Boolean).join("<br>") || "—")}</tr>`;
+            const sum = (ls, k) => ls.reduce((a, l) => a + (flt(l[k]) || 0), 0);
+            const total_row = (label, ls, bg) => {
+                const cells = fg
+                    ? [`<td colspan="2" style="padding:6px 8px;">${label}</td>`, td(num(sum(ls, "fg_qty")), 1), "<td></td>",
+                       td(num(sum(ls, "qty")), 1), "<td></td><td></td>", td(cur(sum(ls, "amount")), 1), "<td></td>"]
+                    : [`<td colspan="3" style="padding:6px 8px;">${label}</td>`, td(num(sum(ls, "qty")), 1),
+                       "<td></td><td></td>", td(cur(sum(ls, "amount")), 1), "<td></td>"];
+                return `<tr style="font-weight:700;background:${bg};">${cells.join("")}</tr>`;
+            };
+
+            let body = "";
+            if (fg) {
+                // group by SCO (lines without one last)
+                const groups = {};
+                d.lines.forEach((l) => (groups[l.purchase_order || ""] = groups[l.purchase_order || ""] || []).push(l));
+                const keys = Object.keys(groups).sort((a, b) => (!a) - (!b) || a.localeCompare(b));
+                keys.forEach((k) => {
+                    const ls = groups[k];
+                    body += `<tr style="background:#eef2ff;"><td colspan="${cols}" style="padding:6px 8px;font-weight:700;color:#3730a3;">${
+                        k ? __("SCO") + " " + link("Purchase Order", k) : __("No SCO link (added by hand)")}
+                        <span style="font-weight:500;color:#64748b;margin-left:8px;">${ls.length === 1 ? __("1 line") : __("{0} lines", [ls.length])}</span></td></tr>`;
+                    body += ls.map(line).join("");
+                    if (keys.length > 1) body += total_row(__("SCO total"), ls, "#f8fafc");
+                });
+            } else {
+                body = d.lines.map(line).join("");
+            }
+            body += total_row(__("Total"), d.lines, "#ecfdf5");
+
+            const b = d.bill || {};
+            const html = `
+                <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;">
+                    <div><span style="color:#64748b;">${b.is_return ? __("Debit Note") : __("Bill")}</span>
+                        <b>${link("Purchase Invoice", b.name)}</b></div>
+                    <div><span style="color:#64748b;">${__("Supplier")}</span> <b>${esc(b.supplier_name)}</b></div>
+                    <div><span style="color:#64748b;">${__("Date")}</span> <b>${esc(frappe.datetime.str_to_user(b.posting_date))}</b></div>
+                    <div><span style="color:#64748b;">${__("Net Total")}</span> <b>${cur(b.net_total)}</b></div>
+                    <div><span style="color:#64748b;">${__("Grand Total")}</span> <b>${cur(b.grand_total)}</b></div>
+                </div>
+                <div style="max-height:62vh;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;">
+                    <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+                        <thead><tr>${head.map((h, i) => th(h, right.includes(i))).join("")}</tr></thead>
+                        <tbody>${body}</tbody>
+                    </table>
+                </div>`;
+            const dlg = new frappe.ui.Dialog({
+                title: __("Items · {0}", [b.name || bill]),
+                size: "extra-large",
+                fields: [{ fieldtype: "HTML", fieldname: "items_html" }],
+            });
+            dlg.fields_dict.items_html.$wrapper.html(html);
+            dlg.show();
+        },
+    });
+}

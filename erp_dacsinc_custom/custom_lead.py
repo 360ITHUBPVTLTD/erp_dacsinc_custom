@@ -1726,6 +1726,10 @@ def generate_combined_report_pdf(from_date=None, to_date=None):
         # Render HTML using existing functions
         followup_html = render_followup_html(from_date, to_date)
         lead_html = render_lead_html(from_date, to_date)
+        # letter head on top (docs/export-letter-head.md); .lh undoes the report's table styling for it
+        from erp_dacsinc_custom.export_letter_head import letter_head_html
+        lh_html = letter_head_html()
+        lh_block = f'<div class="lh">{lh_html}</div>' if lh_html else ""
 
         # Full HTML
         full_html = f"""
@@ -1740,9 +1744,12 @@ def generate_combined_report_pdf(from_date=None, to_date=None):
                 tbody tr:nth-child(even) {{ background: #f9f9f9; }}
                 tbody tr:hover {{ background: #f1faff; }}
                 tfoot td {{ font-weight: bold; background: #e0e0e0; }}
+                .lh table {{ margin-bottom: 0; }}
+                .lh td, .lh th {{ border: none; padding: 0; text-align: left; background: none; }}
             </style>
         </head>
         <body>
+            {lh_block}
             <h2>Event Activities Report</h2>
             {followup_html}
             <h2>Lead Report</h2>
@@ -3943,6 +3950,8 @@ def export_lead_performance_excel(**kwargs):
                 c.font = Font(bold=True)
         style(ws2, [22, 34] + [14] * len(head))
 
+    from erp_dacsinc_custom.export_letter_head import add_to_workbook, period_line
+    add_to_workbook(wb, "Lead Performance", [period_line(data.get("from_date"), data.get("to_date"))])
     buf = BytesIO()
     wb.save(buf)
     frappe.response["filename"] = "Lead Performance {0}.xlsx".format(frappe.utils.nowdate())
@@ -4078,6 +4087,8 @@ def export_team_overview_excel(**kwargs):
             if "Value" in str(ws.cell(1, c.column).value):
                 c.number_format = "#,##0"
     ws.freeze_panes = "B2"
+    from erp_dacsinc_custom.export_letter_head import add_to_workbook, period_line
+    add_to_workbook(wb, "Team Overview", [period_line(data.get("from_date"), data.get("to_date"))])
     buf = BytesIO()
     wb.save(buf)
     frappe.response["filename"] = "Team Overview {0}.xlsx".format(frappe.utils.nowdate())
@@ -4138,6 +4149,8 @@ def export_lead_table_excel(**kwargs):
             if "Value" in str(ws.cell(1, c.column).value):
                 c.number_format = "#,##0"
     ws.freeze_panes = "B2"
+    from erp_dacsinc_custom.export_letter_head import add_to_workbook, period_line
+    add_to_workbook(wb, ws.title, [period_line(data.get("from_date"), data.get("to_date"))])
     buf = BytesIO()
     wb.save(buf)
     frappe.response["filename"] = "Leads {0}.xlsx".format(frappe.utils.nowdate())
@@ -6653,6 +6666,10 @@ def export_crm_dashboard_excel(
     auto_width(ws_qa)
     ws_qa.column_dimensions["A"].width = 32
     ws_qa.freeze_panes = "A5"
+
+    # letter head on top of every tab (docs/export-letter-head.md); each tab keeps its own banner below it
+    from erp_dacsinc_custom.export_letter_head import add_to_workbook
+    add_to_workbook(wb, "DAC CRM {} Report".format(period_label_str))
 
     # ── Save ────────────────────────────────────────────────────
     output = BytesIO()

@@ -5,7 +5,7 @@ a running number that starts again at 1 every 1 April (agreed with the user 29-1
 
 | Document | Number | Return / variant |
 |---|---|---|
-| Sales Order | SO/26-27/00001 | |
+| Sales Order | SO/26-27/00001 | customer ticked Bulk Production Customer (make-to-stock): **BSO/26-27/00001** |
 | Delivery Note (challan) | DC/26-27/00001 | return: SR/26-27/00001 |
 | Sales Invoice (Head-Office bills) | **36868/26-27** — number, then the year | return (Credit Note): **312** |
 | Sales Invoice — POS day-close (consolidated) | PJP / PRN / PVA / PVV /26-27/0001 by store (PS for an unmapped counter) | POS-close return: PCN/26-27/0001 |
@@ -53,6 +53,8 @@ never restart (GST asks only that a number is not repeated in the year).
 - `naming.py` › `set_series` (doc_events `"*"` › before_insert) sets `naming_series` on every listed doctype — users
   never pick it: `is_return` chooses the return series, Payment Entry its payment type, POS Invoice the store from
   its warehouse (`set_warehouse`, else the POS Profile's), a Purchase Order `is_subcontracted` the SCO series,
+  a Sales Order whose customer has `custom_is_bulk_production` the BSO series (`naming.BULK_SO`; bulk orders made
+  before 21-12-2026 keep their SO/26-27/… numbers),
   and a **consolidated Sales Invoice** (`is_consolidated`, the one ERPNext makes at a POS shift's close) the
   per-store POS series by its POS Profile's warehouse — `PJP/PRN/PVA/PVV` (`pos_si_series`), returns `PCN`, the
   fallback `PS` — so a POS day-close invoice is never numbered in the Head-Office invoice sequence.
