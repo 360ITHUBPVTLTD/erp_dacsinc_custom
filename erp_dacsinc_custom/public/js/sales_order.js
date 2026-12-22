@@ -1357,11 +1357,11 @@ function generate_stock_overview_table(frm, callback) {
                 // is covered is what made a freshly-purchased RM look like it
                 // had changed nothing.
                 const spo_ready = submitted ? spo_items.filter(x => flt(x.ready_qty) > 0.001) : [];
-                // Offered when there is draft Pick List qty to send, or a
-                // submitted Pick List (no Delivery Note yet) that the prompt
+                // Offered when there is draft Pick List qty (or an extra piece
+                // within the send allowance) to send, or a submitted Pick List (no Delivery Note yet) that the prompt
                 // can bring back to draft first.
                 const fp_sendable = (submitted && fp_emb.can_create)
-                    ? fp_emb.items.filter(x => flt(x.sendable) > 0.001
+                    ? fp_emb.items.filter(x => flt(x.can_send) > 0.001
                         || (x.submitted_pick_lists || []).some(p => !(p.blocked_by || []).length)) : [];
 
                 const pls = existing_pls || [];
@@ -1517,7 +1517,7 @@ function generate_stock_overview_table(frm, callback) {
                 if (fp_sendable.length > 0) {
                     $bulk_btn.find('#btn-send-fp-embroidery').on('click', () => {
                         window.so_show_fp_embroidery_prompt(frm.doc.name, fp_emb.items,
-                            () => generate_stock_overview_table(frm));
+                            () => generate_stock_overview_table(frm), fp_emb.embroidery_send_allowance_percent);
                     });
                 }
                 if (pending_rm_count > 0) {
@@ -5511,14 +5511,43 @@ window.so_print_ewo = function (names) {
 // Receive (part of) one embroidery trip back — asks the qty, posts it through
 // purchase_order.create_full_piece_receipt (which also releases the Pick
 // List hold), then refreshes the widget.
-window.so_receive_embroidery = function (ewo, ewo_item, max_qty, sales_order) {
-    frappe.prompt({
-        fieldtype: 'Float', fieldname: 'qty', label: __('Qty received back from the jobber'),
-        default: flt(max_qty), reqd: 1, description: __('Up to {0} is still at the jobber on {1}.', [flt(max_qty), ewo])
-    },
+// A line may come back with a few extra: up to sent + Admin Settings › Embroidery Receive Allowance %, the
+// same rule as the other receive prompts (purchase_order.js po_ewo_rx_html). `on_done` runs after receiving.
+window.so_receive_embroidery = function (ewo, ewo_item, max_qty, sales_order, on_done) {
+    frappe.call({
+        method: 'erp_dacsinc_custom.purchase_order.get_ewo_details', args: { name: ewo }, freeze: true
+    }).then(res => {
+        const m = res.message || {};
+        const row = (m.items || []).find(x => x.name === ewo_item);
+        if (!row) { frappe.msgprint(__('This line is no longer on {0}. Refresh and try again.', [ewo])); return; }
+        const pct = flt(m.embroidery_receive_allowance_percent, 2);
+        const sent = flt(row.ordered_qty), received = flt(row.received_qty);
+        const cap = sent * (1 + pct / 100);
+        const allowed = Number.isInteger(sent) ? Math.floor(cap + 1e-6) : flt(cap, 2);
+        const at_jobber = flt(Math.max(0, sent - received), 3), can_receive = flt(Math.max(0, allowed - received), 3);
+        const td = (v, bold) => `<td class="text-right"${bold ? ' style="font-weight:700;"' : ''}>${v}</td>`;
+        const th = (v) => `<th class="text-right">${v}</th>`;
+        const extra_html = (q) => q - at_jobber > 0.0005
+            ? `<span style="color:#c2410c;font-weight:600;">${__('Receiving {0} more than was sent (within the allowance).', [flt(q - at_jobber, 2)])}</span>` : '';
+        let d = null;   // read by onchange, which can fire while the prompt is being built
+        d = frappe.prompt([{
+            fieldtype: 'HTML', fieldname: 'info', options: `
+                <div style="margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#f4f5f7;font-size:12px;line-height:1.5;">${pct > 0
+                    ? __('Receive allowance <b>{0}%</b> (Admin Settings › Embroidery Receive Allowance): the jobber may return up to {0}% more than was sent.', [pct])
+                    : __('No receive allowance (Admin Settings › Embroidery Receive Allowance is 0) — at most what was sent can be received.')}</div>
+                <table class="table table-sm table-bordered" style="font-size:12px;">
+                    <thead><tr class="bg-light"><th>${__('Item')}</th>${th(__('Sent'))}${th(pct > 0 ? __('Allowed (+{0}%)', [pct]) : __('Allowed'))}${
+                        th(__('Received'))}${th(__('At Jobber'))}${th(__('Can Receive'))}</tr></thead>
+                    <tbody><tr><td>${esc(row.item_code)}</td>${td(sent)}${td(allowed)}${td(received)}${td(at_jobber, 1)}${td(can_receive)}</tr></tbody>
+                </table>`
+        }, {
+            fieldtype: 'Float', fieldname: 'qty', label: __('Qty received back from the jobber'),
+            default: at_jobber, reqd: 1, description: ' ',
+            onchange: () => d && d.fields_dict.qty.set_description(extra_html(flt(d.get_value('qty'))))
+        }],
         (v) => {
-            if (!(flt(v.qty) > 0) || flt(v.qty) > flt(max_qty) + 0.0005) {
-                frappe.msgprint(__('Receive between 0 and {0}.', [flt(max_qty)])); return;
+            if (!(flt(v.qty) > 0) || flt(v.qty) > can_receive + 0.0005) {
+                frappe.msgprint(__('Receive between 0 and {0}.', [can_receive])); return;
             }
             frappe.call({
                 method: 'erp_dacsinc_custom.purchase_order.create_full_piece_receipt',
@@ -5528,8 +5557,10 @@ window.so_receive_embroidery = function (ewo, ewo_item, max_qty, sales_order) {
                 frappe.show_alert({ message: __('{0} received back on {1}', [flt(v.qty), ewo]), indicator: 'green' });
                 $('.modal:visible').modal('hide');
                 if (typeof cur_frm !== 'undefined' && cur_frm && cur_frm.doc && cur_frm.doc.name === sales_order) generate_stock_overview_table(cur_frm);
+                if (on_done) on_done();
             });
-        }, __('Receive from Embroidery'), __('Receive'));
+        }, __('Receive from Embroidery — {0}', [ewo]), __('Receive'));
+    });
 };
 
 // "Embroidery — sent & received" section for the Incoming Documents dialog:
@@ -5574,7 +5605,7 @@ function so_embroidery_trips_section(d, item_code) {
 /**
  * Embroidery history for one item of one order: every Full Piece trip sent
  * from this order (EWO, date, jobber, sent, back, still at jobber), and — for
- * a trip still out — its next action right here: Receive (qty) through the
+ * a trip still out — its next action right here: Receive (so_receive_embroidery), the
  * same purchase_order.create_full_piece_receipt the Job Work tab uses, which
  * also releases the Pick List hold. Finished trips stay listed as ✓ Received.
  */
@@ -5596,7 +5627,6 @@ window.so_show_embroidery_history = function (sales_order, item_code) {
                 <td class="text-right" style="font-weight:700; color:${flt(t.at_jobber) > 0.001 ? '#6b21a8' : '#166534'};">${f(t.at_jobber)}</td>
                 <td style="width:190px;">${flt(t.at_jobber) > 0.001
                 ? `<div style="display:flex; gap:4px;">
-                           <input type="number" class="form-control form-control-sm text-right so-emb-recv" data-i="${i}" value="${f(t.at_jobber)}" min="0" max="${flt(t.at_jobber)}" step="any" style="width:80px;">
                            <button class="so-btn so-btn--primary so-emb-recv-btn" data-i="${i}"><i class="fa fa-download"></i> ${__('Receive')}</button>
                        </div>`
                 : `<span class="so-pill so-pill--ready"><i class="fa fa-check"></i> ${__('Received')}</span>`}
@@ -5628,21 +5658,9 @@ window.so_show_embroidery_history = function (sales_order, item_code) {
             }]
         });
         d.$wrapper.on('click', '.so-emb-recv-btn', function () {
-            const i = $(this).data('i'), t = hist[i];
-            const qty = flt(d.$wrapper.find(`.so-emb-recv[data-i="${i}"]`).val());
-            if (!(qty > 0) || qty > flt(t.at_jobber) + 0.0005) {
-                frappe.msgprint(__('Receive between 0 and {0}.', [f(t.at_jobber)])); return;
-            }
-            frappe.call({
-                method: 'erp_dacsinc_custom.purchase_order.create_full_piece_receipt',
-                args: { ewo_name: t.ewo, items_data: JSON.stringify([{ name: t.ewo_item, qty: qty }]) },
-                freeze: true, freeze_message: __('Receiving…')
-            }).then(() => {
-                d.hide();
-                frappe.show_alert({ message: __('{0} received back on {1}', [f(qty), t.ewo]), indicator: 'green' });
-                if (typeof cur_frm !== 'undefined' && cur_frm && cur_frm.doc && cur_frm.doc.name === sales_order) generate_stock_overview_table(cur_frm);
-                window.so_show_embroidery_history(sales_order, item_code);
-            });
+            const t = hist[$(this).data('i')];
+            window.so_receive_embroidery(t.ewo, t.ewo_item, t.at_jobber, sales_order,
+                () => window.so_show_embroidery_history(sales_order, item_code));
         });
         d.show();
     });
@@ -6170,19 +6188,22 @@ function so_buy_btn(d, so_name_arg, item_arg, qty, primary, pair_key) {
  * line is offered at `sendable`: the lesser of its DRAFT Pick List qty and what the line
  * still has left once qty already sent from this order OR from its Purchase
  * Orders' own Full Piece dashboards is counted, so the same qty can never go
- * twice by different routes. The server re-checks the same cap on submit.
+ * twice by different routes. On top, `extra_sendable` pieces from free stock
+ * within Admin Settings › Embroidery Send Allowance (`allow_pct`); `can_send`
+ * is the two together. The server re-checks the same cap on submit.
  *
  * Exposed on window because the Order Flow dashboard renders this widget.
  */
-window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
-    items = (items || []).slice().sort((a, b) => flt(b.sendable) - flt(a.sendable));
+window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done, allow_pct) {
+    allow_pct = flt(allow_pct, 2);
+    items = (items || []).slice().sort((a, b) => flt(b.can_send) - flt(a.can_send));
     const fmt = n => {
         const v = flt(n);
         return (Math.abs(v - Math.round(v)) < 0.0005) ? String(Math.round(v)) : v.toFixed(2);
     };
 
     const rows = items.map((it, i) => {
-        const cap = flt(it.sendable);
+        const cap = flt(it.can_send), extra = flt(it.extra_sendable);
         const sent_bits = [
             flt(it.sent_from_so) > 0 ? `${fmt(it.sent_from_so)} ${__('from this SO')}` : '',
             flt(it.sent_from_po) > 0 ? `${fmt(it.sent_from_po)} ${__('from PO')}` : ''
@@ -6210,18 +6231,21 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                 ? `<input type="checkbox" class="so-fp-pick" data-i="${i}" title="${esc(__('Tick to send this item'))}">` : ''}</td>
             <td><div style="font-weight:600;">${esc(it.item_code)}</div>
                 ${it.item_name && it.item_name !== it.item_code ? `<div class="so-micro">${esc(it.item_name)}</div>` : ''}
+                ${extra > 0.0005 && !(flt(it.sendable) > 0.0005) ? `<div class="so-micro" style="color:var(--so-orange);">${__('Ordered qty is already sent — only extra pieces can go')}</div>` : ''}
                 ${why ? `<div class="so-micro" style="color:var(--so-orange);">${why}</div>` : ''}
                 ${subm_html}
                 ${so_embroidery_history_html(it.embroidery_history)}</td>
             <td class="text-right">${fmt(it.qty)}${flt(it.delivered_qty) > 0
                 ? `<div class="so-micro">${fmt(it.delivered_qty)} ${__('delivered')}</div>` : ''}</td>
+            <td class="text-right">${fmt(it.allowed_qty)}</td>
             <td class="text-right">${sent_bits || '—'}${flt(it.at_jobber) > 0
                 ? `<div class="so-micro">${fmt(it.at_jobber)} ${__('still at jobber')}</div>` : ''}</td>
             <td class="text-right" title="${esc((it.draft_pick_lists || []).join(', '))}">${fmt(it.draft_pick_qty)}</td>
-            <td class="text-right" style="font-weight:700;">${cap > 0.0005 ? fmt(cap) : '—'}</td>
+            <td class="text-right" style="font-weight:700;">${cap > 0.0005 ? fmt(cap) : '—'}${extra > 0.0005
+                ? `<div class="so-micro" style="font-weight:400;">${fmt(it.sendable)} + ${fmt(extra)} ${__('extra')}</div>` : ''}</td>
             <td style="width:110px;">${cap > 0.0005
                 ? `<input type="number" class="form-control form-control-sm text-right so-fp-qty" data-i="${i}"
-                          value="${fmt(cap)}" min="0" max="${cap}" step="any" disabled>`
+                          value="${fmt(it.sendable)}" min="0" max="${cap}" step="any" disabled>`
                 : ''}</td>
         </tr>`;
     }).join('');
@@ -6235,10 +6259,14 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                 <div class="so-micro" style="margin-bottom:8px;">
                     ${__('Only qty on a DRAFT Pick List of this order can be sent. That Pick List is then held — it cannot be submitted or deleted until the goods come back from the jobber. A submitted Pick List can be reverted to draft first; once a Delivery Note is made from it, it cannot be sent. No stock entry is posted.')}
                 </div>
+                <div class="so-micro" style="margin-bottom:8px;">${allow_pct > 0
+                    ? __('Send allowance <b>{0}%</b> (Admin Settings › Embroidery Send Allowance): up to {0}% more than ordered may be sent, once the draft Pick Lists cover all that is left of the ordered qty. The extra pieces come from free stock, never from stock held for another order.', [allow_pct])
+                    : __('No send allowance (Admin Settings › Embroidery Send Allowance is 0) — at most the ordered qty can be sent.')}</div>
                 <div style="overflow-x:auto;"><table class="table table-sm table-bordered" style="font-size:12px;">
                     <thead><tr class="bg-light">
                         <th class="text-center"><input type="checkbox" class="so-fp-pick-all" title="${esc(__('Tick all'))}"></th>
                         <th>${__('Item')}</th><th class="text-right">${__('Ordered')}</th>
+                        <th class="text-right">${allow_pct > 0 ? __('Allowed (+{0}%)', [allow_pct]) : __('Allowed')}</th>
                         <th class="text-right">${__('Already Sent')}</th><th class="text-right">${__('On Draft Pick List')}</th>
                         <th class="text-right">${__('Can Send')}</th><th>${__('Send Qty')}</th>
                     </tr></thead>
@@ -6247,9 +6275,10 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                         <td></td>
                         <td class="text-right">${__('Total')} · ${items.length} ${__('items')}</td>
                         <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.qty), 0))}</td>
+                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.allowed_qty), 0))}</td>
                         <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.sent_from_so) + flt(x.sent_from_po), 0))}</td>
                         <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.draft_pick_qty), 0))}</td>
-                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.sendable), 0))}</td>
+                        <td class="text-right">${fmt(items.reduce((s, x) => s + flt(x.can_send), 0))}</td>
                         <td class="text-right cc-live-total" data-sum=".so-fp-qty" data-dp="2">0</td>
                     </tr></tfoot>
                 </table></div>` },
@@ -6274,7 +6303,7 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                 const it = items[$(el).data('i')];
                 const qty = flt($(el).val());
                 $(el).removeClass('is-invalid');
-                if (qty < 0 || qty > flt(it.sendable) + 0.0005) { bad = true; $(el).addClass('is-invalid'); return; }
+                if (qty < 0 || qty > flt(it.can_send) + 0.0005) { bad = true; $(el).addClass('is-invalid'); return; }
                 if (qty > 0) send.push({ item_code: it.item_code, qty: qty });
             });
             if (bad) { frappe.msgprint(__('A quantity is more than can be sent — fix the ones in red.')); return; }
@@ -6318,7 +6347,8 @@ window.so_show_fp_embroidery_prompt = function (sales_order, items, on_done) {
                 args: { sales_order: sales_order }
             })).then(r => {
                 dialog.hide();
-                window.so_show_fp_embroidery_prompt(sales_order, (r.message || {}).items || [], on_done);
+                window.so_show_fp_embroidery_prompt(sales_order, (r.message || {}).items || [], on_done,
+                    (r.message || {}).embroidery_send_allowance_percent);
                 if (on_done) on_done();
             });
         });

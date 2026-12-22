@@ -837,7 +837,11 @@ function show_po_full_piece_dashboard(frm) {
         callback: function (r) {
             if (!r.message) return;
             const { available_items, active_processes, sco_name } = r.message;
-            const send_list = available_items.filter(i => i.balance_avail > 0);
+            // An item already sent in full stays listed (Send Qty 0) while the send allowance leaves room.
+            const send_list = available_items.filter(i => i.balance_avail > 0 || (i.can_send > 0 && i.already_assigned > 0));
+            const send_pct = flt(r.message.embroidery_send_allowance_percent, 2);
+            const fp_pending = send_list.some(i => i.balance_avail > 0);
+            const fp_sum = (k) => flt(send_list.reduce((s, i) => s + flt(i[k], 2), 0), 2);
 
             const format_stage = (stage) => {
                 if (stage === "Received from Full Piece Jobber") {
@@ -867,18 +871,22 @@ function show_po_full_piece_dashboard(frm) {
             if (send_list.length > 0) {
                 html += `
                 <div class="fp-card">
-                    <div class="fp-card-header"><i class="fa fa-paper-plane"></i> 1. Dispatch New Batch to Jobber</div>
+                    <div class="fp-card-header"><i class="fa fa-paper-plane"></i> ${fp_pending ? '1. Dispatch New Batch to Jobber' : __('1. Send Extra Pieces (all pending qty is already sent)')}</div>
                     <div class="fp-card-body">
                         <div class="row"><div class="col-md-6" style="margin-bottom:15px;">
                             <label class="fp-label">Select Jobber (Supplier)</label>
                             <div id="fp-jobber-wrapper"></div>
                         </div></div>
+                        ${po_ewo_tx_note(send_pct)}
                         <table class="clean-table">
                             <thead><tr>
                                 <th>Item Details</th>
-                                <th class="text-right">Available</th>
+                                <th class="text-right">${r.message.is_subcontracted ? __('Received') : __('Ordered')}</th>
+                                <th class="text-right">${po_ewo_allowed_th(send_pct)}</th>
                                 <th class="text-right">Already Sent</th>
-                                <th width="110">Qty to Send</th>
+                                <th class="text-right">Pending</th>
+                                <th class="text-right">Can Send</th>
+                                <th width="110">Send Qty</th>
                             </tr></thead>
                             <tbody>
                                 ${send_list.map(i => {
@@ -886,19 +894,26 @@ function show_po_full_piece_dashboard(frm) {
                                     return `
                                 <tr data-item="${i.item_code}" data-name="${frappe.utils.escape_html(i.item_name)}">
                                     <td><b>${i.item_name}</b><br><small class="text-muted">${i.item_code}</small></td>
-                                    <td class="text-right font-weight-bold">${balance_avail}</td>
+                                    <td class="text-right">${flt(i.stock_in_factory, 2)}</td>
+                                    <td class="text-right">${flt(i.allowed_qty, 2)}</td>
                                     <td class="text-right text-muted">${flt(i.already_assigned, 2)}</td>
-                                    <td><input type="number" class="qty-field fp-qty" value="${balance_avail}" data-max="${balance_avail}" min="0"></td>
+                                    <td class="text-right font-weight-bold">${balance_avail}</td>
+                                    <td class="text-right">${flt(i.can_send, 2)}</td>
+                                    <td><input type="number" class="qty-field fp-qty" value="${balance_avail}" data-pending="${balance_avail}" data-max="${flt(i.can_send, 2)}" min="0"></td>
                                 </tr>`;
                                 }).join('')}
                             </tbody>
                             <tfoot><tr style="font-weight:700; background:#f5f7fa;">
                                 <td class="text-right">Total · ${send_list.length} items</td>
-                                <td class="text-right">${flt(send_list.reduce((s, i) => s + flt(i.balance_avail, 2), 0), 2)}</td>
-                                <td class="text-right">${flt(send_list.reduce((s, i) => s + flt(i.already_assigned, 2), 0), 2)}</td>
-                                <td class="text-right cc-live-total" data-sum=".fp-qty" data-dp="2">${flt(send_list.reduce((s, i) => s + flt(i.balance_avail, 2), 0), 2)}</td>
+                                <td class="text-right">${fp_sum('stock_in_factory')}</td>
+                                <td class="text-right">${fp_sum('allowed_qty')}</td>
+                                <td class="text-right">${fp_sum('already_assigned')}</td>
+                                <td class="text-right">${fp_sum('balance_avail')}</td>
+                                <td class="text-right">${fp_sum('can_send')}</td>
+                                <td class="text-right cc-live-total" data-sum=".fp-qty" data-dp="2">${fp_sum('balance_avail')}</td>
                             </tr></tfoot>
                         </table>
+                        <div class="po-ewo-tx-extra" style="font-size:12px;margin-top:4px;"></div>
                         <div class="text-right mt-3">
                             <button class="btn btn-primary btn-sm" id="btn-fp-send-pre">Create Transfer Documents <i class="fa fa-arrow-right ml-1"></i></button>
                         </div>
@@ -1021,11 +1036,8 @@ function show_po_full_piece_dashboard(frm) {
             //     });
             // });
 
-            // "Qty to Send" can't exceed Available — you can't send stock you don't have.
-            dialog.$wrapper.on('input', '.fp-qty', function () {
-                const max = parseFloat($(this).data('max'));
-                if (!isNaN(max) && (parseFloat($(this).val()) || 0) > max) $(this).val(max);
-            });
+            // "Send Qty" can't exceed Can Send (pending + send allowance).
+            po_ewo_tx_bind(dialog.$wrapper, '.fp-qty');
 
             dialog.$wrapper.on('click', '#btn-fp-send-pre', function () {
                 const jobber = dialog.$wrapper.find('input[data-fieldname="fp_jobber"]').val();
@@ -1158,6 +1170,35 @@ function show_po_full_piece_dashboard(frm) {
     });
 }
 
+// Embroidery send prompts (Panel + Full Piece): the send allowance note, and a live line under the table when a
+// qty goes over what is still pending. The most a line may send is ordered × (1 + Admin Settings › Embroidery Send
+// Allowance %) less what is already sent — worked out by the server, which enforces it (so_embroidery.allowed_qty).
+function po_ewo_tx_note(pct) {
+    return `<div style="margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#f4f5f7;font-size:12px;line-height:1.5;">${flt(pct) > 0
+        ? __('Send allowance <b>{0}%</b> (Admin Settings › Embroidery Send Allowance): up to {0}% more than ordered may be sent. <b>Allowed</b> is the most a line can send in total; <b>Can Send</b> is what is still open. Send Qty starts at the pending qty — type more to send extra.', [flt(pct, 2)])
+        : __('No send allowance (Admin Settings › Embroidery Send Allowance is 0) — at most the pending qty can be sent.')}</div>`;
+}
+const po_ewo_allowed_th = (pct) => flt(pct) > 0 ? __('Allowed (+{0}%)', [flt(pct, 2)]) : __('Allowed');
+// Inputs carry data-max (Can Send) and data-pending. `counts` says whether a row is being sent (ticked).
+function po_ewo_tx_bind($wrapper, input, counts) {
+    const refresh = () => {
+        let extra = 0;
+        $wrapper.find(input).each(function () {
+            if (!counts || counts($(this))) extra += Math.max(0, flt($(this).val()) - flt($(this).attr('data-pending')));
+        });
+        $wrapper.find('.po-ewo-tx-extra').html(extra > 0.0005
+            ? `<span style="color:#c2410c;font-weight:600;">${__('Sending {0} more than pending (within the allowance).', [flt(extra, 2)])}</span>` : '');
+    };
+    $wrapper.on('input', input, function () {
+        const max = parseFloat($(this).attr('data-max'));
+        if (!isNaN(max) && flt($(this).val()) > max) {
+            $(this).val(max);
+            frappe.show_alert({ message: __('At most {0} can be sent.', [max]), indicator: 'orange' });
+        }
+    });
+    $wrapper.on('input change', input + ', input[type="checkbox"]', refresh);
+}
+
 // Embroidery receive prompts (Panel + Full Piece) — the same table as the Order Flow dashboard
 // (order_flow.js of_ewo_rx_*): Sent | Allowed (+X%) | Received | At Jobber | Can Receive | Receiving Now.
 // A line may receive, in total, up to sent × (1 + Admin Settings › Embroidery Receive Allowance %) — the
@@ -1246,7 +1287,11 @@ function show_panel_process_dashboard(frm) {
         callback: function (r) {
             if (!r.message) return;
             const { all_items, active_processes, sco_name } = r.message;
-            const pending_list = all_items.filter(i => i.pending_qty > 0);
+            // An item already sent in full stays listed (Send Qty 0) while the send allowance leaves room.
+            const pending_list = all_items.filter(i => i.pending_qty > 0 || (i.can_send > 0 && i.collected_qty > 0));
+            const send_pct = flt(r.message.embroidery_send_allowance_percent, 2);
+            const any_pending = pending_list.some(i => i.pending_qty > 0);
+            const pw_sum = (k) => flt(pending_list.reduce((s, i) => s + flt(i[k], 2), 0), 2);
 
             // Styling (Consolidated for easier management)
             const css_styles = `
@@ -1268,12 +1313,14 @@ function show_panel_process_dashboard(frm) {
             if (pending_list.length > 0) {
                 html += `
                 <div class="pd-card">
-                    <div class="pd-header text-danger"><i class="fa fa-arrow-circle-o-down mr-2"></i> 1. Start New Panel Batch</div>
+                    <div class="pd-header text-danger"><i class="fa fa-arrow-circle-o-down mr-2"></i> ${any_pending ? '1. Start New Panel Batch' : __('1. Send Extra Panels (all ordered qty is already sent)')}</div>
                     <div class="p-3" style="background:#fff9f9">
+                        ${po_ewo_tx_note(send_pct)}
                         <table class="table table-bordered table-sm bg-white mb-2 shadow-sm">
                             <thead><tr class="small">
                                 <th class="text-center" width="40"><input type="checkbox" id="pw-select-all" ></th>
-                                <th>Item Details</th><th class="text-right">Max Pending</th><th width="100">Send Qty</th>
+                                <th>Item Details</th><th class="text-right">Ordered</th><th class="text-right">${po_ewo_allowed_th(send_pct)}</th>
+                                <th class="text-right">Already Sent</th><th class="text-right">Pending</th><th class="text-right">Can Send</th><th width="100">Send Qty</th>
                             </tr></thead>
                             <tbody>
                             ${pending_list.map(i => {
@@ -1282,18 +1329,27 @@ function show_panel_process_dashboard(frm) {
                                 <tr data-item="${i.item_code}" data-name="${frappe.utils.escape_html(i.item_name)}">
                                     <td class="text-center"><input type="checkbox" class="pw-new-check"></td>
                                     <td><b>${i.item_name}</b><br><small class="text-muted">${i.item_code}</small></td>
-                                    <td class="text-right">${pending_qty}</td>
-                                    <td><input type="number" class="form-control form-control-sm text-right pw-qty-input" value="${pending_qty}" data-max="${pending_qty}"></td>
+                                    <td class="text-right">${flt(i.ordered_qty, 2)}</td>
+                                    <td class="text-right">${flt(i.allowed_qty, 2)}</td>
+                                    <td class="text-right text-muted">${flt(i.collected_qty, 2)}</td>
+                                    <td class="text-right font-weight-bold">${pending_qty}</td>
+                                    <td class="text-right">${flt(i.can_send, 2)}</td>
+                                    <td><input type="number" class="form-control form-control-sm text-right pw-qty-input" value="${pending_qty}" min="0" data-pending="${pending_qty}" data-max="${flt(i.can_send, 2)}"></td>
                                 </tr>`;
                             }).join('')}
                             </tbody>
                             <tfoot><tr style="font-weight:700; background:#f5f7fa;">
                                 <td></td>
                                 <td class="text-right">Total · ${pending_list.length} items</td>
-                                <td class="text-right">${flt(pending_list.reduce((s, i) => s + flt(i.pending_qty, 2), 0), 2)}</td>
-                                <td class="text-right cc-live-total" data-sum=".pw-qty-input" data-dp="2">${flt(pending_list.reduce((s, i) => s + flt(i.pending_qty, 2), 0), 2)}</td>
+                                <td class="text-right">${pw_sum('ordered_qty')}</td>
+                                <td class="text-right">${pw_sum('allowed_qty')}</td>
+                                <td class="text-right">${pw_sum('collected_qty')}</td>
+                                <td class="text-right">${pw_sum('pending_qty')}</td>
+                                <td class="text-right">${pw_sum('can_send')}</td>
+                                <td class="text-right cc-live-total" data-sum=".pw-qty-input" data-dp="2">${pw_sum('pending_qty')}</td>
                             </tr></tfoot>
                         </table>
+                        <div class="po-ewo-tx-extra" style="font-size:12px;margin-bottom:6px;"></div>
                         <div class="text-right"><button class="btn btn-danger btn-sm" id="btn-pw-start"><i class="fa fa-plus"></i> Initialize Batch</button></div>
                     </div>
                 </div>`;
@@ -1371,11 +1427,8 @@ function show_panel_process_dashboard(frm) {
                 });
             };
 
-            // "Send Qty" can't exceed Max Pending.
-            dialog.$wrapper.on('input', '.pw-qty-input', function () {
-                const max = parseFloat($(this).data('max'));
-                if (!isNaN(max) && (parseFloat($(this).val()) || 0) > max) $(this).val(max);
-            });
+            // "Send Qty" can't exceed Can Send (pending + send allowance).
+            po_ewo_tx_bind(dialog.$wrapper, '.pw-qty-input', ($i) => $i.closest('tr').find('.pw-new-check').is(':checked'));
 
             // Listener for Initialization (Part 1)
             dialog.$wrapper.on('click', '#btn-pw-start', function () {
