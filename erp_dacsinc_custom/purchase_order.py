@@ -5993,6 +5993,8 @@ def get_panel_work_summary(po_name):
             else:
                 qty_in_progress[i.item_code] = qty_in_progress.get(i.item_code, 0) + i.ordered_qty
 
+    from erp_dacsinc_custom.so_embroidery import allowed_qty, send_allowance_pct
+    send_pct = send_allowance_pct()
     # 5. Build final "Incoming/Summary" table
     processed_items = []
     for item in all_items:
@@ -6004,6 +6006,9 @@ def get_panel_work_summary(po_name):
         item['progress_qty'] = prog
         item['collected_qty'] = total_collected 
         item['pending_qty'] = max(0, item.ordered_qty - total_collected)
+        # up to ordered + Embroidery Send Allowance % may go in all (so_embroidery.allowed_qty)
+        item['allowed_qty'] = allowed_qty(item.ordered_qty, send_pct)
+        item['can_send'] = flt(max(0, item['allowed_qty'] - total_collected), 3)
         processed_items.append(item)
 
     # 6. Build final "Active Process" details for HTML
@@ -6016,7 +6021,8 @@ def get_panel_work_summary(po_name):
             # ----------------------------------------------------
             active_processes.append(p)
 
-    return { "all_items": processed_items, "active_processes": active_processes, "sco_name": sco_name }
+    return { "all_items": processed_items, "active_processes": active_processes, "sco_name": sco_name,
+             "embroidery_send_allowance_percent": send_pct }
 
 
 
@@ -6064,10 +6070,35 @@ def get_panel_work_summary(po_name):
 
 import json
 
+def _check_panel_send(po_name, items, notes=""):
+    """A new Panel batch against the same figures as its prompt (get_panel_work_summary): ordered + Embroidery Send
+    Allowance %, less what is already sent. The Purchase Order row is locked, so two people (or a double click)
+    can't send the same qty twice. Returns the notes, with a line for what goes beyond the ordered qty."""
+    from erp_dacsinc_custom.so_embroidery import over_send_note, send_allowance_pct, throw_over_send
+
+    wanted = defaultdict(float)
+    for i in items:
+        wanted[i.get("item_code")] += flt(i.get("qty_to_send"))
+    if not any(q > 0 for q in wanted.values()):
+        frappe.throw(_("Enter a quantity greater than 0 for at least one item."))
+    frappe.db.sql("SELECT name FROM `tabPurchase Order` WHERE name = %s FOR UPDATE", po_name)
+    pct = send_allowance_pct()
+    rows = {r.item_code: r for r in get_panel_work_summary(po_name)["all_items"]}
+    for item_code, qty in wanted.items():
+        r = rows.get(item_code)
+        if not r:
+            frappe.throw(_("Item {0} is not on {1}.").format(item_code, po_name))
+        if qty > flt(r.can_send) + 0.001:
+            throw_over_send(item_code, qty, r.can_send, r.ordered_qty, pct, r.collected_qty)
+    return over_send_note(notes, [(ic, flt(rows[ic].collected_qty) + q, rows[ic].ordered_qty) for ic, q in wanted.items()], pct)
+
+
 @frappe.whitelist()
 def create_embroidery_work_order(po_name, sco_name, items_to_send, notes="", supplier=None, panel_jobber=None, type="Normal Embroidery", stage="Pre-Receipt", attachment_urls=None):
     items = json.loads(items_to_send)
     po_doc = frappe.get_doc("Purchase Order", po_name)
+    if type == "Panel Job Work":
+        notes = _check_panel_send(po_name, items, notes)
 
     ewo = frappe.new_doc("Embroidery Work Order")
     ewo.purchase_order = po_name
@@ -6455,7 +6486,8 @@ def create_full_piece_receipt(ewo_name, items_data, notes=None):
         if row.pending_qty > 0.0:
             all_done = False
 
-    doc.notes = notes
+    if notes:   # added to what is there: the dispatch notes and the "sent over" line stay
+        doc.notes = (doc.notes + "\n" if doc.notes else "") + notes
     if over_notes:
         doc.notes = (doc.notes or "") + "\n• Received over sent qty within the {0}% Full Piece allowance — {1}.".format(
             _n(allow_pct), "; ".join(over_notes))
@@ -6531,8 +6563,15 @@ def create_full_piece_send(items_data, supplier, sco_name=None, po_name=None, no
 
     # A Sales Order line goes to Full Piece embroidery once, whether from
     # this PO or straight from the Sales Order's stock — see so_embroidery.
-    from erp_dacsinc_custom.so_embroidery import validate_po_fp_send
-    validate_po_fp_send(final_po_name, items)
+    # The PO row is locked so the same qty can't be sent twice at once.
+    from erp_dacsinc_custom.so_embroidery import over_send_note, send_allowance_pct, validate_po_fp_send
+    wanted = defaultdict(float)
+    for i in items:
+        wanted[i.get('item_code')] += flt(i.get('qty'))
+    frappe.db.sql("SELECT name FROM `tabPurchase Order` WHERE name = %s FOR UPDATE", final_po_name)
+    rows = validate_po_fp_send(final_po_name, wanted)
+    notes = over_send_note(notes,
+        [(ic, flt(rows[ic]["already_assigned"]) + q, rows[ic]["ordered_qty"]) for ic, q in wanted.items()], send_allowance_pct())
 
     ewo = frappe.new_doc("Embroidery Work Order")
     ewo.subcontracting_order = sco_name
@@ -6893,8 +6932,19 @@ def get_full_piece_dashboard_data(po_name):
     else:
         items_source = frappe.get_all("Purchase Order Item", filters={"parent": po_name}, fields=["item_code", "item_name", "received_qty", "qty"])
 
-    available_items = []
+    # One row per item: a Work Order is by item, so lines of the same item share one "already sent".
+    by_item = {}
     for item in items_source:
+        t = by_item.setdefault(item.item_code, frappe._dict(item_code=item.item_code, item_name=item.item_name, qty=0.0, received_qty=0.0))
+        t.qty += flt(item.qty)
+        t.received_qty += flt(item.received_qty)
+
+    # Up to Admin Settings › Embroidery Send Allowance % more than ordered may go in all.
+    from erp_dacsinc_custom.so_embroidery import allowed_qty, cap_po_fp_balance, send_allowance_pct
+    send_pct = send_allowance_pct()
+
+    available_items = []
+    for item in by_item.values():
         already_sent_to_fp = flt(qty_assigned_to_fp.get(item.item_code, 0))
         
         if po_doc.is_subcontracted == 0:
@@ -6905,22 +6955,29 @@ def get_full_piece_dashboard_data(po_name):
             total_basis = max(flt(item.received_qty), flt(qty_returned_from_panel.get(item.item_code, 0)))
 
         balance = total_basis - already_sent_to_fp
+        # The allowance is on the ordered part of what is here, so panels already sent with an extra
+        # don't earn a second extra; whatever is here may always go.
+        allowed = max(total_basis, allowed_qty(min(total_basis, item.qty), send_pct))
         
         available_items.append({
             "item_code": item.item_code,
             "item_name": item.item_name,
+            "ordered_qty": flt(item.qty),
             "stock_in_factory": int(total_basis), 
             "already_assigned": int(already_sent_to_fp),
-            "balance_avail": int(balance) if balance > 0 else 0
+            "balance_avail": int(balance) if balance > 0 else 0,
+            "allowed_qty": int(allowed),
+            "can_send": int(max(0, allowed - already_sent_to_fp)),
         })
 
     # Capped by what each item's Sales Order still has left to send, so qty
     # already sent straight from the Sales Order is not offered again here.
-    from erp_dacsinc_custom.so_embroidery import cap_po_fp_balance
     available_items = cap_po_fp_balance(po_name, available_items)
 
     return {
         "available_items": available_items,
+        "is_subcontracted": po_doc.is_subcontracted,
+        "embroidery_send_allowance_percent": send_pct,
         "active_processes": full_piece_processes,
         "sco_name": sco_name
     }

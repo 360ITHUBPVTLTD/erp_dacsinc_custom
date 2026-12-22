@@ -17,9 +17,14 @@ PO can be sent from that PO's own Full Piece dashboard; whatever was sent
 there must not be offered again here, and vice versa. Both sides read the
 same per-(sales_order, item_code) total from fp_sent_by_so_item and cap what
 they offer by what the line still has left (so_fp_remaining).
+
+A few pieces more than ordered may go, up to Admin Settings › Embroidery Send
+Allowance (%) — send_allowance_pct / allowed_qty below are the one rule for
+every send prompt (Panel, Full Piece, Sales Order).
 """
 
 import json
+import math
 from collections import defaultdict
 
 import frappe
@@ -110,6 +115,40 @@ def _ensure_ewo_item_source_field():
         "insert_after": "pending_qty",
     })
     dt.save()
+
+
+def send_allowance_pct():
+    """Admin Settings 'Embroidery Send Allowance (%)' — how much over the ordered qty may be sent to an embroidery
+    jobber (default 30; 0 = exact). Read from the Singles table so it works between a deploy and its migrate."""
+    row = frappe.db.sql(
+        "SELECT value FROM tabSingles WHERE doctype='Admin Settings' AND field='embroidery_send_allowance_percent' LIMIT 1")
+    return flt(row[0][0]) if row and row[0][0] not in (None, "") else 30.0
+
+
+def allowed_qty(base, pct):
+    """The most that may be sent in all against `base`: base + pct %. A whole-number qty stays whole (30% of 3 is
+    0.9, so no extra piece), as on the receive prompts."""
+    cap = flt(base) * (1 + flt(pct) / 100)
+    return float(math.floor(cap + 1e-6)) if flt(base) == int(flt(base)) else flt(cap, 2)
+
+
+def over_send_note(notes, lines, pct):
+    """The work order's notes, plus a line when something goes beyond the ordered qty.
+    lines: [(item_code, sent in all, ordered)]."""
+    notes = notes or ""
+    over = [f"{item}: {flt(total, 2):g} sent vs {flt(base, 2):g} ordered" for item, total, base in lines
+            if flt(total) - flt(base) > 0.0005]
+    if over:
+        notes += ("\n" if notes else "") + f"• Sent over the ordered qty within the {flt(pct, 2):g}% allowance — {'; '.join(over)}."
+    return notes
+
+
+def throw_over_send(item_code, qty, can_send, base, pct, sent, received=False):
+    msg = _("Cannot send {0} of {1}. You can send {2} now — {3} received + {4}% allowance, {5} already sent.") if received \
+        else _("Cannot send {0} of {1}. You can send {2} now — {3} ordered + {4}% allowance, {5} already sent.")
+    frappe.throw(msg.format(
+        f"{flt(qty, 2):g}", item_code, f"{flt(can_send, 2):g}", f"{flt(base, 2):g}", f"{flt(pct, 2):g}", f"{flt(sent, 2):g}"),
+        title=_("More than can be sent"))
 
 
 def fp_sent_by_so_item(sales_orders):
@@ -226,6 +265,34 @@ def so_fp_remaining(line, sent):
     already = max(flt(line.get("delivered_qty")),
                   flt(sent.get("so_direct")) + flt(sent.get("po_linked")))
     return max(0.0, flt(line.get("qty")) - already)
+
+
+def so_fp_send_room(line, sent, pct):
+    """so_fp_remaining with the send allowance: up to ordered + pct %. A fully delivered line gets no extra."""
+    qty, delivered = flt(line.get("qty")), flt(line.get("delivered_qty"))
+    if delivered >= qty - 0.0005:
+        return 0.0
+    already = max(delivered, flt(sent.get("so_direct")) + flt(sent.get("po_linked")))
+    return max(0.0, allowed_qty(qty, pct) - already)
+
+
+def _free_for_order(sales_order, item_codes):
+    """{item_code: qty} on the shelf that this order may still take: on hand in the hold warehouse less everything
+    held there (stock_hold: Pick Lists, goods at a jobber, material bought for an order), except what was bought for
+    this very order."""
+    from erp_dacsinc_custom import stock_hold
+
+    codes = [c for c in item_codes if c]
+    if not codes:
+        return {}
+    actual, holds = stock_hold.on_hand(codes), stock_hold.holds_for(codes)
+    out = {}
+    for code in codes:
+        on_hand = flt(actual.get(code))
+        held = sum(got for h, got in stock_hold.allocate(holds.get(code, []), on_hand)
+                   if not (h["kind"] == "earmark" and h.get("sales_order") == sales_order))
+        out[code] = flt(max(0.0, on_hand - held), 3)
+    return out
 
 
 def _draft_pick_list_rows(sales_order, item_code):
@@ -395,6 +462,11 @@ def _so_fp_rows(sales_order):
     Full Piece jobber. Free stock nobody picked cannot (pick it first), a
     submitted Pick List can be reverted to draft first (as long as no
     Delivery Note has been made from it), and delivered qty never can.
+
+    The send allowance (extra_sendable) goes on top of that: a few pieces
+    more than ordered, once the draft Pick Lists cover all that is left of
+    the ordered qty. Those extra pieces are on no Pick List, so they come
+    from free stock only — never from what is held for another order.
     """
     so = frappe.get_doc("Sales Order", sales_order)
     names = {}
@@ -402,6 +474,7 @@ def _so_fp_rows(sales_order):
         names.setdefault(it.item_code, it.item_name)
     totals = so_line_totals(sales_order)
     sent_map = fp_sent_by_so_item([sales_order])
+    pct = send_allowance_pct()
 
     rows = []
     for item_code, line in totals.items():
@@ -427,11 +500,20 @@ def _so_fp_rows(sales_order):
             "draft_pick_lists": [src["pick_list"] for src in draft_sources],
             "sendable": sendable,
             "from_draft_pick_list": sendable,
+            "allowed_qty": allowed_qty(line["qty"], pct),
+            # extra pieces: only with (or after) an embroidery send that covers the whole ordered qty
+            "extra_sendable": flt(so_fp_send_room(line, sent, pct) - remaining, 3)
+                if remaining - sendable < 0.001 and (sendable > 0.001 or flt(sent.get("so_direct")) + flt(sent.get("po_linked")) > 0.001) else 0.0,
             # Submitted Pick Lists: revertable (no DN) vs locked (DN made).
             "submitted_pick_lists": submitted if remaining > 0.001 else [],
             # Every trip for this item on this order: sent → received.
             "embroidery_history": history,
         })
+    free = _free_for_order(sales_order, [r["item_code"] for r in rows if r["extra_sendable"] > 0.001])
+    for r in rows:
+        room = max(0.0, min(r["extra_sendable"], free.get(r["item_code"], 0.0)))
+        r["extra_sendable"] = float(math.floor(room + 1e-6)) if r["qty"] == int(r["qty"]) else flt(room, 3)
+        r["can_send"] = flt(r["sendable"] + r["extra_sendable"], 3)
     return so, rows
 
 
@@ -486,6 +568,7 @@ def get_so_fp_embroidery_items(sales_order):
     so, rows = _so_fp_rows(sales_order)
     return {
         "items": rows,
+        "embroidery_send_allowance_percent": send_allowance_pct(),
         "can_create": bool(so.docstatus == 1 and so.status not in ("Closed", "Completed")
                            and frappe.has_permission("Embroidery Work Order", "create")),
     }
@@ -532,12 +615,14 @@ def create_so_fp_embroidery(sales_order, items, supplier, notes=None, attachment
         r = by_item.get(item_code)
         if not r:
             frappe.throw(_("Item {0} is not on Sales Order {1}.").format(item_code, sales_order))
-        if qty > r["sendable"] + 0.001:
+        if qty > r["can_send"] + 0.001:
             frappe.throw(_(
                 "Only {0} of {1} can be sent now — only qty on a DRAFT Pick List of this order can go to "
-                "embroidery ({2} on draft Pick Lists, {3} still to send on this order). Create a Pick List "
-                "first, or revert a submitted one to draft (not possible once a Delivery Note is made)."
-            ).format(r["sendable"], item_code, r["draft_pick_qty"], r["remaining"]))
+                "embroidery ({2} on draft Pick Lists, {3} still to send on this order), plus {4} extra from free "
+                "stock within the {5}% send allowance. Create a Pick List first, or revert a submitted one to "
+                "draft (not possible once a Delivery Note is made)."
+            ).format(f"{r['can_send']:g}", item_code, f"{r['draft_pick_qty']:g}", f"{r['remaining']:g}", f"{r['extra_sendable']:g}",
+                     f"{send_allowance_pct():g}"))
 
     ewo = frappe.new_doc("Embroidery Work Order")
     ewo.saels_order_id = sales_order
@@ -545,11 +630,14 @@ def create_so_fp_embroidery(sales_order, items, supplier, notes=None, attachment
     ewo.full_piece_jobber = supplier
     ewo.full_piece_stage = SENT_STAGE
     ewo.date = nowdate()
-    ewo.notes = notes
+    ewo.notes = over_send_note(notes,
+        [(ic, q + by_item[ic]["sent_from_so"] + by_item[ic]["sent_from_po"], by_item[ic]["qty"]) for ic, q in wanted.items()],
+        send_allowance_pct())
     # Which draft Pick List(s) each item's qty is claimed from (FIFO,
     # oldest first) — computed now, under the same Sales Order lock, so it
-    # can never disagree with the cap just checked above (which is draft
-    # Pick List qty only, so every unit sent holds a Pick List).
+    # can never disagree with the cap just checked above. Every unit of the
+    # ordered qty holds a Pick List; extra pieces (send allowance) are on
+    # none and are held as goods at the jobber (stock_hold).
     claims_by_item = {}
     for item_code, qty in wanted.items():
         sources, _unused = _consume_draft_pick_lists_for_embroidery(sales_order, item_code, qty)
@@ -595,10 +683,11 @@ def create_so_fp_embroidery(sales_order, items, supplier, notes=None, attachment
 def cap_po_fp_balance(po_name, available_items):
     """
     PO-side counterpart of the rule above, applied to the PO Full Piece
-    dashboard's available_items (purchase_order.get_full_piece_dashboard_data):
-    each item's balance_avail is capped by what its Sales Order(s) still
-    have left to send once Sales-Order-raised EWOs are counted too.
-    Items on lines with no Sales Order are left as they are.
+    dashboard's available_items (purchase_order.get_full_piece_dashboard_data,
+    one row per item): `balance_avail` (what is left of the ordered qty) and
+    `can_send` (that plus the send allowance) are each capped by what the
+    item's Sales Order(s) still have left once Sales-Order-raised EWOs are
+    counted too. Items on lines with no Sales Order are left as they are.
     """
     so_by_item = defaultdict(set)
     for r in frappe.db.sql("""
@@ -613,39 +702,42 @@ def cap_po_fp_balance(po_name, available_items):
     all_sos = set().union(*so_by_item.values())
     sent_map = fp_sent_by_so_item(all_sos)
     totals = {so: so_line_totals(so) for so in all_sos}
+    pct = send_allowance_pct()
 
-    # One budget per item, spent down across rows: a Subcontract PO lists the
-    # same finished good once per Sales Order line, and each row being offered
-    # the whole of what is left would let the rows together exceed it.
-    budget = {}
     for it in available_items:
         item_code = it.get("item_code")
-        sos = so_by_item.get(item_code)
-        if not sos:
+        lines = [(totals[so].get(item_code, {}), sent_map.get((so, item_code), {})) for so in so_by_item.get(item_code, ())]
+        if not lines:
             continue
-        if item_code not in budget:
-            budget[item_code] = sum(so_fp_remaining(totals[so].get(item_code, {}),
-                                                    sent_map.get((so, item_code), {})) for so in sos)
-        if budget[item_code] < flt(it.get("balance_avail")):
-            it["balance_avail"] = int(budget[item_code])
-            it["capped_by_so"] = 1
-        budget[item_code] = max(0.0, budget[item_code] - flt(it.get("balance_avail")))
+        for key, left in (("balance_avail", sum(so_fp_remaining(line, sent) for line, sent in lines)),
+                          ("can_send", sum(so_fp_send_room(line, sent, pct) for line, sent in lines))):
+            if left < flt(it.get(key)):
+                it[key] = int(left + 1e-6)
+                it["capped_by_so"] = 1
     return available_items
 
 
-def validate_po_fp_send(po_name, items):
-    """Server-side check for purchase_order.create_full_piece_send, same cap as cap_po_fp_balance."""
-    wanted = defaultdict(float)
-    for i in items:
-        wanted[i.get("item_code")] += flt(i.get("qty"))
-    capped = cap_po_fp_balance(po_name, [
-        {"item_code": ic, "balance_avail": q} for ic, q in wanted.items()])
-    for it in capped:
-        if it.get("capped_by_so") and wanted[it["item_code"]] > flt(it["balance_avail"]) + 0.001:
+def validate_po_fp_send(po_name, wanted):
+    """Server-side check for purchase_order.create_full_piece_send, against the same figures as the prompt.
+    wanted: {item_code: qty}. Returns {item_code: dashboard row}."""
+    from erp_dacsinc_custom.purchase_order import get_full_piece_dashboard_data
+
+    data = get_full_piece_dashboard_data(po_name)
+    rows = {r["item_code"]: r for r in data["available_items"]}
+    for item_code, qty in wanted.items():
+        r = rows.get(item_code)
+        if not r:
+            frappe.throw(_("Item {0} is not on {1}.").format(item_code, po_name))
+        if qty <= flt(r["can_send"]) + 0.001:
+            continue
+        if r.get("capped_by_so"):
             frappe.throw(_(
-                "Only {0} of {1} can still go to Full Piece embroidery for its Sales Order — "
+                "Only {0} of {1} can still go to Full Piece embroidery for its Sales Order (ordered + {2}% allowance) — "
                 "the rest has already been sent, from this Purchase Order or straight from the Sales Order."
-            ).format(it["balance_avail"], it["item_code"]))
+            ).format(r["can_send"], item_code, f"{send_allowance_pct():g}"))
+        throw_over_send(item_code, qty, r["can_send"], r["stock_in_factory"], send_allowance_pct(), r["already_assigned"],
+                        received=bool(data["is_subcontracted"]))
+    return rows
 
 
 def _so_direct_ewo_rows(sales_order=None, item_code=None, pick_list_like=None):

@@ -35,6 +35,37 @@ on the Sales Tracker's or Job Work tab's Embroidery - FP subtab.
 
 Only Full Piece is sent from a Sales Order. Panel work stays on the PO side.
 
+## Embroidery sending allows a configurable extra (Panel and Full Piece)
+
+A few pieces more than ordered may go to the embroidery jobber (spares for damage), up to **Admin Settings ›
+Purchase › "Embroidery Send Allowance (%)"** (`embroidery_send_allowance_percent`, default 30; 0 = exact). One rule
+for every send, in `so_embroidery.py`: `send_allowance_pct` and `allowed_qty` — ordered + %, and a whole-number qty
+stays whole (30% of 1 or 3 gives no extra piece, 4 gives 1).
+
+| Prompt | Allowance on | Checked on the server by |
+|---|---|---|
+| PO › Panel Job Work › *Start New Panel Batch* | the PO / Subcontracting Order qty | `purchase_order._check_panel_send` |
+| PO › Full Piece Job Work › *Dispatch New Batch* | what is here: received (Subcontract PO) or ordered (direct PO) | `so_embroidery.validate_po_fp_send` |
+| Sales Order / Sales Tracker › *Send to Embroidery* | the Sales Order qty, extra from free stock only | `create_so_fp_embroidery` |
+
+- Columns: Ordered (or Received) · **Allowed (+X%)** · Already Sent · Pending · **Can Send** · Send Qty. A note states
+  the %. Send Qty starts at the pending qty; more has to be typed, and an orange line says how many are extra.
+- **Everything already sent?** The line stays listed with Send Qty 0 while the allowance leaves room, so spares can go
+  later. The card is then titled "Send Extra Panels / Pieces". `pending` itself never counts extras.
+- **No extra on an extra.** On a Subcontract PO the Full Piece allowance is on the ordered part of what came in
+  (`max(basis, allowed_qty(min(basis, ordered)))`), so panels already sent 30% over don't earn another 30%.
+- **The Sales Order caps the PO's Full Piece sends** with the same allowance (`so_fp_send_room`); a fully delivered
+  line gets no extra.
+- **From a Sales Order, the extra comes from free stock** (`_free_for_order`: on hand less what stock_hold holds,
+  except material bought for this very order), and only once the draft Pick Lists cover all that is left of the
+  ordered qty. It is on no Pick List; while out it is held as goods at the jobber (stock_hold), and it is free stock
+  again when it comes back.
+- Each PO send locks the Purchase Order row and re-checks, so a double click or two people can't send the same qty
+  twice (before this, a Panel send had no server check at all).
+- The work order's notes say what was sent over: "Sent over the ordered qty within the 30% allowance — …".
+- **Embroidery Transfers have no allowance**: they move free stock and have no ordered qty. The Panel *Send to Panel
+  Jobber* step (Step 2) asks no quantity: it is fixed when the batch is started.
+
 ## Embroidery receiving allows a configurable over-receipt (Panel and Full Piece)
 
 An embroidery jobber often returns a few extra pieces, so both **Panel** and **Full Piece** receiving
@@ -44,14 +75,16 @@ The server enforces that cap (`receive_panel_items` for Panel, `create_full_piec
 and records in the work order's notes whenever a line is received over what was sent; the progress shows
 the extra as `(+N extra)`. **Stock Transfer** receiving stays exact.
 
-All four receive prompts use the same table:
+The receive prompts use the same table:
 
 - Order Flow › **Embroidery - Panel** → *Receive from Panel Jobber* and › **Embroidery - Full Piece** →
   *Receive Back from Embroidery Jobber* (`order_flow.js`, `of_ewo_rx_html` / `of_ewo_rx_bind` /
   `of_ewo_rx_collect`);
 - the PO form's Panel *Step 3: Receive from Panel Jobber* and Full Piece *Receive Back from Embroidery
   Jobber* (`purchase_order.js`, `po_ewo_rx_html` / `po_ewo_rx_bind` — a copy, since the page script isn't
-  loaded on the form).
+  loaded on the form);
+- the Sales Order side's *Receive* (`so_receive_embroidery` in `sales_order.js`: embroidery history, Track Embroidery,
+  Available Stock / Incoming / Picked popups), for one line, with the same columns above one qty box.
 
 A note on top states the allowance %. Columns: **Sent · Allowed (+X%)** (the most the line can receive in
 total) **· Received** (so far) **· At Jobber** (sent − received) **· Can Receive** (allowed − received)
@@ -127,10 +160,10 @@ overlap rather than add.
 - **PO side**: `cap_po_fp_balance` caps `get_full_piece_dashboard_data`'s
   `balance_avail` by what the item's Sales Orders still have left. A
   Subcontract PO lists the same FG once per Sales Order line, so the
-  allowance is **one budget per item, spent down across those rows** (39,
-  40, then 10 once 30 were sent from SO-00144). If each row were offered
-  the whole remainder, the rows together could exceed it.
-  `create_full_piece_send` calls `validate_po_fp_send` with the same cap.
+  dashboard has **one row per item** (lines added up): a work order is by
+  item, and each line would otherwise show the whole "already sent".
+  `create_full_piece_send` calls `validate_po_fp_send`, which checks against
+  the dashboard's own figures.
 
 ## Only draft Pick List qty can be sent — and it holds that Pick List
 
@@ -204,8 +237,8 @@ Every send therefore claims from this order's own draft Pick Lists FIFO
   `picklist_html`): `next_action` reads `"held"` (ahead of `"submit"`), the
   Action column shows the hold note, and the Status column repeats it
   under the Draft pill.
-- The **Send to Embroidery** dialog itself: columns Ordered · Already Sent ·
-  On Draft Pick List · Can Send · Send Qty, a tick box per row, and the
+- The **Send to Embroidery** dialog itself: columns Ordered · Allowed ·
+  Already Sent · On Draft Pick List · Can Send (with "+ N extra") · Send Qty, a tick box per row, and the
   submitted Pick Lists of each item with Revert to Draft (or the DN that
   locks them). The widget's "Send to Embroidery" button appears when any
   line has draft Pick List qty, or a submitted Pick List with no DN.
@@ -239,7 +272,7 @@ went. Shown as one flag plus one line per trip:
   a clickable flag in Status — "Embroidery: N at jobber" or "N sent · all
   back". It opens `so_show_embroidery_history`: every trip (EWO, date,
   jobber, sent, received, at jobber) and, for a trip still out, its next
-  action in place — a qty + **Receive** calling
+  action in place — **Receive** (`so_receive_embroidery`, asks the qty) calling
   `purchase_order.create_full_piece_receipt` with the trip's `ewo_item`
   (which also releases the Pick List hold). Finished trips stay listed as
   ✓ Received, so the row never loses its history.
