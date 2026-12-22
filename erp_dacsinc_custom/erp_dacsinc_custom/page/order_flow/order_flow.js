@@ -3304,8 +3304,8 @@ class OrderFlow {
         // Dynamic context-aware search placeholder
         const placeholders = {
             tracker: __('Search Sales Order #, Customer PO #, Customer, Item…'),
-            purchase: __('Search Purchase Order #, Supplier, Sales Order, Item, LR Number…'),
-            jobwork: __('Search Job Work #, Supplier, Purchase Order, Sales Order…'),
+            purchase: __('Search PO / Receipt #, Supplier, Item name, Supplier Invoice No / Date, Sales Order…'),
+            jobwork: __('Search SCO PO / Receipt #, Jobber, Item name, Sales Order…'),
             stock: __('Search item code, item name…'),
             picklist: __('Search Pick List #, Customer, Sales Order, Item…'),
             billing: __('Search Sales Order #, Customer…'),
@@ -5173,6 +5173,8 @@ class OrderFlow {
                     ${r.so_customer_names ? `<div class="of-micro text-muted">${of_esc(r.so_customer_names)}</div>` : ''}</td>
                 <td>${of_po_links(r.purchase_orders)}
                     ${r.supplier_name ? `<div class="of-micro text-muted">${of_esc(r.supplier_name)}</div>` : ''}</td>
+                <td>${r.custom_supplier_invoice_no ? `<b>${of_esc(r.custom_supplier_invoice_no)}</b>` : (r.custom_supplier_invoice_date ? '' : '—')}
+                    ${r.custom_supplier_invoice_date ? `<div class="of-micro">${of_date(r.custom_supplier_invoice_date)}</div>` : ''}</td>
                 <td class="of-meta">${of_date(r.posting_date)}</td>
                 <td>${flt_of(r.is_return) ? `${of_qty(Math.abs(flt_of(r.qty)), 'neg')}<div class="of-micro text-muted">${__('returned')}</div>` : of_qty(r.qty, 'pos')}</td>
                 <td>${of_money(r.grand_total, r.currency)}</td>
@@ -5225,8 +5227,8 @@ class OrderFlow {
                 ${of_card('Receipts', 'inbox', `
                     <table class="of-table">
                         <thead><tr><th style="min-width:170px;">Receipt</th><th style="min-width:150px;">Supplier</th>
-                            <th>Sales Order</th><th>Against PO</th><th>Date</th><th>Received</th><th>Amount</th><th>Status</th></tr></thead>
-                        <tbody>${rc_rows || of_empty_row(8)}</tbody>
+                            <th>Sales Order</th><th>Against PO</th><th>${__('Supplier Invoice')}</th><th>Date</th><th>Received</th><th>Amount</th><th>Status</th></tr></thead>
+                        <tbody>${rc_rows || of_empty_row(9)}</tbody>
                     </table>`,
                 `<a class="of-btn of-btn--primary" href="/app/purchase-receipt/new" target="_blank">
                         <i class="fa fa-plus"></i> ${__('Create Purchase Receipt')}
