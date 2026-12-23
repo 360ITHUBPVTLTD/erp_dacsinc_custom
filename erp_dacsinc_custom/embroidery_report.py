@@ -1,6 +1,6 @@
 """Daily Embroidery Pending email (docs/embroidery-pending-report.md).
 
-Every evening (6 PM) the Admin gets one mail about Embroidery Work Orders: what was sent and moved today,
+Every evening (time: Admin Settings, report_schedule.py) the Admin gets one mail about Embroidery Work Orders: what was sent and moved today,
 and everything still pending, in five groups — Panel and Full Piece against an SCO / subcontract PO, Full Piece
 against a normal PO, Full Piece straight from a Sales Order, and direct embroidery (work type Stock Transfer).
 The full list goes as an Excel attachment.
@@ -15,6 +15,8 @@ import re
 import frappe
 from frappe import _
 from frappe.utils import add_days, cint, date_diff, escape_html, flt, formatdate, get_url, getdate, nowdate
+
+from erp_dacsinc_custom.report_schedule import when_text
 
 PANEL, FULL_PIECE, TRANSFER = "Panel Job Work", "Full Piece Job Work", "Stock Transfer"
 PANEL_CLOSED = "Returned to Jobber (Closed)"
@@ -554,7 +556,7 @@ def mail_html(d):
 
 	out.append(f'<div style="margin-top:18px;font-size:12px;color:{MUTED};{FONT}">'
 	           + _("Since = days from when the job was sent; red = more than {0} days. Every detail is in the attached Excel. "
-	               "Sent daily at 6 PM from the ERP.").format(OLD_DAYS) + "</div></div>")
+	               "Sent {1} from the ERP.").format(OLD_DAYS, when_text("embroidery_daily")) + "</div></div>")
 	return "".join(out)
 
 
@@ -681,12 +683,12 @@ def _subject(d):
 
 
 def _mail_data():
-	"""What the 6 PM mail shows: pending as of now, and today's sent / received."""
+	"""What the daily mail shows: pending as of now, and today's sent / received."""
 	return build(nowdate())
 
 
-def send(recipients=None):
-	d = _mail_data()
+def send(recipients=None, day=None):
+	d = build(day or nowdate())
 	recipients = recipients or _recipients()
 	if not recipients:
 		return 0
@@ -695,12 +697,10 @@ def send(recipients=None):
 	return len(recipients)
 
 
-def send_daily():
-	"""Scheduler (hooks.py, 6:00 PM): runs only when Admin Settings › Daily Embroidery Pending Email is ticked."""
-	if not cint(frappe.db.get_single_value("Admin Settings", "ewo_report_enabled")):
-		return
+def send_scheduled(day=None):
+	"""report_schedule.run_due, at the time set in Admin Settings › Daily Embroidery Pending Email."""
 	try:
-		send()
+		send(day=day)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Embroidery Pending Report")
 
@@ -736,7 +736,7 @@ def saved_recipients():
 
 @frappe.whitelist()
 def preview(report_date=None):
-	"""Admin Settings › Send Now shows this first: the 6 PM mail exactly as it will go (subject, saved Send To,
+	"""Admin Settings › Send Now shows this first: the daily mail exactly as it will go (subject, saved Send To,
 	body); the send happens only from the preview's Send button."""
 	_check_admin()
 	d = _mail_data()

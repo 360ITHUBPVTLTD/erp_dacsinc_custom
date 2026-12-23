@@ -10,14 +10,30 @@
   "export_letter_head",
   "ewo_report_section",
   "ewo_report_enabled",
+  "ewo_report_time",
   "ewo_report_recipients",
   "ewo_report_colbreak",
   "ewo_report_send_now",
+  "ewo_weekly_section",
+  "ewo_weekly_enabled",
+  "ewo_weekly_day",
+  "ewo_weekly_time",
+  "ewo_weekly_recipients",
+  "ewo_weekly_colbreak",
+  "ewo_weekly_send_now",
   "jobber_report_section",
   "jobber_report_enabled",
+  "jobber_report_time",
   "jobber_report_recipients",
   "jobber_report_colbreak",
   "jobber_report_send_now",
+  "jobber_weekly_section",
+  "jobber_weekly_enabled",
+  "jobber_weekly_day",
+  "jobber_weekly_time",
+  "jobber_weekly_recipients",
+  "jobber_weekly_colbreak",
+  "jobber_weekly_send_now",
   "sending_mails_for_sales_order_creation_section",
   "email_account",
   "send_email",
@@ -137,6 +153,7 @@
   "buying_settings_section",
   "allow_over_collecting_of_fg",
   "max_extra_rm_percent",
+  "max_rm_shortage_on_submit",
   "embroidery_send_allowance_percent",
   "embroidery_receive_allowance_percent",
   "po_price_check_section",
@@ -1031,10 +1048,17 @@
   },
   {
    "default": "0",
-   "description": "Every day at 6:00 PM: Embroidery Work Orders created today, received / moved today and still pending (Panel, Full Piece against SCO / PO / Sales Order, direct embroidery), with the full list as Excel.",
+   "description": "Every day at the time below: Embroidery Work Orders created today, received / moved today and still pending (Panel, Full Piece against SCO / PO / Sales Order, direct embroidery), with the full list as Excel.",
    "fieldname": "ewo_report_enabled",
    "fieldtype": "Check",
    "label": "Send Daily Embroidery Pending Email"
+  },
+  {
+   "default": "18:00:00",
+   "description": "The email goes once a day, within about 5 minutes of this time.",
+   "fieldname": "ewo_report_time",
+   "fieldtype": "Time",
+   "label": "Send At (daily)"
   },
   {
    "description": "Email IDs, one per line or separated by commas.",
@@ -1053,16 +1077,66 @@
    "label": "Send Now"
   },
   {
+   "fieldname": "ewo_weekly_section",
+   "fieldtype": "Section Break",
+   "label": "Weekly Embroidery Report Email"
+  },
+  {
+   "default": "0",
+   "description": "Once a week, by Work Order Type and by embroidery jobber: new jobs and pieces received back in the week, and total, received and pending of everything open, with the full list as Excel.",
+   "fieldname": "ewo_weekly_enabled",
+   "fieldtype": "Check",
+   "label": "Send Weekly Embroidery Report Email"
+  },
+  {
+   "default": "Saturday",
+   "description": "The email covers the 7 days ending on this day.",
+   "fieldname": "ewo_weekly_day",
+   "fieldtype": "Select",
+   "label": "Send On",
+   "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday"
+  },
+  {
+   "default": "18:30:00",
+   "description": "The email goes within about 5 minutes of this time.",
+   "fieldname": "ewo_weekly_time",
+   "fieldtype": "Time",
+   "label": "Send At (weekly)"
+  },
+  {
+   "description": "Email IDs, one per line or separated by commas. Empty = the daily email's Send To.",
+   "fieldname": "ewo_weekly_recipients",
+   "fieldtype": "Small Text",
+   "label": "Weekly Embroidery Report Email \u2014 Send To"
+  },
+  {
+   "fieldname": "ewo_weekly_colbreak",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Shows a preview for the 7 days ending today; send it from the preview (save first).",
+   "fieldname": "ewo_weekly_send_now",
+   "fieldtype": "Button",
+   "label": "Send Now"
+  },
+  {
    "fieldname": "jobber_report_section",
    "fieldtype": "Section Break",
    "label": "Daily Jobber Report Email"
   },
   {
    "default": "0",
-   "description": "Every day at 6:00 PM: stitching jobbers' open SCO POs \u2014 ordered, received back and pending per jobber, what was received / raised / sent today, with the full list as Excel.",
+   "description": "Every day at the time below: stitching jobbers' open SCO POs \u2014 ordered, received back and pending per jobber, what was received / raised / sent today, with the full list as Excel.",
    "fieldname": "jobber_report_enabled",
    "fieldtype": "Check",
    "label": "Send Daily Jobber Report Email"
+  },
+  {
+   "default": "18:00:00",
+   "description": "The email goes once a day, within about 5 minutes of this time.",
+   "fieldname": "jobber_report_time",
+   "fieldtype": "Time",
+   "label": "Send At (daily)"
   },
   {
    "description": "Email IDs, one per line or separated by commas.",
@@ -1077,6 +1151,49 @@
   {
    "description": "Shows a preview of today's email; send it from the preview (save first).",
    "fieldname": "jobber_report_send_now",
+   "fieldtype": "Button",
+   "label": "Send Now"
+  },
+  {
+   "fieldname": "jobber_weekly_section",
+   "fieldtype": "Section Break",
+   "label": "Weekly Jobber Report Email"
+  },
+  {
+   "default": "0",
+   "description": "Once a week, per stitching jobber: new SCO POs and pieces received back in the week, and total, received and pending quantity of everything open, with the full list as Excel.",
+   "fieldname": "jobber_weekly_enabled",
+   "fieldtype": "Check",
+   "label": "Send Weekly Jobber Report Email"
+  },
+  {
+   "default": "Saturday",
+   "description": "The email covers the 7 days ending on this day.",
+   "fieldname": "jobber_weekly_day",
+   "fieldtype": "Select",
+   "label": "Send On",
+   "options": "Monday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday"
+  },
+  {
+   "default": "18:30:00",
+   "description": "The email goes within about 5 minutes of this time.",
+   "fieldname": "jobber_weekly_time",
+   "fieldtype": "Time",
+   "label": "Send At (weekly)"
+  },
+  {
+   "description": "Email IDs, one per line or separated by commas. Empty = the daily email's Send To.",
+   "fieldname": "jobber_weekly_recipients",
+   "fieldtype": "Small Text",
+   "label": "Weekly Jobber Report Email \u2014 Send To"
+  },
+  {
+   "fieldname": "jobber_weekly_colbreak",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Shows a preview for the 7 days ending today; send it from the preview (save first).",
+   "fieldname": "jobber_weekly_send_now",
    "fieldtype": "Button",
    "label": "Send Now"
   },
@@ -1113,7 +1230,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 18:00:00.000000",
+ "modified": "2026-12-23 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",

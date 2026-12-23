@@ -20,16 +20,23 @@ frappe.ui.form.on("Admin Settings", {
 	jobber_report_send_now(frm) {
 		dacs_report_preview(frm, "erp_dacsinc_custom.jobber_report", __("Daily Jobber Report Email"));
 	},
+	// Weekly emails › Send Now (docs/report-emails.md)
+	ewo_weekly_send_now(frm) {
+		dacs_report_preview(frm, "erp_dacsinc_custom.weekly_report", __("Weekly Embroidery Report Email"), { report: "embroidery" });
+	},
+	jobber_weekly_send_now(frm) {
+		dacs_report_preview(frm, "erp_dacsinc_custom.weekly_report", __("Weekly Jobber Report Email"), { report: "jobber" });
+	},
 });
 
-// Send Now on a daily report: preview first — the mail exactly as it will go (To, Subject, body in an iframe so the
+// Send Now on a report email: preview first — the mail exactly as it will go (To, Subject, body in an iframe so the
 // desk's styles don't change it); it is sent only from the preview's Send button. `module` has preview() / send_now().
-function dacs_report_preview(frm, module, title) {
+function dacs_report_preview(frm, module, title, args = {}) {
 	if (frm.is_dirty()) {
 		frappe.msgprint(__("Save first, then Send Now."));
 		return;
 	}
-	frappe.call({ method: `${module}.preview`, freeze: true, freeze_message: __("Building preview…") }).then((r) => {
+	frappe.call({ method: `${module}.preview`, args, freeze: true, freeze_message: __("Building preview…") }).then((r) => {
 		const m = r.message || {};
 		const d = new frappe.ui.Dialog({
 			title: __("Preview — {0}", [title]),
@@ -41,7 +48,7 @@ function dacs_report_preview(frm, module, title) {
 					frappe.msgprint(__("Add at least one email ID under Send To and save first."));
 					return;
 				}
-				frappe.call({ method: `${module}.send_now`, freeze: true, freeze_message: __("Sending…") }).then((res) => {
+				frappe.call({ method: `${module}.send_now`, args, freeze: true, freeze_message: __("Sending…") }).then((res) => {
 					d.hide();
 					frappe.show_alert({ message: __("Sent to {0} email ID(s)", [res.message]), indicator: "green" });
 				});
@@ -53,7 +60,7 @@ function dacs_report_preview(frm, module, title) {
 		$w.html(`<div style="margin-bottom:10px;line-height:1.7;">
 			<div><b>${__("To")}:</b> ${frappe.utils.escape_html(m.recipients || __("(no email ID saved under Send To)"))}</div>
 			<div><b>${__("Subject")}:</b> ${frappe.utils.escape_html(m.subject || "")}</div>
-			<div class="text-muted small">${__("Attachment: Excel with every pending line.")}</div></div>
+			<div class="text-muted small">${__("Attachment: Excel with every line.")}</div></div>
 			<iframe style="width:100%;height:65vh;border:1px solid var(--border-color);border-radius:8px;background:#fff;"></iframe>`);
 		$w.find("iframe")[0].srcdoc = m.html || "";
 		d.show();
