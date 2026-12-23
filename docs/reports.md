@@ -103,14 +103,24 @@ Side **Sales** (Sales Invoices) or **Purchase** (Purchase Invoices).
     not only job work.
   - The **Jobber** column shows `Job work`, `Purchase` (another bill of a jobber), or blank.
   - With either filter, the tiles and the Total row become the jobber outstanding.
-- **Purchase: Items.** The `N items ↗` column opens the bill's lines (`get_bill_items`; Purchase Invoice
-  read permission needed).
+- **Items column.** `N items ↗` (both sides) opens the invoice's lines with qty, rate and amount (`get_bill_items`;
+  read permission on that invoice needed). Items picked in the Items filter come first, highlighted. When the lines don't add
+  up to the Net Total (overall discount, or tax included in the rate), the difference has its own row. On Purchase:
   - Job work lines are grouped by SCO. Each line shows the **FG Item** and **FG Qty** beside the service item.
     The FG comes from the SCO line (`po_detail`), else through the receipt line to its SCO line, else from the
     Subcontracting Receipt line.
   - FG Qty is the billed share: line qty × FG qty ÷ service qty of that order line.
   - Lines with no link (added by hand on the receipt) are listed under "No SCO link" without an FG.
   - Each SCO and the bill end with a Total row. The amount total equals the bill's Net Total.
+- **Items** filter (both sides, several items): the invoices with a line of any picked item (`_item_lines`).
+  - The search is the Item field's own (`item_query`, docs/list-search.md): every word matches, in any order.
+    Disabled items are not offered, as on documents.
+  - The multiselect control filters the server's answer again in the browser, by the typed text as **one
+    piece**, which hides "shirt 36 terrier night". So the typed text is added to each option's description
+    in an HTML comment. Any multiselect that searches by words needs this.
+  - **Item Qty** and **Item Amount** columns and a **Picked Items** tile show only the picked items (amount
+    after discount, without tax). Every other amount is still the whole invoice.
+  - A job-work bill lists the service item, so it is also found by its finished good, with the FG quantity.
 - **Mode of Payment.**
   - POS invoices: from the invoice's own payments table, read in one batch query and summed
     per mode.

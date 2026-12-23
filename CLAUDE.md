@@ -99,6 +99,8 @@ previously-buggy edge cases — are documented in `docs/`:
 - `docs/reports.md` — Script Reports: a blank Select option is labelled `<Filter>: All` and must mean All in the
   Python; Finance Billing and Collections (Doc Type All, GST / due / place-of-supply columns, POS payment modes
   without the row-multiplying join); Expense Claim Summary statuses and filters.
+- `docs/debtors-creditors-outstanding.md` — Debtors and Creditors Outstanding report: each party's pending balance on the To date,
+  Dr or Cr column (the client's old Sundry Creditors list), from the ledger; accounts roles only (checked in code too).
 - `docs/closing-stock-summary.md` — Closing Stock Summary report: closing qty and cost value, warehouse › group › item (the old
   MAXX layout), From / To dates, PDF / Excel; figures from Stock Balance (never `tabBin.stock_value`), accounts roles only (checked in code too).
 

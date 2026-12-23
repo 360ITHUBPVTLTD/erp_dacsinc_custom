@@ -44,12 +44,24 @@ def execute(filters=None):
         filters.setdefault("from_date", None)
         filters.setdefault("to_date", None)
 
+    # Item filter: only the invoices with a line of a picked item, and that item's own qty / amount on each
+    filters["item_lines"] = _item_lines(side, _parse_list_filter(filters.get("items")))
+
     if side == "Purchase":
         all_rows = get_purchase_data(filters)
         cols     = get_purchase_columns(filters)
     else:
         all_rows = get_sales_data(filters)
         cols     = get_sales_columns(filters)
+    if filters.item_lines is not None:
+        key = "purchase_invoice" if side == "Purchase" else "sales_invoice"
+        for r in all_rows:
+            r.update(filters.item_lines[r[key]])
+        at = next(i for i, c in enumerate(cols) if c["fieldname"] == "taxable_value")
+        cols[at:at] = [
+            {"fieldname": "item_qty",    "label": _("Item Qty"),    "fieldtype": "Float",    "width": 90},
+            {"fieldname": "item_amount", "label": _("Item Amount"), "fieldtype": "Currency", "width": 115},
+        ]
 
     message = get_summary_cards(all_rows, side, doc_type) + get_daily_billing_html(all_rows, side)
     return cols, all_rows, message
@@ -69,6 +81,8 @@ def get_sales_columns(filters):
         {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
         {"fieldname": "invoice_type",      "label": _("Type"),              "fieldtype": "Data",     "width": 80},
         {"fieldname": "customer_name",     "label": _("Customer"),          "fieldtype": "Data",     "width": 185},
+        # "N items" — click opens the invoice's lines, get_bill_items
+        {"fieldname": "items",             "label": _("Items"),             "fieldtype": "Data",     "width": 105},
         {"fieldname": "taxable_value",     "label": _("Taxable Value"),     "fieldtype": "Currency", "width": 115},
         {"fieldname": "gst_amount",        "label": _("GST"),               "fieldtype": "Currency", "width": 100},
         {"fieldname": "rounded_total",
@@ -127,7 +141,7 @@ def get_purchase_columns(filters):
         {"fieldname": "posting_date",      "label": _("Date"),              "fieldtype": "Date",     "width": 90},
         {"fieldname": "supplier_name",     "label": _("Supplier"),          "fieldtype": "Data",     "width": 185},
         # "N items" — click opens the bill's lines (FG + service item on job work), get_bill_items
-        {"fieldname": "items",             "label": _("Items"),             "fieldtype": "Data",     "width": 85},
+        {"fieldname": "items",             "label": _("Items"),             "fieldtype": "Data",     "width": 105},
         # Job work = bill for subcontract (SCO / its receipt); Purchase = other bill of a jobber
         {"fieldname": "jobber",            "label": _("Jobber"),            "fieldtype": "Data",     "width": 85},
         {"fieldname": "taxable_value",     "label": _("Taxable Value"),     "fieldtype": "Currency", "width": 115},
@@ -188,6 +202,12 @@ def get_sales_data(filters):
 
     conditions = ["si.docstatus = 1"]
     params     = {}
+
+    if filters.item_lines is not None:
+        if not filters.item_lines:
+            return []
+        conditions.append("si.name IN %(item_bills)s")
+        params["item_bills"] = tuple(filters.item_lines)
 
     if filters.get("from_date"):
         conditions.append("si.posting_date >= %(from_date)s")
@@ -268,6 +288,7 @@ def get_sales_data(filters):
             si.pos_profile,
             si.is_return,
             si.return_against,
+            COUNT(sii.name)     AS item_count,
             GROUP_CONCAT(DISTINCT sii.sales_order
                 ORDER BY sii.sales_order SEPARATOR ', ')   AS so_raw,
             GROUP_CONCAT(DISTINCT sii.delivery_note
@@ -360,6 +381,7 @@ def get_sales_data(filters):
             user_name_map[u.name] = u.full_name or u.name
 
     for r in rows:
+        r.items          = _items_label(r.item_count)
         r.delivery_note  = r.delivery_note_raw or "—"
         r.so_no          = r.so_raw or "—"
         r.po_no          = r.po_no or "—"
@@ -432,6 +454,12 @@ def get_purchase_data(filters):
 
     conditions = ["pi.docstatus = 1"]
     params     = {}
+
+    if filters.item_lines is not None:
+        if not filters.item_lines:
+            return []
+        conditions.append("pi.name IN %(item_bills)s")
+        params["item_bills"] = tuple(filters.item_lines)
 
     if filters.get("from_date"):
         conditions.append("pi.posting_date >= %(from_date)s")
@@ -510,8 +538,7 @@ def get_purchase_data(filters):
     for r in rows:
         r.is_subcontract = int(r.purchase_invoice in subs or (r.return_against or "") in subs)
         r.jobber = "Job work" if r.is_subcontract else ("Purchase" if r.is_jobber else "")
-        # frappe._ : this function rebinds "_" further down (partition unpacking)
-        r.items = frappe._("{0} items").format(r.item_count) if r.item_count != 1 else frappe._("1 item")
+        r.items = _items_label(r.item_count)
     subcontract = filters.get("subcontract")
     if subcontract == "Subcontracted":
         rows = [r for r in rows if r.is_subcontract]
@@ -681,20 +708,35 @@ def _subcontract_bills(names):
 
 
 @frappe.whitelist()
-def get_bill_items(bill):
-    """Lines of one Purchase Invoice / Debit Note for the report's Items popup.
+def get_bill_items(bill, side="Purchase"):
+    """Lines of one invoice / note of the side for the report's Items popup.
 
     A job-work line carries its finished good: from the SCO line (po_detail), else through the
     receipt line to its SCO line, else the receipt's Subcontracting Receipt line. FG Qty is the
     billed share of it (line qty × FG qty ÷ service qty of that order / receipt line). A line
     with none of these links (added by hand) shows no FG.
     """
-    if not frappe.has_permission("Purchase Invoice", "read", doc=bill):
+    doctype = "Sales Invoice" if side == "Sales" else "Purchase Invoice"
+    if not frappe.has_permission(doctype, "read", doc=bill):
         frappe.throw(_("Not permitted to view {0}").format(bill), frappe.PermissionError)
+
+    if side == "Sales":
+        return {
+            "bill": frappe.db.get_value(
+                doctype, bill,
+                ["name", "customer_name AS party_name", "posting_date", "is_return", "net_total", "grand_total"],
+                as_dict=True,
+            ),
+            "lines": frappe.get_all(
+                "Sales Invoice Item", filters={"parent": bill}, order_by="idx",
+                fields=["idx", "item_code", "item_name", "qty", "uom", "rate", "amount", "sales_order", "delivery_note"],
+            ),
+            "has_fg": False,
+        }
 
     head = frappe.db.get_value(
         "Purchase Invoice", bill,
-        ["name", "supplier_name", "posting_date", "is_return", "net_total", "grand_total"], as_dict=True,
+        ["name", "supplier_name AS party_name", "posting_date", "is_return", "net_total", "grand_total"], as_dict=True,
     )
     lines = frappe.db.sql("""
         SELECT pii.idx, pii.item_code, pii.item_name, pii.qty, pii.uom, pii.rate, pii.amount,
@@ -739,6 +781,47 @@ def get_bill_items(bill):
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
+
+def _item_lines(side, items):
+    """{invoice: {item_qty, item_amount}} of the picked items' lines (amount without tax, after discount);
+    None when no item is picked. A job-work bill lists the service item, so its line also counts for the
+    finished good it was billed for (found as in get_bill_items), with the FG quantity."""
+    if not items:
+        return None
+    if side == "Purchase":
+        lines = frappe.db.sql("""
+            SELECT x.* FROM (
+                SELECT pii.parent, pii.item_code, pii.qty, pii.base_net_amount AS amount,
+                       COALESCE(NULLIF(poi.fg_item, ''), NULLIF(poi2.fg_item, ''), scri.item_code) AS fg_item,
+                       pii.qty * CASE
+                           WHEN NULLIF(poi.fg_item, '')  IS NOT NULL THEN poi.fg_item_qty  / NULLIF(poi.qty, 0)
+                           WHEN NULLIF(poi2.fg_item, '') IS NOT NULL THEN poi2.fg_item_qty / NULLIF(poi2.qty, 0)
+                           ELSE scri.qty / NULLIF(pri.qty, 0) END AS fg_qty
+                FROM `tabPurchase Invoice Item` pii
+                LEFT JOIN `tabPurchase Order Item` poi          ON poi.name  = pii.po_detail
+                LEFT JOIN `tabPurchase Receipt Item` pri        ON pri.name  = pii.pr_detail
+                LEFT JOIN `tabPurchase Order Item` poi2         ON poi2.name = pri.purchase_order_item
+                LEFT JOIN `tabSubcontracting Receipt Item` scri ON scri.name = pri.subcontracting_receipt_item
+                WHERE pii.docstatus = 1
+            ) x WHERE x.item_code IN %(items)s OR x.fg_item IN %(items)s
+        """, {"items": tuple(items)}, as_dict=True)
+    else:
+        lines = frappe.db.sql("""
+            SELECT parent, item_code, qty, base_net_amount AS amount
+            FROM `tabSales Invoice Item` WHERE docstatus = 1 AND item_code IN %(items)s
+        """, {"items": tuple(items)}, as_dict=True)
+
+    out = {}
+    for l in lines:
+        t = out.setdefault(l.parent, {"item_qty": 0.0, "item_amount": 0.0})
+        t["item_qty"] = flt(t["item_qty"] + flt(l.qty if l.item_code in items else l.fg_qty), 3)
+        t["item_amount"] = flt(t["item_amount"] + flt(l.amount), 2)
+    return out
+
+
+def _items_label(n):
+    return _("1 item") if n == 1 else _("{0} items").format(n)
+
 
 def _cols(doctype, alias, fields):
     """`alias.field,` for each field the doctype has, else `NULL AS field,`."""
@@ -911,6 +994,10 @@ def get_summary_cards(data, side, doc_type):
                 (ret_label, len(returns), _lakh_fmt(return_amount) + " reversed",
                  "#6b7280", "#f3f4f6", "#d1d5db")
             )
+
+    if any("item_amount" in r for r in data):
+        cards.insert(0, ("Picked Items", _lakh_fmt(sum(flt(r.item_amount) for r in data)),
+                         f"{sum(flt(r.item_qty) for r in data):,.10g} qty, without tax", "#7c2d12", "#fff7ed", "#fed7aa"))
 
     tile_style = (
         "flex:1 1 118px;max-width:190px;padding:14px 13px 12px;border-radius:10px;"
