@@ -9475,6 +9475,10 @@ def process_job_work_action(sales_order_name, items_json, supplier=None, notes=N
                 "received_qty": new_recv,
                 "pending_qty": new_pend
             }, update_modified=False)
+            # set_value keeps no history: write it, so the weekly report knows when it came back (weekly_report.py)
+            frappe.get_doc({"doctype": "Version", "ref_doctype": "Embroidery Work Order", "docname": p.parent,
+                "data": json.dumps({"changed": [], "added": [], "removed": [],
+                    "row_changed": [["items", 0, p.name, [["received_qty", new_recv - take, new_recv]]]]})}).insert(ignore_permissions=True)
 
             # Update EWO Parent State
             if new_pend == 0:

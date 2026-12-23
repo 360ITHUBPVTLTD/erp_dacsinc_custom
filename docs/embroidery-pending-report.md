@@ -1,6 +1,6 @@
 # Daily Embroidery Pending Email and Embroidery Tracker
 
-One email a day (6 PM) to the Admin about Embroidery Work Orders, and the **Embroidery Tracker** page
+One email a day to the Admin about Embroidery Work Orders, and the **Embroidery Tracker** page
 (`/app/embroidery-tracker`) showing the same thing live. Both read `embroidery_report.build()`, so their counts are
 always equal. Code: `embroidery_report.py`, `page/embroidery_tracker/`.
 
@@ -9,8 +9,8 @@ always equal. Code: `embroidery_report.py`, `page/embroidery_tracker/`.
 - **Admin Settings › General › Daily Embroidery Pending Email:** tick *Send Daily Embroidery Pending Email* and fill
   *Send To* (email IDs, commas or one per line; invalid IDs are skipped). *Send Now* (save first) opens a **preview**
   — To, Subject, the email itself in an iframe — and sends only from the preview's *Send* button.
-- **Schedule:** `hooks.py` cron `0 18 * * *` (6 PM, its own slot) → `send_daily`, which does nothing when the tick is
-  off. Errors go to Error Log ("Embroidery Pending Report"); the email is sent even when nothing is pending.
+- **Schedule:** daily at *Send At* (default 6 PM), see `docs/report-emails.md`, also for the weekly email. Errors go to
+  Error Log ("Embroidery Pending Report"); the email is sent even when nothing is pending.
 - **Embroidery Work Order list › Send Pending Email:** test button for Admin / Super Admin / System Manager (checked
   again on the server). Its box is filled from Send To (or the user's own email) and can be changed.
 - The email shows pending as of sending and **today's** activity (`_mail_data`). `build(report_date, activity_date)`

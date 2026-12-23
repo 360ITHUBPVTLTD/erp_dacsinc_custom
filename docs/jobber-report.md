@@ -9,8 +9,8 @@ same thing live. Code: `jobber_report.py`, page `erp_dacsinc_custom/page/jobber_
 - **Admin Settings › General › Daily Jobber Report Email:** tick *Send Daily Jobber Report Email* and fill *Send To*
   (commas or one per line; invalid IDs are skipped). *Send Now* opens a preview (To, Subject, the email) and sends from
   the preview only (save first). Admin / System Manager only (`_check_admin`).
-- **Schedule:** `hooks.py` cron `0 18 * * *` (6 PM, with the embroidery email) → `send_daily`, which does nothing when
-  the tick is off. Errors go to Error Log ("Jobber Report").
+- **Schedule:** daily at *Send At* (default 6 PM), see `docs/report-emails.md`, also for the weekly email. Errors go to
+  Error Log ("Jobber Report").
 - Excel attachment "Jobber Report dd-mm-yyyy.xlsx": Jobber summary, Pending (all details, one row per item line),
   Raw material check (one row per raw material of every open order), Today, No Subcontracting Order.
 

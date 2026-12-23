@@ -959,13 +959,6 @@ scheduler_events = {
         "0 20 * * *": [
             "erp_dacsinc_custom.notifications.send_daily_crm_report"
         ],
-        # Daily Embroidery Pending Email, 6:00 PM: pending as of now + today's activity
-        # (Admin Settings; docs/embroidery-pending-report.md)
-        "0 18 * * *": [
-            "erp_dacsinc_custom.embroidery_report.send_daily",
-            # Daily Jobber Report Email, 6:00 PM (Admin Settings; docs/jobber-report.md)
-            "erp_dacsinc_custom.jobber_report.send_daily"
-        ],
         "45 19 * * 5": [
             "erp_dacsinc_custom.notifications.send_weekly_crm_report"
         ],
@@ -980,9 +973,11 @@ scheduler_events = {
             "erp_dacsinc_custom.custom_leave.clear_expiry_for_exempt_leave_types"
         ]
     },
-	# "all": [
-	# 	"erp_dacsinc_custom.tasks.all"
-	# ],
+	# Daily / weekly embroidery and jobber emails: checked every few minutes, sent at the time set in
+	# Admin Settings › General (report_schedule.py, docs/report-emails.md)
+	"all": [
+		"erp_dacsinc_custom.report_schedule.run_due"
+	],
 	# "daily": [
 	# 	"erp_dacsinc_custom.tasks.daily"
 	# ],
