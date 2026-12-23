@@ -56,6 +56,25 @@ frappe.query_reports["Finance Billing and Collections"] = {
                 ).map(v => ({ value: v, description: "" }));
             },
         },
+        // ── Items: invoices with any picked item. Same search as the Item field on documents: every word
+        //    matches anywhere in code / name / group / description / barcode, any order (docs/list-search.md).
+        //    The control filters the answer again by the text as one piece, so the text goes along in a comment ──
+        {
+            fieldname: "items",
+            label: __("Items"),
+            fieldtype: "MultiSelectList",
+            options: "Item",
+            placeholder: __("Items"),
+            get_data: function (txt) {
+                return frappe.call({
+                    type: "GET",
+                    method: "frappe.desk.search.search_link",
+                    args: { doctype: "Item", txt, query: "erpnext.controllers.queries.item_query", page_length: 30 },
+                }).then(r => (r.message || []).map(o => ({
+                    ...o, description: `${o.description || ""}<!--${(txt || "").replace(/[<>]/g, "")}-->`,
+                })));
+            },
+        },
         // ── Sales-side party filters ──────────────────────────────────────
         {
             fieldname: "customer",
@@ -193,10 +212,10 @@ frappe.query_reports["Finance Billing and Collections"] = {
             });
         });
 
-        // Items popup (Purchase): the bill's lines, FG + service item on job work
+        // Items popup: the invoice's lines, FG + service item on a job-work bill
         $wrap.off("click.fbc-items").on("click.fbc-items", ".fbc-items-btn", function (e) {
             e.stopPropagation();
-            fbc_show_bill_items($(this).attr("data-bill"));
+            fbc_show_bill_items($(this).attr("data-bill"), $(this).attr("data-side"));
         });
 
         // Address popup
@@ -280,9 +299,10 @@ frappe.query_reports["Finance Billing and Collections"] = {
                        frappe.utils.escape_html(data.supplier_name || data.supplier)}</a>`;
         }
 
-        // ── Items (Purchase) — click for the bill's lines ──────────────────
-        if (fn === "items" && data.purchase_invoice && data.items) {
-            return `<span class="fbc-items-btn" data-bill="${frappe.utils.escape_html(data.purchase_invoice)}"
+        // ── Items — click for the invoice's lines ──────────────────────────
+        if (fn === "items" && data.items) {
+            return `<span class="fbc-items-btn" data-side="${data.sales_invoice ? "Sales" : "Purchase"}"
+                data-bill="${frappe.utils.escape_html(data.sales_invoice || data.purchase_invoice)}"
                 style="color:#4338ca;cursor:pointer;font-weight:600;text-decoration:underline dotted;
                        white-space:nowrap;" title="${__("Click to see the items")}">${
                 frappe.utils.escape_html(data.items)} ↗</span>`;
@@ -457,11 +477,11 @@ frappe.query_reports["Finance Billing and Collections"] = {
 // ── Items popup: one Purchase Invoice / Debit Note's lines ──────────────────
 // Job work lines are grouped by SCO with the finished good beside the service item; every
 // group and the bill have a Total row. Amounts are the lines' amounts (before taxes).
-function fbc_show_bill_items(bill) {
+function fbc_show_bill_items(bill, side) {
     if (!bill) return;
     frappe.call({
         method: "erp_dacsinc_custom.erp_dacsinc_custom.report.finance_billing_and_collections.finance_billing_and_collections.get_bill_items",
-        args: { bill },
+        args: { bill, side },
         freeze: true,
         callback: (r) => {
             const d = r.message;
@@ -471,24 +491,30 @@ function fbc_show_bill_items(bill) {
             const num = (v) => (v == null ? "—" : format_number(v, null, 2).replace(/\.00$/, ""));
             const link = (dt, n) => n
                 ? `<a href="/app/${frappe.router.slug(dt)}/${encodeURIComponent(n)}" target="_blank">${esc(n)}</a>` : "—";
-            const fg = d.has_fg;
+            const fg = d.has_fg, sales = side === "Sales";
+            const [invoice_dt, order_dt, receipt_dt] = sales
+                ? ["Sales Invoice", "Sales Order", "Delivery Note"] : ["Purchase Invoice", "Purchase Order", "Purchase Receipt"];
+            const picked = frappe.query_report.get_filter_value("items") || [];
+            const is_picked = (l) => picked.includes(l.item_code) || picked.includes(l.fg_item);
+            const tr = (l) => is_picked(l) ? `<tr style="background:#fef9c3;">` : "<tr>";
+            d.lines.sort((a, b) => is_picked(b) - is_picked(a));  // picked items first, the rest in invoice order
             const cols = fg ? 9 : 8;
             const th = (t, right) => `<th style="padding:6px 8px;${right ? "text-align:right;" : ""}
                 position:sticky;top:0;background:#f8fafc;border-bottom:1px solid #e2e8f0;">${t}</th>`;
             const head = fg
                 ? ["#", __("FG Item"), __("FG Qty"), __("Service Item"), __("Qty"), __("UOM"), __("Rate"), __("Amount"), __("GRN")]
-                : ["#", __("Item"), __("Item Name"), __("Qty"), __("UOM"), __("Rate"), __("Amount"), __("PO / GRN")];
+                : ["#", __("Item"), __("Item Name"), __("Qty"), __("UOM"), __("Rate"), __("Amount"), sales ? __("SO / DC") : __("PO / GRN")];
             const right = fg ? [2, 4, 6, 7] : [3, 5, 6];
             const td = (v, r) => `<td style="padding:5px 8px;border-bottom:1px solid #f1f5f9;${r ? "text-align:right;" : ""}">${v}</td>`;
             const line = (l) => fg
-                ? `<tr>${td(l.idx)}${td(l.fg_item ? `<b>${esc(l.fg_item)}</b>${l.fg_item_name && l.fg_item_name !== l.fg_item
+                ? `${tr(l)}${td(l.idx)}${td(l.fg_item ? `<b>${esc(l.fg_item)}</b>${l.fg_item_name && l.fg_item_name !== l.fg_item
                         ? `<div style="color:#64748b;font-size:11px;">${esc(l.fg_item_name)}</div>` : ""}` : `<span style="color:#94a3b8;">—</span>`)}${
                     td(num(l.fg_qty), 1)}${td(esc(l.item_code))}${td(num(l.qty), 1)}${td(esc(l.uom))}${
                     td(cur(l.rate), 1)}${td(cur(l.amount), 1)}${td(link("Purchase Receipt", l.purchase_receipt))}</tr>`
-                : `<tr>${td(l.idx)}${td(`<b>${esc(l.item_code)}</b>`)}${td(esc(l.item_name !== l.item_code ? l.item_name : ""))}${
+                : `${tr(l)}${td(l.idx)}${td(`<b>${esc(l.item_code)}</b>`)}${td(esc(l.item_name !== l.item_code ? l.item_name : ""))}${
                     td(num(l.qty), 1)}${td(esc(l.uom))}${td(cur(l.rate), 1)}${td(cur(l.amount), 1)}${
-                    td([l.purchase_order && link("Purchase Order", l.purchase_order),
-                        l.purchase_receipt && link("Purchase Receipt", l.purchase_receipt)].filter(Boolean).join("<br>") || "—")}</tr>`;
+                    td([[order_dt, l.sales_order || l.purchase_order], [receipt_dt, l.delivery_note || l.purchase_receipt]]
+                        .filter(([, n]) => n).map(([dt, n]) => link(dt, n)).join("<br>") || "—")}</tr>`;
             const sum = (ls, k) => ls.reduce((a, l) => a + (flt(l[k]) || 0), 0);
             const total_row = (label, ls, bg) => {
                 const cells = fg
@@ -519,11 +545,20 @@ function fbc_show_bill_items(bill) {
             body += total_row(__("Total"), d.lines, "#ecfdf5");
 
             const b = d.bill || {};
+            // the lines' amounts are before an overall discount, and include the tax when the rate does
+            const less = flt(flt(b.net_total) - sum(d.lines, "amount"), 2);
+            if (less) {
+                const row = (label, v, style) => `<tr style="${style}"><td colspan="${cols - 2}" style="padding:6px 8px;">${label}</td>${
+                    td(cur(v), 1)}<td></td></tr>`;
+                body += row(__("Overall discount / tax included in the rate"), less, "color:#64748b;")
+                    + row(__("Net Total"), b.net_total, "font-weight:700;background:#ecfdf5;");
+            }
             const html = `
                 <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;">
-                    <div><span style="color:#64748b;">${b.is_return ? __("Debit Note") : __("Bill")}</span>
-                        <b>${link("Purchase Invoice", b.name)}</b></div>
-                    <div><span style="color:#64748b;">${__("Supplier")}</span> <b>${esc(b.supplier_name)}</b></div>
+                    <div><span style="color:#64748b;">${
+                        b.is_return ? (sales ? __("Credit Note") : __("Debit Note")) : (sales ? __("Invoice") : __("Bill"))}</span>
+                        <b>${link(invoice_dt, b.name)}</b></div>
+                    <div><span style="color:#64748b;">${sales ? __("Customer") : __("Supplier")}</span> <b>${esc(b.party_name)}</b></div>
                     <div><span style="color:#64748b;">${__("Date")}</span> <b>${esc(frappe.datetime.str_to_user(b.posting_date))}</b></div>
                     <div><span style="color:#64748b;">${__("Net Total")}</span> <b>${cur(b.net_total)}</b></div>
                     <div><span style="color:#64748b;">${__("Grand Total")}</span> <b>${cur(b.grand_total)}</b></div>
