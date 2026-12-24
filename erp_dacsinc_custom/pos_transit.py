@@ -31,6 +31,7 @@ HO, ONLINE = "HO (Offline)", "Online"
 SEND_TO = (HO, ONLINE)
 STORE = "Store"
 ROLE_FIELDS = {HO: "pos_transit_ho_roles", ONLINE: "pos_transit_online_roles"}
+ONLINE_ROLES = ("POS Admin", "Warehouse Incharge")  # what the field starts with (set_default_approvers)
 IN_TRANSIT, SHORT, REJECTED = "In Transit", "Short", "Rejected"
 RECEIVED, TAKEN_BACK, SETTLED, CANCELLED = "Received", "Taken Back", "Settled", "Cancelled"
 OPEN = (IN_TRANSIT, SHORT, REJECTED)
@@ -90,14 +91,15 @@ def ensure_warehouse():
 	frappe.db.set_single_value("Admin Settings", WAREHOUSE_FIELD, name)
 
 
-def set_default_approvers():
-	"""Patch, once: HO (Offline) starts with the roles that approve store returns today."""
+def set_default_approvers(send_to=HO):
+	"""Patches, once each: HO (Offline) starts with the roles that approve store returns today, Online with POS Admin and
+	Warehouse Incharge. A field that already has a role is left alone."""
 	from erp_dacsinc_custom.pos_notify import APPROVER_ROLES
 
-	field = ROLE_FIELDS[HO]
-	if approver_roles(HO):
+	field = ROLE_FIELDS[send_to]
+	if approver_roles(send_to):
 		return
-	for idx, role in enumerate([r for r in APPROVER_ROLES if frappe.db.exists("Role", r)], 1):
+	for idx, role in enumerate([r for r in (ONLINE_ROLES if send_to == ONLINE else APPROVER_ROLES) if frappe.db.exists("Role", r)], 1):
 		frappe.get_doc({"doctype": "Order Flow Tab Role", "parent": "Admin Settings", "parenttype": "Admin Settings",
 						"parentfield": field, "idx": idx, "role": role}).insert(ignore_permissions=True)
 	frappe.clear_document_cache("Admin Settings", "Admin Settings")

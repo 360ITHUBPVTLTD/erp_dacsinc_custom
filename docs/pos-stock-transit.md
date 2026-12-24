@@ -45,7 +45,7 @@ app): a role picked as approver in Admin Settings › POS must be on it too.
 - **Send To** (`custom_send_to`): *HO (Offline)* / *Online* — both arrive in the supply warehouse, so the stock left for
   Online can't be told apart there — or *Store*, with the store in `custom_transit_to`.
 - **Receiver**: for HO (Offline) / Online the roles in Admin Settings › POS › Send to HO — Approvers
-  (`pos_transit_ho_roles`, `pos_transit_online_roles`; empty = admins; a patch fills HO (Offline) once). For a store: its
+  (`pos_transit_ho_roles`, `pos_transit_online_roles`; empty = admins; patches fill each once, only when empty: Online with POS Admin and Warehouse Incharge). For a store: its
   POS Store Managers, POS Admin or Warehouse Incharge. Nobody receives what they sent, except admins and, into a store,
   POS Admin / Warehouse Incharge.
 - **Admins** (System Manager, Super Admin, Admin) may do every step, their own transfers included.
