@@ -1873,13 +1873,13 @@ class OrderFlow {
         this.$body.on('click', '#of-create-menu a', () => {
             this.$body.find('#of-create-menu').addClass('of-hidden');
         });
-        // Bulk Production — a guided prompt to create a flagged Sales Order.
+        // Bulk Production — a new Sales Order with the Bulk Production customer filled in.
         this.$body.on('click', '#of-create-bulkprod', (e) => {
             e.preventDefault(); e.stopPropagation();
             this.$body.find('#of-create-menu').addClass('of-hidden');
-            this.open_bulk_production_dialog();
+            this.new_bulk_order();
         });
-        this.$body.on('click', '#bpp-new', () => this.open_bulk_production_dialog());
+        this.$body.on('click', '#bpp-new', () => this.new_bulk_order());
         // Full Production / Only Shortfall toggle for a bulk order (locked once production has started).
         this.$body.on('click', '.bpp-mode-btn', (e) => {
             e.stopPropagation();
@@ -5772,7 +5772,11 @@ class OrderFlow {
 
         const body = rows.map(o => {
             const pct = o.progress || 0;
-            const items_txt = (o.items || []).map(i => `${of_esc(i.item_name || i.item_code)} (${of_round2(i.qty)})`).join(', ');
+            // The first few items only: an order can have 150, and the row opens to show them all. The rest stay in the
+            // cell, hidden, for Export to Excel (of_cell_text keeps .of-links-extra and drops the "+ N more" label).
+            const items_t = (o.items || []).map(i => `${of_esc(i.item_name || i.item_code)} (${of_round2(i.qty)})`);
+            const items_txt = items_t.slice(0, 3).join(', ') + (items_t.length > 3
+                ? `<span class="of-links-extra" style="display:none;">, ${items_t.slice(3).join(', ')}</span> <b class="of-stage-more" style="white-space:nowrap;" title="${__('Click the row to see all items')}">+ ${__('{0} more', [items_t.length - 3])}</b>` : '');
             // Lower-cased haystack for the client-side search (order, customer, items, category, stage, warehouse).
             const hay = `${o.name} ${o.customer_name || ''} ${o.customer || ''} ${(o.items || []).map(i => (i.item_name || '') + ' ' + (i.item_code || '')).join(' ')} ${o.custom_order_category || ''} ${o.stage || ''} ${o.set_warehouse || ''}`.toLowerCase();
             const closed_badge = o.is_closed
@@ -5784,7 +5788,7 @@ class OrderFlow {
                     <a href="/app/sales-order/${encodeURIComponent(o.name)}" target="_blank" style="font-weight:700;">${of_esc(o.name)}</a>${closed_badge}
                     <div class="of-micro" style="margin-left:14px;">${of_esc(o.customer_name || o.customer || '')}</div>
                     <div class="of-micro text-muted" style="margin-left:14px;">${of_date(o.transaction_date)} &middot; ${of_esc(o.custom_order_category || '')} &middot; ${of_esc(o.set_warehouse || '')}${o.custom_bulk_produce_mode === 'Only Shortfall' ? ' &middot; ' + __('Only Shortfall') : ''}</div>
-                    <div class="of-micro text-muted" style="margin-left:14px;">${o.item_count || 0} ${__('item(s)')}${items_txt ? ' · ' + of_esc(items_txt) : ''}</div>
+                    <div class="of-micro text-muted" style="margin-left:14px;">${o.item_count || 0} ${__('item(s)')}${items_txt ? ' · ' + items_txt : ''}</div>
                 </td>
                 <td class="text-right">${of_round2(o.ordered_qty)}</td>
                 <td class="text-right">${flt_of(o.received) ? `<b style="color:var(--of-green);">${of_round2(o.received)}</b>` : '<span class="text-muted">0</span>'}
@@ -5839,7 +5843,7 @@ class OrderFlow {
                 </tr></thead>
                 <tbody>${body
                     ? `${body}<tr class="bpp-none-match" style="display:none;"><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders match this filter — try Status: All statuses.')}</td></tr>`
-                    : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Click New Bulk Production Order to start.')}</td></tr>`}</tbody>
+                    : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Use + Create › Bulk Production Order to start.')}</td></tr>`}</tbody>
             </table>
             </div>
         `);
@@ -6081,93 +6085,17 @@ class OrderFlow {
         });
     }
 
-    // Guided prompt to create a bulk Sales Order (make-to-stock). The default BOM is filled in (editable) and
-    // free stock shown as you add each item. No customer / delivery / invoice. Open the order afterwards for
-    // the full Item Stock & Action Plan.
-    open_bulk_production_dialog() {
-        const me = this;
-        const d = new frappe.ui.Dialog({
-            title: __('New Bulk Production Order'),
-            size: 'extra-large',
-            fields: [
-                {
-                    fieldtype: 'HTML', fieldname: 'intro', options:
-                        `<div style="padding:9px 12px;margin-bottom:8px;background:#eef6ff;border-left:3px solid #2490ef;border-radius:4px;font-size:12px;color:#1a4a6e;line-height:1.5;">
-                        <b>${__('Make-to-stock production')}</b> — ${__('a Sales Order for a bulk-production customer, produced into stock — no delivery or invoice.')}<br>
-                        ${__('A BOM item is made by a jobber (Subcontract PO); an item with no BOM is bought (PO). The default BOM and free stock are filled in as you add each item. Open the order afterwards for the full Item Stock & Action Plan.')}
-                     </div>` },
-                {
-                    fieldtype: 'Link', fieldname: 'customer', label: __('Bulk Production Customer'), options: 'Customer', reqd: 1,
-                    get_query: () => ({ filters: { custom_is_bulk_production: 1 } }),
-                    description: __('Make-to-stock customer (Admin / Production Manager marks one on the Customer form).')
-                },
-                { fieldtype: 'Link', fieldname: 'target_warehouse', label: __('Produce Into (warehouse)'), options: 'Warehouse', reqd: 1, default: 'VV Puram - IND' },
-                { fieldtype: 'Column Break' },
-                { fieldtype: 'Select', fieldname: 'order_category', label: __('Category'), options: 'School\nCorporate', default: 'School' },
-                { fieldtype: 'Section Break' },
-                {
-                    fieldtype: 'Table', fieldname: 'items', label: __('Items to Produce'), reqd: 1, cannot_add_rows: false, in_place_edit: false, data: [],
-                    fields: [
-                        { fieldtype: 'Link', fieldname: 'item_code', label: __('Item'), options: 'Item', in_list_view: 1, columns: 4, reqd: 1 },
-                        { fieldtype: 'Float', fieldname: 'qty', label: __('Qty'), in_list_view: 1, columns: 1, reqd: 1 },
-                        {
-                            fieldtype: 'Link', fieldname: 'bom', label: __('BOM (blank = buy)'), options: 'BOM', in_list_view: 1, columns: 3,
-                            get_query: (doc) => ({ filters: { item: doc.item_code, is_active: 1, docstatus: 1 } })
-                        },
-                        { fieldtype: 'Float', fieldname: 'available', label: __('In Stock'), in_list_view: 1, columns: 2, read_only: 1 },
-                    ]
-                },
-            ],
-            primary_action_label: __('Create Order'),
-            primary_action: (v) => {
-                const rows = (v.items || []).filter(x => x.item_code && flt(x.qty) > 0)
-                    .map(x => ({ item_code: x.item_code, qty: flt(x.qty), bom: x.bom || null }));
-                if (!rows.length) { frappe.msgprint(__('Add at least one item with a quantity.')); return; }
-                d.disable_primary_action();
-                frappe.call({
-                    method: 'erp_dacsinc_custom.bulk_order.create_bulk_so',
-                    args: { items: JSON.stringify(rows), order_category: v.order_category || 'School', target_warehouse: v.target_warehouse || null, customer: v.customer || null },
-                    freeze: true, freeze_message: __('Creating…'),
-                    callback: (r) => {
-                        d.hide();
-                        const name = (r.message || {}).name;
-                        frappe.show_alert({ message: __('Created {0} — approve it, then open for the Item Plan', [name]), indicator: 'green' }, 7);
-                        me.refresh(true);
-                    },
-                    error: () => d.enable_primary_action(),
-                });
-            },
+    // A new Sales Order for the Bulk Production customer, in a new tab. The order does the rest: a customer ticked
+    // Bulk Production sets the bulk flag and the BSO number, and each item brings its default BOM (bulk_order.py).
+    new_bulk_order() {
+        frappe.call({ method: 'erp_dacsinc_custom.bulk_order.get_bulk_meta', freeze: true }).then((r) => {
+            const m = r.message || {};
+            const q = { custom_order_category: 'School' };   // delivery date: bulk_flag_form.js
+            const ticked = m.customers || [];
+            if (ticked.length === 1) q.customer = ticked[0].name;   // several ticked: the user picks one on the order
+            if (m.warehouse) q.set_warehouse = m.warehouse;
+            window.open(`/app/sales-order/new?${new URLSearchParams(q)}`, '_blank');
         });
-        const fill_routes = () => {
-            const codes = (d.get_value('items') || []).filter(r => r.item_code).map(r => r.item_code);
-            if (!codes.length) return;
-            frappe.call({
-                method: 'erp_dacsinc_custom.bulk_order.get_item_availability',
-                args: { items: JSON.stringify(codes), warehouse: d.get_value('target_warehouse') || '' },
-                callback: (r) => {
-                    const m = r.message || {};
-                    (d.get_value('items') || []).forEach(row => {
-                        const a = m[row.item_code];
-                        if (!a) return;
-                        if (!row.bom && a.bom) row.bom = a.bom;   // default BOM chosen; the user can change it
-                        row.available = a.in_stock;
-                    });
-                    d.fields_dict.items.grid.refresh();
-                }
-            });
-        };
-        d.set_secondary_action_label(__('Check BOM & Stock'));
-        d.set_secondary_action(fill_routes);
-        d.show();
-        // Default the Bulk Production customer (there may be several; pick the internal / first one).
-        frappe.call({
-            method: 'erp_dacsinc_custom.bulk_order.get_bulk_meta',
-            callback: (r) => { const m = r.message || {}; if (m.customer && !d.get_value('customer')) d.set_value('customer', m.customer); }
-        });
-        // A dialog Table grid has no `frm`; Frappe's paste handler calls grid.frm.get_perm() and throws.
-        // We don't need paste-into-grid here, so drop that one handler (add-row / typing is unaffected).
-        if (d.fields_dict.items && d.fields_dict.items.$wrapper) { d.fields_dict.items.$wrapper.off('paste'); }
-        d.fields_dict.items.grid.wrapper.on('awesomplete-selectcomplete change', '[data-fieldname="item_code"]', () => setTimeout(fill_routes, 250));
     }
 
     stock_html(data) {

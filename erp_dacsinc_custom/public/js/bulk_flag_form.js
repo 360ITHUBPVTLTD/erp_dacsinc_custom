@@ -51,3 +51,23 @@ erp_dacsinc.check_bulk_flag = function (frm) {
 	'Subcontracting Order', 'Delivery Note', 'Sales Invoice'].forEach((dt) => {
 	frappe.ui.form.on(dt, { refresh: (frm) => erp_dacsinc.check_bulk_flag(frm) });
 });
+
+// A new Sales Order: tick Bulk / Make-to-Stock as soon as the customer is a Bulk Production one (the server sets it
+// again on save, set_bulk_flag), and give it a delivery date 30 days on when it has none. Other customers: nothing.
+erp_dacsinc.set_new_bulk = function (frm) {
+	const customer = frm.doc.customer || '';
+	if (!frm.is_new() || frm.__bulk_customer === customer) return;
+	frm.__bulk_customer = customer;
+	if (!customer) return;
+	frappe.xcall('erp_dacsinc_custom.bulk_order.customer_is_bulk', { customer }).then((bulk) => {
+		if (!frm.is_new() || frm.doc.customer !== customer) return;   // changed meanwhile
+		if (!!frm.doc.custom_is_bulk_order !== !!bulk) frm.set_value('custom_is_bulk_order', bulk ? 1 : 0);
+		if (bulk && !frm.doc.delivery_date) frm.set_value('delivery_date', frappe.datetime.add_days(frm.doc.transaction_date, 30));
+	});
+};
+
+frappe.ui.form.on('Sales Order', {
+	onload: (frm) => { frm.__bulk_customer = null; },
+	refresh: (frm) => erp_dacsinc.set_new_bulk(frm),
+	customer: (frm) => erp_dacsinc.set_new_bulk(frm),
+});
