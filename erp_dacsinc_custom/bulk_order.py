@@ -125,8 +125,8 @@ def ensure_bulk_workflow():
 def setup(*args, **kwargs):
 	"""after_migrate — idempotent and additive. Creates the bulk fields (Customer "Bulk Production Customer",
 	Sales Order bulk flag / produce mode), the approver role, adds the Bulk Approve transitions and syncs the
-	approver role. The internal "Bulk Production (Stock)" customer is NOT created here — get_bulk_meta /
-	create_bulk_so create it on first use (ensure_bulk_customer)."""
+	approver role. The internal "Bulk Production (Stock)" customer is NOT created here — get_bulk_meta
+	creates it on first use (ensure_bulk_customer)."""
 	setup_fields()
 	ensure_approver_role()
 	ensure_bulk_workflow()
@@ -144,6 +144,12 @@ def set_bulk_flag(doc, method=None):
 		return
 	is_bulk = bool(doc.customer and frappe.db.get_value("Customer", doc.customer, CUSTOMER_FLAG))
 	doc.set(SO_FLAG, 1 if is_bulk else 0)
+
+
+@frappe.whitelist()
+def customer_is_bulk(customer):
+	"""For the Sales Order form (bulk_flag_form.js): only yes / no, as many users may pick a customer but not read it."""
+	return bool(frappe.db.get_value("Customer", customer, CUSTOMER_FLAG))
 
 
 def is_bulk_order(order):
@@ -366,54 +372,6 @@ def approve_bulk_so(sales_orders):
 # --------------------------------------------------------------------------
 
 @frappe.whitelist()
-def create_bulk_so(items, order_category="School", delivery_date=None, approve=0, target_warehouse=None,
-                   customer=None, produce_mode="full"):
-	"""Create a bulk make-to-stock Sales Order against a Bulk Production customer. `items` is a JSON list of
-	{item_code, qty, [bom]}; a default active BOM (or the chosen one) is attached so the item is produced via
-	Subcontract PO, else it is a plain line bought via MR. Produced into `target_warehouse` (default VV Puram).
-	`customer` lets the caller pick among several bulk customers; defaults to the first / internal one."""
-	from erp_dacsinc_custom.order_flow_api import _guard
-	_guard()
-	if isinstance(items, str):
-		items = frappe.parse_json(items)
-	items = [i for i in (items or []) if i.get("item_code") and flt(i.get("qty")) > 0]
-	if not items:
-		frappe.throw(_("Add at least one item with a quantity."))
-	if customer:
-		if not frappe.db.get_value("Customer", customer, CUSTOMER_FLAG):
-			frappe.throw(_("{0} is not a Bulk Production Customer.").format(customer))
-		cust = customer
-	else:
-		cust = ensure_bulk_customer()
-	due = delivery_date or add_days(nowdate(), 30)
-	warehouse = target_warehouse if (target_warehouse and frappe.db.exists("Warehouse", target_warehouse)) else BULK_WAREHOUSE
-	has_wh = bool(frappe.db.exists("Warehouse", warehouse))
-
-	so = frappe.new_doc("Sales Order")
-	so.customer = cust
-	so.transaction_date = nowdate()
-	so.delivery_date = due
-	so.custom_order_category = order_category or "School"
-	so.custom_bulk_produce_mode = "Only Shortfall" if produce_mode == "shortfall" else "Full"
-	if has_wh:
-		so.set_warehouse = warehouse
-	for it in items:
-		row = {"item_code": it["item_code"], "qty": flt(it["qty"]), "delivery_date": due}
-		if has_wh:
-			row["warehouse"] = warehouse
-		bom = it.get("bom") or frappe.db.get_value(
-			"BOM", {"item": it["item_code"], "is_default": 1, "is_active": 1, "docstatus": 1}, "name")
-		if bom:
-			row["bom_no"] = bom
-		so.append("items", row)
-	so.insert()
-	so.add_comment("Comment", _("Bulk / make-to-stock order — produced into stock, not delivered or billed."))
-	if cint(approve):
-		approve_bulk_so([so.name])
-	return {"name": so.name, "docstatus": frappe.db.get_value("Sales Order", so.name, "docstatus")}
-
-
-@frappe.whitelist()
 def set_produce_mode(sales_order, mode):
 	"""Persist the Full / Only Shortfall produce mode on the bulk order so the basis is stable across reloads.
 	The UI only calls this before production has started (it locks the toggle afterwards)."""
@@ -532,24 +490,6 @@ def get_bulk_meta():
 	        "customers": customers,
 	        "warehouse": BULK_WAREHOUSE if frappe.db.exists("Warehouse", BULK_WAREHOUSE) else "",
 	        "can_approve": user_can_approve()}
-
-
-@frappe.whitelist()
-def get_item_availability(items, warehouse=None):
-	"""For the create prompt: each item's default active BOM (so BOM items go via Subcontract PO) and its
-	free stock in the produce-into warehouse."""
-	if isinstance(items, str):
-		items = frappe.parse_json(items)
-	warehouse = warehouse or BULK_WAREHOUSE
-	out = {}
-	for code in (items or []):
-		if not code or code in out:
-			continue
-		bom = frappe.db.get_value(
-			"BOM", {"item": code, "is_default": 1, "is_active": 1, "docstatus": 1}, "name") or \
-			frappe.db.get_value("BOM", {"item": code, "is_active": 1, "docstatus": 1}, "name")
-		out[code] = {"bom": bom, "in_stock": _free_stock(code, warehouse)}
-	return out
 
 
 # --------------------------------------------------------------------------

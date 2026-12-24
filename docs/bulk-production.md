@@ -17,7 +17,7 @@ Everything is gated on the bulk flag — an ordinary Sales Order behaves exactly
   Admin (Administrator / System Manager / Super Admin / Admin) or Production Manager may tick it
   (`guard_bulk_customer_flag`, Customer validate). There can be several such customers. The internal
   **"Bulk Production (Stock)"** customer is created on first use (`ensure_bulk_customer`, from
-  `get_bulk_meta` / `create_bulk_so`), never at migrate.
+  `get_bulk_meta`), never at migrate.
 - **Sales Order › Bulk / Make-to-Stock Order** (`custom_is_bulk_order`, read-only) — mirrored from the
   customer's flag on every save (`set_bulk_flag`, before_validate). 0 for every ordinary order.
 - **Sales Order › Bulk Produce Mode** (`custom_bulk_produce_mode`, hidden): **Full** = produce the whole
@@ -68,7 +68,7 @@ From the order's Item Plan (or the Bulk Production list):
   "Create Subcontract PO?" prompt — Sales Order, items, qty — and builds the draft only on its button
   (`bpp_confirm_spo` in `order_flow.js`); the order form's Subcontract PO button asks too (`so_make_subcontract_po`).
 - `get_bulk_order_plan` is the one data source for both the order form's widget and the dashboard;
-  `get_item_rm` / `get_item_stock` / `get_item_availability` feed the row expanders and the create prompt.
+  `get_item_rm` / `get_item_stock` feed the row expanders.
 
 ### The order form's widget
 
@@ -101,8 +101,11 @@ through its lines' Purchase Order / SCO.
 ## The dashboard
 
 Order Flow › **Bulk Production** tab (`get_bulk_orders`): every flagged Sales Order with its stage, produced
-qty and item summary; **New Bulk Production Order** (`create_bulk_so`, items + optional BOM, produce-into warehouse,
-Bulk Production customer).
+qty and item summary (first 3 items and "+ N more"; the search still finds every item); **+ Create › Bulk Production Order** opens a new Sales
+Order in a new tab with the customer ticked **Bulk Production Customer** (`get_bulk_meta`; left empty when several are ticked), warehouse, category School and delivery in 30 days
+filled in (`new_bulk_order`). No prompt: the customer sets the bulk flag and BSO
+number, each item its default BOM. On any new Sales Order, picking a bulk customer ticks the flag at once and fills an empty
+delivery date (`bulk_flag_form.js`).
 
 - **Status filter — Open / Closed / All statuses**, each with its count. The tracker asks for closed orders too
   (`include_closed=1`), so a Closed (auto-closed when fully produced, or closed by hand) or Completed order is
