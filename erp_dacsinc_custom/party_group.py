@@ -12,7 +12,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate, today
 
-from erp_dacsinc_custom.party_open_items import PAYABLE_KINDS, open_items
+from erp_dacsinc_custom.party_open_items import PAYABLE_KINDS, bill_totals, open_items
 from erp_dacsinc_custom.search_words import pieces
 
 GROUP = {"Customer": ("Customer Group", "customer_group", "customer_name"),
@@ -101,73 +101,132 @@ def get_groups_due(payment_type, company=None, txt=None):
 	return rows[:12]
 
 
+# how late a due is: key → up to this many days (None = no limit)
+AGES = (("not_due", 0), ("d30", 30), ("d60", 60), ("d90", 90), ("older", None))
+
+
+def _open_parties(party_type, company):
+	"""Every party with anything open, owed or held, that this user may see."""
+	names = frappe.db.sql("""SELECT DISTINCT party FROM (SELECT party FROM `tabPayment Ledger Entry`
+		WHERE delinked = 0 AND company = %s AND party_type = %s
+		GROUP BY party, against_voucher_type, against_voucher_no HAVING ABS(SUM(amount)) > 0.005) t""", (company, party_type), pluck=True)
+	return frappe.get_list(party_type, filters={"name": ["in", names]}, pluck="name", limit_page_length=0) if names else []
+
+
+def _add_open(x, items, now):
+	"""Add a party's open items to a list row: due (by age), overdue, held (credits), number of dues, oldest due date.
+	Everything open is in it, so due − credits is the party's ledger balance."""
+	for i in items:
+		if i.outstanding < 0:
+			x.credits += -i.outstanding
+			continue
+		late = max((now - getdate(i.due_date)).days, 0) if i.due_date else 0
+		x.n_items += 1
+		x.due += i.outstanding
+		x.overdue += i.outstanding if late else 0
+		x[next(k for k, upto in AGES if upto is None or late <= upto)] += i.outstanding
+		if i.due_date:
+			x.oldest_due = min(x.oldest_due or getdate(i.due_date), getdate(i.due_date))
+
+
+def _open_row(**extra):
+	return frappe._dict(extra, total=0.0, paid=0.0, n_items=0, due=0.0, overdue=0.0, credits=0.0, oldest_due=None, **{k: 0.0 for k, _upto in AGES})
+
+
+def _finish(x, now):
+	for k in ("total", "paid", "due", "overdue", "credits", *(k for k, _upto in AGES)):
+		x[k] = flt(x[k], 2)
+	x.net = flt(x.due - x.credits, 2)
+	x.oldest_days = max((now - x.oldest_due).days, 0) if x.oldest_due else 0
+	return x
+
+
 @frappe.whitelist()
 def get_groups_outstanding(party_type, company=None):
-	"""For the Group Outstanding page before a group is chosen: every group with something open — members (all /
-	owing), items, they owe, overdue, held for them, net; most owed first. Catch-all groups (more than
+	"""For the Group Outstanding page before a group is chosen: every group with something open (owed or held) — members
+	(all / owing), items, they owe by age, overdue, held for them, net; most owed first. Catch-all groups (more than
 	MAX_PROMPT_MEMBERS members) are listed too but marked, as their "group" is not one firm."""
 	_check(party_type)
 	company = company or frappe.defaults.get_user_default("Company")
 	field = GROUP[party_type][1]
-	owing = _owing(party_type, company)
-	if not owing:
-		return {"company": company, "currency": frappe.get_cached_value("Company", company, "default_currency"), "groups": []}
-	group_of = dict(frappe.get_all(party_type, filters={"name": ["in", owing]}, fields=["name", field], as_list=True))
-	now = getdate(today())
-	by = {}
-	for party, its in open_items(party_type, owing, company).items():
-		due, credits = _dues(its), [i for i in its if i.outstanding < -0.005]
-		if not due and not credits:
-			continue
+	names, now, by = _open_parties(party_type, company), getdate(today()), {}
+	group_of = dict(frappe.get_all(party_type, filters={"name": ["in", names]}, fields=["name", field], as_list=True)) if names else {}
+	bills = bill_totals(party_type, names, company)
+	for party, its in open_items(party_type, names, company).items():
 		g = group_of.get(party) or _("(no group)")
-		x = by.setdefault(g, frappe._dict(group=g, owing=0, n_items=0, due=0.0, overdue=0.0, credits=0.0, oldest_due=None))
-		x.owing += 1 if due else 0
-		x.n_items += len(due)
-		x.due += sum(i.outstanding for i in due)
-		x.overdue += sum(i.outstanding for i in due if i.due_date and getdate(i.due_date) < now)
-		x.credits += -sum(i.outstanding for i in credits)
-		if due:
-			oldest = min(getdate(i.due_date) for i in due)
-			x.oldest_due = min(x.oldest_due, oldest) if x.oldest_due else oldest
+		x = by.setdefault(g, _open_row(group=g, owing=0))
+		x.owing += 1 if any(i.outstanding > 0 for i in its) else 0
+		x.total += (bills.get(party) or {}).get("total", 0)
+		x.paid += (bills.get(party) or {}).get("paid", 0)
+		_add_open(x, its, now)
 	size = dict(frappe.db.sql(f"SELECT {field}, COUNT(*) FROM `tab{party_type}` WHERE disabled = 0 GROUP BY {field}"))
-	rows = []
 	for x in by.values():
 		x.members = size.get(x.group) or 0
 		x.catch_all = x.members > MAX_PROMPT_MEMBERS
-		for k in ("due", "overdue", "credits"):
-			x[k] = flt(x[k], 2)
-		x.net = flt(x.due - x.credits, 2)
-		rows.append(x)
-	rows.sort(key=lambda x: (x.catch_all, -x.due))
+	rows = sorted((_finish(x, now) for x in by.values()), key=lambda x: (x.catch_all, -x.due))
 	return {"company": company, "currency": frappe.get_cached_value("Company", company, "default_currency"), "groups": rows}
 
 
 @frappe.whitelist()
 def get_parties_outstanding(party_type, company=None):
-	"""For the Group Outstanding page's "By customer / supplier" view: every customer / supplier with something
-	open — group, items, they owe, overdue, held for them, net, oldest due; most owed first."""
+	"""For the Group Outstanding page's "By customer / supplier" view: every customer / supplier with something open
+	(owed or held) — group, items, they owe by age, overdue, held for them, net, oldest due; most owed first."""
 	_check(party_type)
 	company = company or frappe.defaults.get_user_default("Company")
 	field, name_field = GROUP[party_type][1], GROUP[party_type][2]
-	owing = _owing(party_type, company)
-	rows = []
-	if owing:
-		info = {r.name: r for r in frappe.get_all(party_type, filters={"name": ["in", owing]}, fields=["name", name_field, field])}
-		now = getdate(today())
-		for party, its in open_items(party_type, owing, company).items():
-			due, credits = _dues(its), [i for i in its if i.outstanding < -0.005]
-			if not due and not credits:
-				continue
-			r = info.get(party) or {}
-			x = frappe._dict(party=party, party_name=r.get(name_field) or party, group=r.get(field), n_items=len(due),
-							 due=flt(sum(i.outstanding for i in due), 2),
-							 overdue=flt(sum(i.outstanding for i in due if i.due_date and getdate(i.due_date) < now), 2),
-							 credits=flt(-sum(i.outstanding for i in credits), 2),
-							 oldest_due=min((getdate(i.due_date) for i in due if i.due_date), default=None))
-			x.net = flt(x.due - x.credits, 2)
-			rows.append(x)
-	rows.sort(key=lambda x: (-x.due, x.party_name))
+	names, now, rows = _open_parties(party_type, company), getdate(today()), []
+	info = {r.name: r for r in frappe.get_all(party_type, filters={"name": ["in", names]}, fields=["name", name_field, field])} if names else {}
+	bills = bill_totals(party_type, names, company)
+	for party, its in open_items(party_type, names, company).items():
+		r = info.get(party) or {}
+		x = _open_row(party=party, party_name=r.get(name_field) or party, group=r.get(field))
+		x.total, x.paid = (bills.get(party) or {}).get("total", 0), (bills.get(party) or {}).get("paid", 0)
+		_add_open(x, its, now)
+		rows.append(_finish(x, now))
+	rows.sort(key=lambda x: (-x.due, -x.credits, x.party_name))
 	return {"company": company, "currency": frappe.get_cached_value("Company", company, "default_currency"), "parties": rows}
+
+
+@frappe.whitelist()
+def export_outstanding(party_type, view="party", show="", company=None):
+	"""Excel of the list as filtered on the page (`show`: due, overdue, credits or an age), with the letter head."""
+	import io
+
+	from openpyxl import Workbook
+	from openpyxl.styles import Font, PatternFill
+
+	from erp_dacsinc_custom.export_letter_head import add_to_workbook
+
+	sup, by_group = party_type == "Supplier", view == "group"
+	d = get_groups_outstanding(party_type, company) if by_group else get_parties_outstanding(party_type, company)
+	rows = d["groups"] if by_group else d["parties"]
+	if show in ("due", "overdue", "credits", *(k for k, _upto in AGES)):
+		rows = [x for x in rows if x[show] > 0.005]
+	first = [("group", _("Group")), ("owing", _("Members owing"))] if by_group else [("party", _("ID")), ("party_name", _(party_type)), ("group", _("Group"))]
+	cols = first + [("n_items", _("Open items")), ("total", _("Total billed")), ("paid", _("Paid / adjusted")), ("due", _("We owe") if sup else _("They owe")), ("not_due", _("Not due yet")), ("d30", _("1-30 days late")),
+		("d60", _("31-60 days late")), ("d90", _("61-90 days late")), ("older", _("Over 90 days late")), ("overdue", _("Overdue")), ("oldest_due", _("Oldest due")),
+		("credits", _("They hold") if sup else _("Held for them")), ("net", _("Net to pay") if sup else _("Net to receive"))]
+	wb = Workbook()
+	ws = wb.active
+	ws.title = "Outstanding"
+	ws.append([c[1] for c in cols])
+	for c in ws[1]:
+		c.font, c.fill = Font(bold=True, color="1E40AF"), PatternFill("solid", fgColor="DBEAFE")
+	for x in rows:
+		ws.append([x.get(c[0]) for c in cols])
+	ws.append([_("Total") if i == 0 else sum(flt(x[c[0]]) for x in rows) if c[0] in ("n_items", "total", "paid", "due", "overdue", "credits", "net", *(k for k, _upto in AGES)) else None
+		for i, c in enumerate(cols)])
+	for c in ws[ws.max_row]:
+		c.font = Font(bold=True)
+	for i, (key, _label) in enumerate(cols):
+		ws.column_dimensions[ws.cell(row=1, column=i + 1).column_letter].width = 44 if key == "party_name" else 30 if key == "group" else 16
+	title = _("Supplier Outstanding") if sup else _("Customer Outstanding")
+	add_to_workbook(wb, title)
+	bio = io.BytesIO()
+	wb.save(bio)
+	frappe.response["filename"] = f"{title} {today()}.xlsx"
+	frappe.response["filecontent"] = bio.getvalue()
+	frappe.response["type"] = "binary"
 
 
 @frappe.whitelist()
@@ -193,13 +252,14 @@ def _views(party_type, names, company):
 	of all of them. Most owed first."""
 	name_field = GROUP[party_type][2]
 	items = open_items(party_type, names, company) if names else {}
+	bills = bill_totals(party_type, list(items), company)
 	info = {}
 	if items:
 		from erp_dacsinc_custom.erp_dacsinc_custom.doctype.bulk_payment.bulk_payment import _party_info
 		info = _party_info(party_type, list(items))
 	label = dict(frappe.get_all(party_type, filters={"name": ["in", names]}, fields=["name", name_field], as_list=True)) if names else {}
 	now = getdate(today())
-	out, tot = [], frappe._dict(due=0.0, overdue=0.0, credits=0.0, items=0)
+	out, tot = [], frappe._dict(total=0.0, paid=0.0, due=0.0, overdue=0.0, credits=0.0, items=0)
 	for party, its in items.items():
 		due = _dues(its)
 		credits = [i for i in its if i.outstanding < -0.005]
@@ -212,10 +272,12 @@ def _views(party_type, names, company):
 		m.overdue = flt(sum(i["outstanding"] for i in m["items"] if i["late"]), 2)
 		m.credit = flt(sum(i["amount"] for i in m.credits), 2)
 		m.net = flt(m.due - m.credit, 2)
+		m.total, m.paid = (bills.get(party) or {}).get("total", 0), (bills.get(party) or {}).get("paid", 0)
+		tot.total += m.total; tot.paid += m.paid
 		tot.due += m.due; tot.overdue += m.overdue; tot.credits += m.credit; tot["items"] += len(due)
 		out.append(m)
 	out.sort(key=lambda m: (-m.due, m.party_name))
-	for k in ("due", "overdue", "credits"):
+	for k in ("total", "paid", "due", "overdue", "credits"):
 		tot[k] = flt(tot[k], 2)
 	tot.net = flt(tot.due - tot.credits, 2)
 	return out, tot

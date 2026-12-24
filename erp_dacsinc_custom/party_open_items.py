@@ -81,3 +81,28 @@ def open_items(party_type, parties, company):
 	for items in out.values():
 		items.sort(key=lambda x: (getdate(x.due_date) if x.due_date else getdate("2100-01-01"), x.name))
 	return out
+
+
+def bill_totals(party_type, parties, company):
+	"""{party: {total, paid, n, n_paid}} over ALL its bills (invoices, opening balances, journals that charge it), the
+	fully paid ones too. total − paid = what is still due (open_items' dues). paid = everything set against a bill:
+	payments, returns and adjustments."""
+	parties = [p for p in (parties or []) if p]
+	if not parties or party_type not in INVOICE:
+		return {}
+	out = {}
+	for r in frappe.db.sql("""
+		SELECT party, SUM(amount) AS outstanding,
+			SUM(IF(voucher_type = against_voucher_type AND voucher_no = against_voucher_no, amount, 0)) AS own
+		FROM `tabPayment Ledger Entry`
+		WHERE delinked = 0 AND company = %s AND party_type = %s AND party IN %s
+		GROUP BY party, against_voucher_type, against_voucher_no
+		HAVING own > 0.005 OR outstanding > 0.005""", (company, party_type, tuple(parties)), as_dict=True):
+		due = max(flt(r.outstanding, 2), 0)
+		total = max(flt(r.own, 2), due)
+		x = out.setdefault(r.party, frappe._dict(total=0.0, paid=0.0, n=0, n_paid=0))
+		x.total = flt(x.total + total, 2)
+		x.paid = flt(x.paid + total - due, 2)
+		x.n += 1
+		x.n_paid += 1 if due <= 0.005 else 0
+	return out

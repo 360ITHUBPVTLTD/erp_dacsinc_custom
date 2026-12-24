@@ -105,6 +105,8 @@ previously-buggy edge cases — are documented in `docs/`:
   Dr or Cr column (the client's old Sundry Creditors list), from the ledger; accounts roles only (checked in code too).
 - `docs/closing-stock-summary.md` — Closing Stock Summary report: closing qty and cost value, warehouse › group › item (the old
   MAXX layout), From / To dates, PDF / Excel; figures from Stock Balance (never `tabBin.stock_value`), accounts roles only (checked in code too).
+- `docs/red-flags.md` — Red Flags page (Admin): what management should look at, by module; one `FLAGS` entry per flag in
+  `red_flags.py`, read-only, used by nothing else.
 
 - `www/project-guide.html` (`/project-guide`, signed-in staff) — the one-page project
   guide for newcomers: overview, business flow, roles & where access is controlled, BRD,

@@ -126,7 +126,10 @@ def get_party_summary(party_type, party, company=None):
 		credit_limit = flt(frappe.db.get_value("Customer Credit Limit", {"parent": party, "parenttype": "Customer",
 			"company": company}, "credit_limit"))
 	terms = frappe.db.get_value(party_type, party, "payment_terms")
+	from erp_dacsinc_custom.party_open_items import bill_totals
+
 	return {
+		"bills": bill_totals(party_type, [party], company).get(party) or {"total": 0, "paid": 0, "n": 0, "n_paid": 0},
 		"company": company, "currency": frappe.get_cached_value("Company", company, "default_currency"),
 		"balance": balance, "unpaid": unpaid, "outstanding": dues_total,
 		"overdue": flt(overdue_amt, 2), "overdue_count": overdue_n, "ageing": ageing,
