@@ -631,7 +631,7 @@ def excel(d):
 	def item_rows(r):
 		out = []
 		for i in r.lines:
-			out.append([r.ref, r.name, SOURCES[r.source], GROUPS[r.group][0], STAGES[r.stage_key][0], r.date, r.days, late(r), f"{r.step_no}/{r.step_total}", r.stage, r.next_step,
+			out.append([r.ref, r.name, SOURCES[r.source], GROUPS[r.group][0], STAGES.get(r.stage_key, DONE_STAGE)[0], r.date, r.days, late(r), f"{r.step_no}/{r.step_total}", r.stage, r.next_step,
 			            who.get(r.who, ""), r.jobber, r.stitch_jobber, r.customer, r.sales_order, r.purchase_order, r.sco,
 			            i.item_code, i.item_name, i.target_item if not cint(i.same_item) and i.target_item else i.item_code, i.uom,
 			            flt(i.ordered_qty), flt(i.received_qty), max(flt(i.ordered_qty) - flt(i.received_qty), 0),
