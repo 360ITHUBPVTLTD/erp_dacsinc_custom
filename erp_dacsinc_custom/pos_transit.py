@@ -740,16 +740,27 @@ def _drafts():
 	return [(n, *next(iter(v))) for n, v in out.items() if len(v) == 1]
 
 
+def movable_drafts():
+	"""_drafts() this user may move into Transit: the ones they made or their store sends (cancel_send's rule); admins all."""
+	drafts = _drafts()
+	if _is_admin():
+		return drafts
+	owner = dict(frappe.get_all("Stock Entry", filters={"name": ["in", [d[0] for d in drafts] or [""]]}, fields=["name", "owner"], as_list=True))
+	return [d for d in drafts if owner.get(d[0]) == frappe.session.user or _is_sender(d[1])]
+
+
 @frappe.whitelist(methods=["POST"])
 def move_drafts(name=None):
-	"""Admin, POS Stock page: turn the old drafts into transfers in Transit — the same Stock Entry, submitted from the
+	"""POS Stock page, by whoever made the draft, its sending store or an admin: turn the old drafts into transfers in Transit — the same Stock Entry, submitted from the
 	sender into Transit, with its number, sender and date of making kept. What the sender no longer has can't be moved:
 	that qty is taken off (written in a comment); a draft with nothing left stays a draft. Tells nobody by mail."""
-	if not _is_admin():
-		frappe.throw(_("Only Admin moves the old drafts to Transit."), frappe.PermissionError, title=_("Not allowed"))
+	mine = [d for d in movable_drafts() if not name or d[0] == name]
+	if not mine and not _is_admin():
+		frappe.throw(_("Only the one who made this draft, or the store it is sent from, moves it to Transit."),
+					 frappe.PermissionError, title=_("Not allowed"))
 	_check_ready()
 	out = {"moved": [], "less": [], "left": []}
-	for name, source, target in [d for d in _drafts() if not name or d[0] == name]:
+	for name, source, target in mine:
 		frappe.db.savepoint("move_draft")
 		try:
 			less = _move_draft(name, source, target)

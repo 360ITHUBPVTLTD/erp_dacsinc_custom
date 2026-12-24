@@ -114,7 +114,7 @@ def _old_drafts(store, search):
 	"""Transfers made before Transit and still drafts (pos_transit.move_drafts)."""
 	if not frappe.has_permission("Stock Entry", "read"):
 		return []
-	out, look = [], T.looks_at()
+	out, look, movable = [], T.looks_at(), {d[0] for d in T.movable_drafts()}
 	own = {T._label(w) for w in look} if isinstance(look, set) else None  # a POS User: their store only
 	name = lambda text: next((T._label(w) for w, l in R._store_labels().items() if l == text), T._label(text))
 	for r in R._search_drafts(R._store_transfers(store) + R._store_returns(store), search):
@@ -127,8 +127,10 @@ def _old_drafts(store, search):
 				   now=_("Old draft: the stock has not left {0}.").format(r["from"]), by=r["owner_name"], on=r["sent_on"], days=r["waiting_days"],
 				   late=r["waiting_days"] >= T.LATE_DAYS, done=False, modified=r["sent_on"], old=True,
 				   items=[{"item_code": i["item_code"], "qty": i["qty"], "uom": i["uom"], "got": 0} for i in r["items"]])
+		if r["name"] in movable:
+			e["actions"].append(["move_draft", _("Move to Transit")])
 		if T._is_admin():
-			e["actions"] += [["move_draft", _("Move to Transit")], ["delete_draft", _("Delete draft")]]
+			e["actions"].append(["delete_draft", _("Delete draft")])
 		elif accept:
 			e["actions"].append(["open_old", _("Check & accept"), r["name"]])
 		e["mine"] = bool(e["actions"])

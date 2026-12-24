@@ -85,8 +85,8 @@ The other POS guards (`enforce_se_warehouses`, `guard_pos_transfer_submit`, `gua
 
 ## Drafts made before this
 
-They can still be finished the old way. They show as *Old draft*; an admin has **Move to Transit** (`move_drafts`) and
-**Delete draft** on each: the same Stock Entry, submitted into Transit, keeping its number, sender and date of making. Pieces the
+They can still be finished the old way. They show as *Old draft*. **Move to Transit** (`move_drafts`) is for
+whoever made the draft, the store it is sent from, and admins (`movable_drafts`); **Delete draft** is an admin's. Moving gives the same Stock Entry, submitted into Transit, keeping its number, sender and date of making. Pieces the
 sender no longer has are taken off and written in a comment; a draft with nothing left stays a draft and is listed.
 Everything for HO becomes HO (Offline) (Change to Online if needed). Nobody gets a mail. Nothing moves on migrate.
 
