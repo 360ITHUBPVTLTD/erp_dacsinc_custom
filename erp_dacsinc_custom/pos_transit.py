@@ -31,7 +31,9 @@ HO, ONLINE = "HO (Offline)", "Online"
 SEND_TO = (HO, ONLINE)
 STORE = "Store"
 ROLE_FIELDS = {HO: "pos_transit_ho_roles", ONLINE: "pos_transit_online_roles"}
-ONLINE_ROLES = ("POS Admin", "Warehouse Incharge")  # what the field starts with (set_default_approvers)
+# what the two fields start with (set_default_approvers)
+START_ROLES = {HO: ("Admin", "Production Manager", "Warehouse Incharge", "Warhouse Executive", "POS Admin"),
+			   ONLINE: ("Admin", "Production Manager", "Warehouse Incharge", "POS Admin")}
 IN_TRANSIT, SHORT, REJECTED = "In Transit", "Short", "Rejected"
 RECEIVED, TAKEN_BACK, SETTLED, CANCELLED = "Received", "Taken Back", "Settled", "Cancelled"
 OPEN = (IN_TRANSIT, SHORT, REJECTED)
@@ -92,14 +94,11 @@ def ensure_warehouse():
 
 
 def set_default_approvers(send_to=HO):
-	"""Patches, once each: HO (Offline) starts with the roles that approve store returns today, Online with POS Admin and
-	Warehouse Incharge. A field that already has a role is left alone."""
-	from erp_dacsinc_custom.pos_notify import APPROVER_ROLES
-
+	"""Patches, once each: START_ROLES. A field that already has a role is left alone."""
 	field = ROLE_FIELDS[send_to]
 	if approver_roles(send_to):
 		return
-	for idx, role in enumerate([r for r in (ONLINE_ROLES if send_to == ONLINE else APPROVER_ROLES) if frappe.db.exists("Role", r)], 1):
+	for idx, role in enumerate([r for r in START_ROLES[send_to] if frappe.db.exists("Role", r)], 1):
 		frappe.get_doc({"doctype": "Order Flow Tab Role", "parent": "Admin Settings", "parenttype": "Admin Settings",
 						"parentfield": field, "idx": idx, "role": role}).insert(ignore_permissions=True)
 	frappe.clear_document_cache("Admin Settings", "Admin Settings")
@@ -176,7 +175,7 @@ def sources(user=None):
 
 
 def looks_at(user=None):
-	"""Who only looks, no buttons: "all" for Production Assistant (what Production Manager sees), the warehouses of their
+	"""Who only looks, no buttons: "all" for Production Assistant (requests and transfers into a store), the warehouses of their
 	own stores for a POS User who isn't its manager, else None."""
 	from erp_dacsinc_custom.pos_scope import _user_stores, all_store_warehouses, store_warehouses
 

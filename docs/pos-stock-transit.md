@@ -25,8 +25,8 @@ barcode, store, sender / receiver, status, note, reason; finished ones of any ag
 `pos_transit._search`). Mail and bell links (`?name=`) use it.
 
 **Who sees what:** a store its own, an approver of Send to HO their side, the approvers of requests / Warehouse Incharge /
-POS Admin every store, admins all. Two only look, without buttons (`looks_at`): Production Assistant (what Production
-Manager sees) and a POS User who isn't a POS Store Manager (their store). Anyone else, and a login whose POS counters are
+POS Admin every store, admins all. Two only look, without buttons (`looks_at`): Production Assistant (requests
+and transfers into a store) and a POS User who isn't a POS Store Manager (their store). Anyone else, and a login whose POS counters are
 all switched off, is told the page isn't for them. The Page also has its own role list (Page › pos-stock, shipped with the
 app): a role picked as approver in Admin Settings › POS must be on it too.
 
@@ -45,7 +45,9 @@ app): a role picked as approver in Admin Settings › POS must be on it too.
 - **Send To** (`custom_send_to`): *HO (Offline)* / *Online* — both arrive in the supply warehouse, so the stock left for
   Online can't be told apart there — or *Store*, with the store in `custom_transit_to`.
 - **Receiver**: for HO (Offline) / Online the roles in Admin Settings › POS › Send to HO — Approvers
-  (`pos_transit_ho_roles`, `pos_transit_online_roles`; empty = admins; patches fill each once, only when empty: Online with POS Admin and Warehouse Incharge). For a store: its
+  (`pos_transit_ho_roles`, `pos_transit_online_roles`; empty = admins; patches fill each
+  once, only when empty: Admin, Production Manager, Warehouse Incharge, POS Admin, and for HO (Offline) also Warhouse
+  Executive; `START_ROLES`). These roles also get the mails. For a store: its
   POS Store Managers, POS Admin or Warehouse Incharge. Nobody receives what they sent, except admins and, into a store,
   POS Admin / Warehouse Incharge.
 - **Admins** (System Manager, Super Admin, Admin) may do every step, their own transfers included.
