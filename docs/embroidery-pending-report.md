@@ -9,7 +9,7 @@ always equal. Code: `embroidery_report.py`, `page/embroidery_tracker/`.
 - **Admin Settings › General › Daily Embroidery Pending Email:** tick *Send Daily Embroidery Pending Email* and fill
   *Send To* (email IDs, commas or one per line; invalid IDs are skipped). *Send Now* (save first) opens a **preview**
   — To, Subject, the email itself in an iframe — and sends only from the preview's *Send* button.
-- **Schedule:** daily at *Send At* (default 6 PM), see `docs/report-emails.md`, also for the weekly email. Errors go to
+- **Schedule:** daily at 8 PM (`hooks.py`), see `docs/report-emails.md`, also for the weekly email. Errors go to
   Error Log ("Embroidery Pending Report"); the email is sent even when nothing is pending.
 - **Embroidery Work Order list › Send Pending Email:** test button for Admin / Super Admin / System Manager (checked
   again on the server). Its box is filled from Send To (or the user's own email) and can be changed.

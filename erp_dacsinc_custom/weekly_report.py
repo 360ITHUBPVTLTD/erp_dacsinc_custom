@@ -9,14 +9,13 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, escape_html, flt, formatdate, get_url, getdate, nowdate
+from frappe.utils import add_days, cint, escape_html, flt, formatdate, get_url, getdate, nowdate
 
 from erp_dacsinc_custom import embroidery_report as emb
 from erp_dacsinc_custom import jobber_report as job
 from erp_dacsinc_custom.jobber_report import (
 	ACCENT, AMBER, BLUE, FONT, GREEN, MUTED, RED, _card, _cards, _heading, _n, _none, _pct, _tbl,
 )
-from erp_dacsinc_custom.report_schedule import when_text
 
 
 def _week(day=None):
@@ -189,10 +188,10 @@ def _days_tbl(d, unit):
 	            + [{"cells": [_("Total"), d.total.new, _n(d.total.new_qty), _n(d.total.back)], "bg": "#eef2ff", "bold": True}], right=(1, 2, 3))
 
 
-def _foot(late_days, key, extra=""):
+def _foot(late_days, extra=""):
 	return (f'<div style="margin-top:18px;font-size:12px;color:{MUTED};{FONT}">' + extra
 	        + _("Total qty, Received and Pending are for everything still open now, whenever it was raised. Over {0} days = raised more "
-	            "than {0} days ago and still open. Every line is in the attached Excel. Sent {1} from the ERP.").format(late_days, when_text(key))
+	            "than {0} days ago and still open. Every line is in the attached Excel. Sent every Saturday at 8:30 PM from the ERP.").format(late_days)
 	        + "</div></div>")
 
 
@@ -211,7 +210,7 @@ def jobber_html(d):
 	           if d.jobbers else _none(_("No SCO POs open, raised or received this week.")))
 	out.append(_heading("2", _("DAY BY DAY"), _("what was raised and received back each day"), BLUE))
 	out.append(_days_tbl(d, _("SCO POs")))
-	out.append(_foot(job.LATE_DAYS, "jobber_weekly"))
+	out.append(_foot(job.LATE_DAYS))
 	return "".join(out)
 
 
@@ -237,7 +236,7 @@ def embroidery_html(d):
 	out.append(_heading("3", _("DAY BY DAY"), _("what was raised and received back each day"), BLUE))
 	out.append(_days_tbl(d, _("jobs")))
 	# a Panel job whose panels are all back stays open until they are returned to the stitcher
-	out.append(_foot(emb.OLD_DAYS, "embroidery_weekly", _("A Panel job stays open until its panels are returned to the stitcher, so it can be open with 0 pending. ")))
+	out.append(_foot(emb.OLD_DAYS, _("A Panel job stays open until its panels are returned to the stitcher, so it can be open with 0 pending. ")))
 	return "".join(out)
 
 
@@ -315,16 +314,16 @@ def embroidery_excel(d):
 
 
 # ------------------------------------------------------------------ send
-# report → (build, html, excel, name, Send To field, the daily report's Send To)
+# report → (build, html, excel, name, settings field prefix, the daily report's Send To)
 WEEKLY = {
-	"jobber": (build_jobber, jobber_html, jobber_excel, _("Weekly Jobber Report"), "jobber_weekly_recipients", job._recipients),
-	"embroidery": (build_embroidery, embroidery_html, embroidery_excel, _("Weekly Embroidery Report"), "ewo_weekly_recipients", emb._recipients),
+	"jobber": (build_jobber, jobber_html, jobber_excel, _("Weekly Jobber Report"), "jobber_weekly", job._recipients),
+	"embroidery": (build_embroidery, embroidery_html, embroidery_excel, _("Weekly Embroidery Report"), "ewo_weekly", emb._recipients),
 }
 
 
 def _recipients(report):
 	"""The weekly Send To; empty = the daily email's."""
-	raw = frappe.db.get_single_value("Admin Settings", WEEKLY[report][4]) or ""
+	raw = frappe.db.get_single_value("Admin Settings", f"{WEEKLY[report][4]}_recipients") or ""
 	ids = [x.strip() for x in raw.replace(";", ",").replace("\n", ",").split(",")]
 	return sorted({x for x in ids if x and frappe.utils.validate_email_address(x)}) or WEEKLY[report][5]()
 
@@ -346,19 +345,22 @@ def send(report, day=None):
 	return len(recipients)
 
 
-def _scheduled(report, day):
+def _scheduled(report):
+	"""Scheduler (hooks.py, Saturday 8:30 PM): runs only when its weekly email is ticked in Admin Settings."""
+	if not cint(frappe.db.get_single_value("Admin Settings", f"{WEEKLY[report][4]}_enabled")):
+		return
 	try:
-		send(report, day)
+		send(report)
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), WEEKLY[report][3])
 
 
-def send_embroidery(day=None):
-	_scheduled("embroidery", day)
+def send_embroidery():
+	_scheduled("embroidery")
 
 
-def send_jobber(day=None):
-	_scheduled("jobber", day)
+def send_jobber():
+	_scheduled("jobber")
 
 
 def _check(report):
