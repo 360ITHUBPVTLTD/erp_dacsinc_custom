@@ -132,6 +132,16 @@ the parties in it or in a group under it.
   that party with its ledger, Back returns to the list. The search bar follows it (`search(scope=…)`): By group finds
   groups by name; By customer finds customers / suppliers by name, ID, mobile, GSTIN, email, group, address. Esc
   closes the results.
+- **The two lists** (`list_view()` in the page, `_open_parties` / `_add_open` on the server) hold everyone with anything open,
+  also those with only a credit, so **Net equals the party ledger**. The cards (they owe, overdue, held for them, net) and
+  the ages (not due, 1-30, 31-60, 61-90, over 90 days late) are filters; headings sort; Print and Excel
+  (`export_outstanding`) give what is shown. It opens on those who owe. `?party_type=&show=` (due, overdue, credits or an
+  age key) opens a filter: Red Flags links here. Age counts from the due date; opening balances have the opening date.
+- **Total billed, Paid / adjusted, Outstanding** as columns on the lists, on a group, and on the Account Summary (also on the Customer /
+  Supplier form): `party_open_items.bill_totals`, over all of the party's bills, fully paid ones too, so Total − Paid =
+  Outstanding. Paid / adjusted = everything set against a bill (payments, returns, adjustments). An advance or credit not
+  yet set off is not in it; it is under *held*. The open items table has the same three columns per bill; the lists leave
+  out parties with nothing open at all.
 - **One search bar** on top of the page (`party_group.search`) finds groups (By group) or single customers /
   suppliers (By customer) by ID, name, mobile, GSTIN, group, email, address, contact phone. A party opens on its own
   with **the same Account Summary as its form** (`party_summary.js` → `dacs_party_summary`: Receive / Pay per item,

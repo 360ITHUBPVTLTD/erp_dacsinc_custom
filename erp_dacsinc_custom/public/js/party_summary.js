@@ -31,7 +31,12 @@
 	.dps-late { color: #c0392b; } .dps-ok { color: #1e8449; }
 	.dps-sum { font-size: 13px; margin: 0 0 10px; padding: 8px 14px; border-radius: 8px; background: var(--subtle-fg); }
 	.dps-sum span { color: var(--text-muted); margin: 0 6px; font-weight: 700; }
-	.dps-list { border: 1px solid var(--border-color); border-radius: 12px; overflow: hidden; background: var(--card-bg, #fff); }
+	.dps-bills { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 0 0 10px; }
+	.dps-bills > div { border-radius: 10px; padding: 9px 14px; background: #eaf2f8; color: #21618c; } .dps-bills .is-paid { background: #e8f6ee; color: #1e8449; } .dps-bills .is-out { background: #fdf0ee; color: #a93226; }
+	[data-theme="dark"] .dps-bills > div { background: #1d3044; color: #9cc6f0; } [data-theme="dark"] .dps-bills .is-paid { background: #1f3a2c; color: #8fd0ac; } [data-theme="dark"] .dps-bills .is-out { background: #432926; color: #f0a39b; }
+	.dps-bills span, .dps-bills b, .dps-bills small { display: block; } .dps-bills span { font-size: 12.5px; } .dps-bills b { font-size: 19px; font-variant-numeric: tabular-nums; } .dps-bills small { color: var(--text-muted); font-size: 12px; }
+	.dps-prog { display: block; height: 5px; border-radius: 3px; background: rgba(0,0,0,.1); margin-top: 5px; overflow: hidden; } .dps-prog u { display: block; height: 100%; background: currentColor; }
+	.dps-list { border: 1px solid var(--border-color); border-radius: 12px; overflow-x: auto; overflow-y: hidden; background: var(--card-bg, #fff); }
 	.dps-list .dps-t th, .dps-pane .dps-t th { background: #3498DB; color: #fff; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; border-right: 0; padding: 8px 14px; }
 	.dps-list .dps-t tr:nth-child(even):not(.dps-grp) td, .dps-pane .dps-t tr:nth-child(even):not(.dps-grp) td { background: #f8fbfe; }
 	.dps-grp.is-due td { background: #fdf3f2 !important; color: #a93226 !important; }
@@ -324,6 +329,9 @@
 		(s.returns || []).forEach(r => { ret_status[r.name] = r.status; });
 		const returns_of = {};   // invoice → its credit / debit notes still held (not yet set off against it)
 		(s.credits || []).forEach(c => { if (c.return_against) (returns_of[c.return_against] = returns_of[c.return_against] || []).push(c); });
+		// a bill's own amount and what was set against it (payments, returns, adjustments)
+		const split = (total, paid) => `<td class="r">${money(total)}</td><td class="r">${flt(paid) > 0.005 ? `<span class="dps-ok">${money(paid)}</span>` : "—"}</td>`;
+		const sum = (list, f) => list.reduce((a, r) => a + flt(f(r)), 0);
 		const due_row = (r) => {
 			const late = r.due_date && r.due_date < today;
 			const rets = returns_of[r.name] || [], ret_amt = rets.reduce((a, c) => a + flt(c.amount), 0);
@@ -332,7 +340,8 @@
 			return `<tr><td><span class="dps-kind k-${r.kind}">${KIND[r.kind][0]}</span>${link(r.doctype, r.name)}
 				<small>${date(r.posting_date)}${r.bill_no ? " · " + esc(r.bill_no) : ""}${r.remark ? " · " + esc(r.remark) : ""}</small>${ret_note}</td>
 				<td>${late ? `<span class="dps-pill is-late">${__("{0} days late", [frappe.datetime.get_day_diff(today, r.due_date)])}</span>` : `<span class="dps-pill is-ok">${r.due_date ? __("due {0}", [date(r.due_date)]) : __("due")}</span>`}</td>
-				<td class="r"><b>${money(r.outstanding_amount)}</b>${flt(r.invoice_total) - flt(r.outstanding_amount) > 0.005 ? `<small>${__("of {0}", [money(r.invoice_total)])}</small>` : ""}</td>
+				${split(r.invoice_total, flt(r.invoice_total) - flt(r.outstanding_amount))}
+				<td class="r"><b>${money(r.outstanding_amount)}</b></td>
 				<td class="r">${s.can_pay && r.kind !== "refund" ? `<button class="btn btn-xs btn-go dps-pay-one" data-inv="${esc(r.name)}" data-out="${flt(r.outstanding_amount, 2)}">${customer ? __("Receive") : __("Pay")}</button>` : ""}</td></tr>`;
 		};
 		const credit_row = (c) => {
@@ -340,6 +349,7 @@
 			return `<tr><td><span class="dps-kind k-${c.kind}">${KIND[c.kind][0]}</span>${link(c.doctype, c.name)}
 				<small>${date(c.posting_date)}${c.return_against ? " · " + __("return of {0}", [esc(c.return_against)]) : ""}${c.remark ? " · " + esc(c.remark) : ""}</small></td>
 				<td><span class="dps-pill is-green">${n_unpaid ? __("can be set off") : (customer ? __("to pay back") : __("to get back"))}</span></td>
+				${split(c.total, flt(c.total) - flt(c.amount))}
 				<td class="r"><b class="dps-ok">${money(c.amount)}</b></td>
 				<td class="r">${refund && s.can_pay ? `<button class="btn btn-xs btn-default dps-refund" data-n="${esc(c.name)}">${customer ? __("Refund") : __("Get refund")}</button>`
 					: (n_unpaid && s.can_pe ? `<button class="btn btn-xs btn-default dps-adjust" title="${esc(__("Set it against what they owe"))}">${__("Adjust")}</button>` : "")
@@ -348,12 +358,21 @@
 						? ` <button class="btn btn-xs btn-default dps-payback" data-dt="${esc(c.doctype)}" data-n="${esc(c.name)}"
 							title="${esc(customer ? __("Pay this amount back to the customer") : __("Record the supplier paying this back"))}">${customer ? __("Pay back") : __("Receive back")}</button>` : "")}</td></tr>`;
 		};
-		const group = (title, total, cls) => `<tr class="dps-grp ${cls === "dps-late" ? "is-due" : "is-cr"}"><td colspan="2">${title}</td><td class="r"><b class="${cls}">${money(total)}</b></td><td></td></tr>`;
+		const group = (title, all, open, cls) => `<tr class="dps-grp ${cls === "dps-late" ? "is-due" : "is-cr"}"><td colspan="2">${title}</td>
+			<td class="r"><b>${money(all)}</b></td><td class="r"><b>${flt(all) - flt(open) > 0.005 ? money(flt(all) - flt(open)) : "—"}</b></td><td class="r"><b class="${cls}">${money(open)}</b></td><td></td></tr>`;
+		// all its bills, the fully paid ones too: total − paid = outstanding
+		const B = s.bills || {};
+		const bills = B.n ? `<div class="dps-bills">
+			<div><span>${customer ? __("Total billed") : __("Total of their bills")}</span><b>${money(B.total)}</b><small>${B.n === 1 ? __("1 bill") : __("{0} bills", [B.n])}</small></div>
+			<div class="is-paid"><span>${__("Paid / adjusted")}</span><b>${money(B.paid)}</b><small>${B.n_paid ? __("{0} fully paid", [B.n_paid]) : __("none fully paid yet")}</small>
+				<i class="dps-prog" title="${__("{0}% paid", [Math.floor(100 * flt(B.paid) / (flt(B.total) || 1))])}"><u style="width:${Math.min(100, 100 * flt(B.paid) / (flt(B.total) || 1))}%"></u></i></div>
+			<div class="is-out"><span>${__("Outstanding")}</span><b>${money(s.outstanding)}</b><small>${n_unpaid === 1 ? __("1 bill open") : __("{0} bills open", [n_unpaid])}${flt(s.overdue) > 0.005 ? " · " + __("{0} overdue", [money(s.overdue)]) : ""}</small></div>
+			</div>` : "";
 		const items = (n_unpaid || (s.credits || []).length) ? `<div class="dps-list"><table class="dps-t">
-			<tr><th>${__("Open item")}</th><th>${__("Status")}</th><th class="r">${__("Open amount")}</th><th></th></tr>
-			${n_unpaid ? group(customer ? __("To receive") : __("To pay"), s.outstanding, "dps-late") + s.unpaid.map(due_row).join("") : ""}
-			${(s.credits || []).length ? group(customer ? __("Held for them") : __("Held with them"), credits, "dps-ok") + s.credits.map(credit_row).join("") : ""}
-			${both ? `<tr class="dps-net"><td colspan="2">${bal > 0.005 ? (customer ? __("Net to receive") : __("Net to pay")) : (customer ? __("We owe them") : __("They owe us"))}
+			<tr><th>${__("Open item")}</th><th>${__("Status")}</th><th class="r">${__("Total")}</th><th class="r" title="${esc(__("Payments, returns and adjustments set against it"))}">${__("Paid / adjusted")}</th><th class="r">${__("Outstanding")}</th><th></th></tr>
+			${n_unpaid ? group(customer ? __("To receive") : __("To pay"), sum(s.unpaid, r => r.invoice_total), s.outstanding, "dps-late") + s.unpaid.map(due_row).join("") : ""}
+			${(s.credits || []).length ? group(customer ? __("Held for them (amount, used, left)") : __("Held with them (amount, used, left)"), sum(s.credits, c => c.total), credits, "dps-ok") + s.credits.map(credit_row).join("") : ""}
+			${both ? `<tr class="dps-net"><td colspan="4">${bal > 0.005 ? (customer ? __("Net to receive") : __("Net to pay")) : (customer ? __("We owe them") : __("They owe us"))}
 				<small>${money(s.outstanding)} − ${money(credits)}</small></td><td class="r"><b class="${bal > 0.005 ? "dps-late" : "dps-ok"}">${money(Math.abs(bal))}</b></td><td></td></tr>` : ""}
 			</table></div>` : `<div class="dps-list dps-empty">${__("Nothing open — the account is settled.")}</div>`;
 		const back = flt(s.to_pay_back);
@@ -375,7 +394,7 @@
 			${TABS.map(([k, , , body]) => `<div class="dps-pane" data-t="${k}" style="${k === cur ? "" : "display:none;"}">${body}</div>`).join("")}`;
 
 		$w.html(`<style>${CSS}</style><div class="dps">
-			${head}${eq}${warn}${items}${tabs}
+			${head}${bills}${eq}${warn}${items}${tabs}
 			<div class="dps-meta">${[esc(s.company), __("this year: billed {0}, {1} {2}", [money(s.billed_fy), customer ? __("received") : __("paid"), s.can_pe ? money(s.paid_fy) : "—"]),
 				s.payment_terms ? __("Payment terms: {0}", [esc(s.payment_terms)]) : "",
 				s.drafts ? __("{0} draft {1} not submitted yet", [s.drafts, s.drafts === 1 ? one : many]) : ""].filter(Boolean).join(" · ")}</div>
