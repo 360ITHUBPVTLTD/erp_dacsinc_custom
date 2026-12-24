@@ -188,7 +188,7 @@ class RedFlags {
 			const dt = type.startsWith('dyn:') ? r[type.slice(4)] : type.slice(5);
 			return `<a href="${RF_E(frappe.utils.get_form_link(dt, v))}" target="_blank" rel="noopener">${RF_E(v)}</a>`;
 		}
-		if (['status', 'kind', 'category', 'note', 'is_now'].includes(field)) return `<span class="rf-pill ${this.tone(String(v))}">${RF_E(v)}</span>`;
+		if (['status', 'kind', 'category', 'note', 'is_now'].includes(field) && String(v).length <= 40) return `<span class="rf-pill ${this.tone(String(v))}">${RF_E(v)}</span>`;
 		return RF_E(v);
 	}
 
@@ -269,8 +269,8 @@ class RedFlags {
 			.rf-scroll { overflow: auto; max-height: 68vh; border: 1px solid var(--border-color); border-radius: 10px; background: var(--card-bg); }
 			.rf-scroll table { margin: 0; font-size: 13px; } .rf-scroll th, .rf-scroll td { padding: 7px 8px !important; }
 			.rf-scroll th { position: sticky; top: 0; background: var(--mb); color: var(--m); font-weight: 600; border-top: 0; z-index: 1; vertical-align: bottom; }
-			.rf-scroll .rf-wide { min-width: 210px; }
-			.rf-scroll td { max-width: 320px; vertical-align: top; } .rf-scroll td a { white-space: nowrap; font-weight: 600; }
+			.rf-scroll td { max-width: 320px; min-width: 70px; vertical-align: top; overflow-wrap: anywhere; } .rf-scroll td a { white-space: nowrap; font-weight: 600; }
+			.rf-scroll td.rf-wide { min-width: 230px; }
 			.rf-scroll .rf-r { text-align: right; font-variant-numeric: tabular-nums; } .rf-scroll td.rf-r { white-space: nowrap; }
 			.rf-band td { background: color-mix(in srgb, var(--mb) 45%, var(--card-bg)); }
 			.rf-scroll tbody tr:hover td { background: var(--mb); } .rf-scroll td a { color: var(--m); }

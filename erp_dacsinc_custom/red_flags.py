@@ -4,6 +4,7 @@ Read-only: it never changes a document. Every flag is one entry in FLAGS below â
 page, the counts and the Excel follow.
 """
 
+import html
 import io
 import re
 from difflib import SequenceMatcher
@@ -979,6 +980,9 @@ def _with_names(key, rows):
 		who = _owners((dt, r["name"]) for r in rows)
 		for r in rows:
 			r["made_by"] = who.get((dt, r["name"]))
+	for r in rows:   # bank descriptions come with codes such as &apos;
+		if r.get("subject"):
+			r["subject"] = html.unescape(r["subject"])
 	fields = [c[0] for c in cols if c[2] == "user"]
 	names = dict(frappe.db.sql("SELECT name, full_name FROM tabUser")) if fields else {}
 	for r in rows:
