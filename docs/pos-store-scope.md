@@ -118,10 +118,8 @@ Manager / POS Admin keep the button** — they make store transfers from this fo
     - IND); target `set_warehouse` = their store's warehouse. This holds on the header
     and on every row, always as a Material Transfer, and is locked. A store manager
     listed on several POS Profiles picks among their own stores' warehouses.
-  - **POS Store Manager**, their own Stock Entry transfer: source = their store, locked
-    (header and rows). The **target** is theirs to choose, only among the other POS
-    stores' warehouses and VV Puram. Their own store, or any other warehouse, is
-    refused. A new transfer starts with the target empty.
+  - **POS Store Manager**, a Stock Entry of their own on the form: source = their store, locked (header and
+    rows); targets only among the POS stores. New store transfers are sent from the POS Stock page instead.
   - These are set every time, not only when empty: ERPNext pre-fills new documents with
     Stock Settings › Default Warehouse (VV Puram), which used to leave a store's request
     pointing at VV Puram.
@@ -130,39 +128,14 @@ Manager / POS Admin keep the button** — they make store transfers from this fo
     they are.
   - **POS Admin**: the store and VV Puram are filled in on a new document only; nothing
     is locked.
-- **Transfers into a store are accepted by that store** (`pos_request.guard_transfer_submit`,
-  Stock Entry before_submit). This covers any Material Transfer whose target is a POS store
-  warehouse: store to store, HO's transfer for a POS request, or HO sending stock without
-  one.
-  - It stays a draft (**In Transit**) until a POS Store Manager of the receiving store, who
-    didn't make it, checks what arrived (lowering a qty if less came) and submits it.
-  - **POS Admin and Warehouse Incharge** may accept any transfer, their own included
-    (`pos_request.ACCEPT_ANY_ROLES` / `accepts_any`). The rule is keyed on those roles, so
-    Administrator, who holds every role, counts too.
-  - The sender, other HO roles, and admins without one of those roles are refused, on the server.
-  - **One store per transfer**: a transfer to two stores is refused, so each store accepts
-    its own.
-  - Saving one emails the receiving store's POS Store Managers, not the sender
-    (`mail_store_on_transfer` → `_mail_incoming`). A transfer for a POS request instead
-    emails that request's creator.
-  - The board's **Store Transfers** tile lists drafts waiting for a store, those not made
-    for a request: incoming (with **Check & accept**) and sent for a store, all of them
-    for POS Admin / HO. Each shows age, with the same "Waiting N days" flag.
-  - **+ New Transfer** (a new Material Transfer Stock Entry) shows for a store user and for
-    POS Admin / Warehouse Incharge, who send stock to a store without a request; the store
-    still accepts it. **+ New Request** is a store user's only: a request made by HO gets no
-    POS Request Status, so it would never show on the board.
-  - The board's **Returns to HO** tile lists a store's draft transfers back into the supply
-    warehouse (VV Puram - IND, `pos_notify.needs_warehouse_approval`) — Store Transfers
-    leaves them out, since they go to no store (`_store_returns`). POS Admin / HO see all
-    (store picker = the sending store); a store sees what it sent, without Approve.
-    **Approve** (Warehouse Incharge / Executive / POS Admin) submits it (`approve_return`;
-    `guard_pos_approval` records Approved By). The form's own Approve still works.
-  - The Stock Entry form says whose turn it is ("Sent to <store>…", "In transit to
-    <store>…", or "Transfer from <store> to your store — check, then Submit"), and hides
-    Submit from everyone who can't accept it (`get_transfer_state`).
-  - `pos_scope.guard_pos_transfer_submit` (a store manager submits only into their own
-    store) still runs too.
+- **Every transfer from or to a store goes through Transit** (docs/pos-stock-transit.md): sent from the POS Stock page or
+  the board (**Send stock**, **Send to store**), accepted, rejected or taken back there. A transfer into a store is
+  accepted by a POS Store Manager of that store who didn't send it, or by POS Admin / Warehouse Incharge (any, their own
+  included: `pos_request.ACCEPT_ANY_ROLES`) or an admin. One transfer goes to one store.
+  - Drafts made before that keep the old rules until they are finished or moved to Transit: into a store,
+    `pos_request.guard_transfer_submit` (the receiving store submits it; the board lists them under **Store Transfers**);
+    into VV Puram, `pos_notify.guard_pos_approval` (board: **Old Returns to HO**, `approve_return`).
+  - `pos_scope.guard_pos_transfer_submit` (a store manager submits only into their own store) still runs on those.
 - On Material Request, POS Admin / POS Store Manager don't get **"Get Item From SO"**
   (the MR planner button) or ERPNext's **Create** menu (Pick List, Material Transfer,
   Purchase Order, …). Stores request stock for the store; the warehouse does the
@@ -184,8 +157,8 @@ has no status and is unaffected, including a POS Admin's own requests.
 | Draft | Store | **Send for HO Approval**: its creator, a manager of that store, or POS Admin; the store can't submit | to *POS Material Request — Send To (HO)*: items, free at VV Puram, at store |
 | Pending HO Approval | HO | **Review & approve**: may change qty (0 drops the item; recorded as a comment), or **Reject** with a reason. The store can't edit it meanwhile. | — |
 | Rejected | Store | Edits it and sends again | to the store (the creator), with the reason |
-| Approved | HO | Approving **submits** the request (Approved By / On). **Send to store** makes a **draft** Stock Entry VV Puram → the store. ERPNext's own Create › Material Transfer counts the same. | approve: to the store |
-| In Transit | Store (or POS Admin) | A draft transfer exists. The store's POS user opens it (**Check & receive**), lowers a qty if less arrived, and **submits** it. | HO's transfer (after_insert): to the store |
+| Approved | HO | Approving **submits** the request (Approved By / On). **Send to store** sends it through Transit: VV Puram → In Transit, at once (docs/pos-stock-transit.md). | approve: to the store |
+| In Transit | Store (or POS Admin / Warehouse Incharge) | The stock is in Transit. The store opens it (**Check & receive**), lowers a qty if less arrived, and **accepts** it; or rejects it with a reason. | HO's sending: to the store |
 | Partly Received / Received | HO / — | Partly Received = some submitted, more still to send (HO sends again). | — |
 
 - **HO** = Admin Settings › POS › **Approver Roles** (default POS Admin, Production
@@ -233,9 +206,8 @@ has no status and is unaffected, including a POS Admin's own requests.
   it back. Once it is received, HO sends as usual.
 - **Status after approval** is computed from the Stock Entries made against the request
   (`update_from_stock_entry`):
-  - It runs on draft save, delete, submit and cancel. Submitted rows count as received,
-    draft rows as on the way.
-  - Deleting a draft or cancelling a transfer moves the status back.
+  - It follows the entries: what reached the store counts as received, what is in Transit (or in a draft from before
+    Transit) as on the way; cancelling or taking back moves the status back.
   - A cancelled request is Cancelled.
   - The status field can't be changed from the form (`guard_edit`).
 - **Stock Requests board**: the Custom HTML Block *POS Requests Board* on the **POS**,
@@ -842,6 +814,8 @@ Account on the site.
   its mails go out on the way. See *Store requests: HO approval, dispatch, receipt* below.
   A POS Admin's MR is flagged but takes no approval path and sends no mail.
 - **Stock Entry** (Created by POS User) and **Approved By** (`custom_approved_by`):
+  - New stock a store sends to HO goes through Transit (docs/pos-stock-transit.md). The rule
+    here is for the drafts made before that.
   - A POS transfer whose **rows** send stock back **into** the supply warehouse
     (Admin Settings › Source Warehouse, VV Puram - IND), i.e. a store returning stock,
     needs warehouse approval. Stock coming out of VV Puram into a store is accepted by

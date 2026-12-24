@@ -18,6 +18,10 @@ previously-buggy edge cases — are documented in `docs/`:
   into it (`access_reverse.py`); resets are System Manager only.
 - `docs/pos-store-scope.md` — store-wise record scoping for POS Admin / POS
   Store Manager (Customer › POS Store).
+- `docs/pos-stock-transit.md` — POS Stock page (store requests, store transfers, Store to HO): every transfer from or to a
+  POS store leaves the sender at once into the Transit warehouse until the receiver accepts it; short, reject, take back.
+- `docs/pos-item-view.md` — store logins (Admin Settings › POS › Limited Item View) see an item's selling side and their own
+  store's stock, never cost or other stores; enforced on every answer, no role permission changed.
 - `docs/quotation-sharing.md` — a Quotation shared with a DAC CRM user can be submitted by them
   (share grants Submit; the Lead's Enquiry → Pipeline update doesn't need Lead access).
 - `docs/lead-quotation.md` — Quotation from a Lead of an existing customer: switched to the customer, and

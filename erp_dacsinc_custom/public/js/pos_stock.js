@@ -10,7 +10,7 @@
 // - POS Store Manager: Material Request source = VV Puram, target = their store (header and
 //   rows, locked; on several stores they pick among their own). Their own Stock Entry
 //   transfer: source = their store (locked); the target is theirs to choose among the other
-//   POS stores and VV Puram. Set every time, not only when empty: ERPNext pre-fills
+//   POS stores (to VV Puram: Send to HO, pos_transit.js). Set every time, not only when empty: ERPNext pre-fills
 //   Stock Settings › Default Warehouse (VV Puram) on new documents.
 // - POS Admin: defaults on a new document only, nothing locked.
 // Frappe v15's set_headline APPENDS a block (layout.show_message); refresh runs more than once
@@ -72,7 +72,8 @@ function pos_lock_store_warehouses(frm, d) {
 		if (frm.doc.stock_entry_type && frm.doc.purpose && frm.doc.purpose !== "Material Transfer") return;
 		if (!frm.doc.stock_entry_type) frm.set_value("stock_entry_type", "Material Transfer");
 		const source = mine.includes(frm.doc.from_warehouse) ? frm.doc.from_warehouse : mine[0];
-		const targets = (d.targets || []).concat(mine).filter((w) => w !== source);
+		// to HO (VV Puram) a store uses Send to HO; an older draft keeps the target it has
+		const targets = (d.targets || []).concat(mine, frm.is_new() ? [] : [d.source_warehouse]).filter((w) => w && w !== source);
 		if (frm.doc.from_warehouse !== source) frm.set_value("from_warehouse", source);
 		// a new transfer: the store picks the target itself (ERPNext pre-fills Stock Settings' VV Puram)
 		if (frm.is_new() && !frm.__pos_target_cleared) {
@@ -119,7 +120,7 @@ function mr_stock_panel(frm) {
 			const esc = frappe.utils.escape_html;
 			const body = rows.map((d) => {
 				const at = d.warehouse ? qty(d.item_code, d.warehouse) : null;
-				const from = d.from_warehouse ? qty(d.item_code, d.from_warehouse) : null;
+				const from = d.from_warehouse && !frappe.boot.pos_limited_item_view ? qty(d.item_code, d.from_warehouse) : null;
 				const short = from !== null && from < (d.qty || 0);
 				return `<tr>
 					<td>${esc(d.item_code)}</td>
@@ -176,8 +177,8 @@ function pos_request_form(frm) {
 		} else if (status === "Approved" || status === "Partly Received") {
 			head(status === "Approved" ? __("Approved by HO — HO makes the transfer to the store.") : __("Part received — HO sends the rest."), "blue");
 		} else if (status === "In Transit") {
-			head(can.receive ? __("HO has sent it. When it arrives, press Check & Receive, check the qty and submit the transfer.")
-				: __("HO has made the transfer — waiting for the store to check and submit it."), "purple");
+			head(can.receive ? __("HO has sent it. When it arrives, press Check & Receive, check the qty and accept it.")
+				: __("HO has sent it — waiting for the store to check and accept it."), "purple");
 		} else if (status === "Received") {
 			head(__("Received at the store."), "green");
 		}
@@ -188,7 +189,7 @@ function pos_request_form(frm) {
 		}
 		if (can.dispatch) frm.page.set_primary_action(__("Send to store"), () => R.dispatch(frm.doc.name, reload));
 		if (can.purchase) frm.add_custom_button(__("Purchase shortfall"), () => R.purchase(frm.doc.name));
-		if (can.receive) frm.page.set_primary_action(__("Check & Receive"), () => R.receive(frm.doc.name));
+		if (can.receive) frm.page.set_primary_action(__("Check & Receive"), () => R.receive(frm.doc.name, reload));
 	});
 }
 
@@ -248,12 +249,40 @@ function pos_request_transfer_state(frm) {
 	});
 }
 
+// POS stock sent through Transit (pos_transit.py): where it stands and the same buttons as the POS
+// Requests Board. ERPNext's own End Transit is hidden: it would skip those checks.
+function pos_transit_form(frm) {
+	const T = window.erp_pos_transit;
+	if (!T) return;
+	if (frm.is_new()) {
+		if (frappe.user.has_role(["POS Store Manager", "POS Admin"]))
+			frm.add_custom_button(__("Send stock"), () => T.send(null, () => frappe.set_route("pos-stock")));
+		return;
+	}
+	if (!frm.doc.custom_send_to) return;
+	setTimeout(() => frm.remove_custom_button(__("End Transit")), 0);
+	const [color, text] = T.STATUS[frm.doc.custom_transit_status] || ["blue", __(frm.doc.custom_transit_status)];
+	// the headline adds up over reloads: drop the one of the earlier status
+	const to = frm.doc.custom_send_to === "Store" ? frm.doc.custom_transit_to : frm.doc.custom_send_to;
+	frm.layout.message && frm.layout.message.find(".form-message").filter((n, el) => $(el).text().trim().startsWith(__("Sent to {0}", [to]))).remove();
+	pos_headline(frm, `${__("Sent to {0}", [frappe.utils.escape_html(to)])} · ${text}`, color);
+	if (frm.doc.docstatus !== 1) return;
+	frappe.call({ method: "erp_dacsinc_custom.pos_transit.get_transfer", args: { name: frm.doc.name } }).then(({ message: r }) => {
+		if (!r || r.name !== frm.doc.name) return;
+		T.actions(r).forEach(([a, label], n) => {
+			const $b = frm.add_custom_button(label, () => T.run(a, r, () => frm.reload_doc()));
+			if (n === 0 && !["cancel", "change_send_to"].includes(a)) $b.removeClass("btn-default").addClass("btn-primary");
+		});
+	});
+}
+
 frappe.ui.form.on("Stock Entry", {
 	onload: pos_apply_store_defaults,
 	stock_entry_type: pos_apply_store_defaults,
 	refresh(frm) {
 		pos_apply_store_defaults(frm);
 		pos_request_transfer_state(frm);
+		pos_transit_form(frm);
 		if (frm.doc.custom_is_pos_transfer && frm.doc.docstatus === 1 && frm.doc.custom_approved_by) {
 			pos_headline(frm, __("Warehouse approval: approved by {0}", [frappe.user.full_name(frm.doc.custom_approved_by)]), "green");
 		}

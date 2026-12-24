@@ -14,6 +14,8 @@ exported, or as a prepared report in the background — is cut after it is built
 - only stock / selling reports and the POS Register run at all for a POS login
   (check_pos_report) — finance, GST, HR, projects, manufacturing, CRM reports and stock
   valuation checks are refused;
+- store logins with the limited item view (pos_item_view.py) get no cost columns, and not the reports that add up
+  every warehouse;
 - charts and summary cards are dropped when rows were removed (they were built from all rows);
 - before the report runs, the Warehouse filter is set to the user's store when they have
   one store (or replaced when it names a warehouse outside theirs), so reports that add
@@ -27,7 +29,7 @@ reports call.
 
 import frappe
 
-from erp_dacsinc_custom import pos_scope
+from erp_dacsinc_custom import pos_item_view, pos_scope
 
 
 # Reports a POS login may run at all (pos_scope.is_pos_staff): stock and selling reports
@@ -40,9 +42,12 @@ POS_REPORTS_BLOCKED = ("COGS By Item Group", "Stock and Account Value Comparison
 
 
 def check_pos_report(report, user):
-	if not pos_scope.is_pos_staff(user):
+	limited = pos_item_view.is_limited(user)
+	if not limited and not pos_scope.is_pos_staff(user):
 		return
 	name, module = report.name, report.module
+	if limited and name in pos_item_view.REPORTS_BLOCKED:
+		frappe.throw(frappe._("The report {0} is not available for store logins.").format(frappe.bold(name)), frappe.PermissionError)
 	if name in POS_REPORTS_ALLOWED or (module in POS_REPORT_MODULES and name not in POS_REPORTS_BLOCKED):
 		return
 	frappe.throw(frappe._("The report {0} is not available for POS logins.").format(frappe.bold(name)),
@@ -78,10 +83,12 @@ def install(*args, **kwargs):
 				except Exception:
 					res = run(filters)  # rows are still cut below
 		try:
-			return scope_result(res, user or frappe.session.user)
+			res = scope_result(res, user or frappe.session.user)
 		except Exception:
 			frappe.log_error(title="POS report scope")
-			return res
+			if pos_item_view.is_limited(user or frappe.session.user):
+				raise
+		return pos_item_view.drop_cost_columns(res, user or frappe.session.user)
 
 	generate_report_result._dacs_scoped = True
 	qr.generate_report_result = generate_report_result

@@ -80,3 +80,5 @@ erp_dacsinc_custom.patches.set_max_extra_rm_percent #2026-12-16 default Admin Se
 erp_dacsinc_custom.patches.remove_bulk_production_plan #2026-12-16 drop the retired Bulk Production Plan doctype + its custom fields (superseded by bulk_order.py)
 erp_dacsinc_custom.patches.set_export_letter_head #2026-12-17 Admin Settings 'Letter Head on Exports' = DAC Letter Header (report / list / dashboard exports)
 erp_dacsinc_custom.patches.set_embroidery_send_allowance #2026-12-22 default Admin Settings 'Embroidery Send Allowance (%)' (Panel + Full Piece) to 30
+erp_dacsinc_custom.patches.set_store_to_ho_approvers #2026-12-23 Admin Settings › POS: HO (Offline) approvers start with the roles that approve store returns
+erp_dacsinc_custom.patches.set_limited_item_roles #2026-12-24 Admin Settings › POS › Limited Item View: POS Store Manager, POS User

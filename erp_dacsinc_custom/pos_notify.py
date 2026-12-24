@@ -171,7 +171,7 @@ def can_approve(user=None):
 def guard_pos_approval(doc, method=None):
 	"""Stock Entry before_submit: POS transfers to / from the supply warehouse are
 	approved (submitted) only by Warehouse Incharge / Warehouse Executive / POS Admin."""
-	if not needs_warehouse_approval(doc):
+	if doc.flags.pos_transit or not needs_warehouse_approval(doc):  # Transit: checked in pos_transit.py
 		return
 	if not can_approve():
 		from erp_dacsinc_custom.pos_scope import pos_source_warehouse
