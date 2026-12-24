@@ -1,6 +1,6 @@
 """Daily Jobber Report email (docs/jobber-report.md).
 
-Every evening (time: Admin Settings, report_schedule.py) the Admin gets one mail about stitching jobbers: every open SCO PO (subcontract Purchase Order,
+Every evening (8 PM) the Admin gets one mail about stitching jobbers: every open SCO PO (subcontract Purchase Order,
 with its Subcontracting Order holding what came back), ordered / received / pending per jobber, what happened today,
 and each jobber's pending SCO POs. The full list goes as an Excel attachment.
 
@@ -12,9 +12,7 @@ import io
 
 import frappe
 from frappe import _
-from frappe.utils import date_diff, escape_html, flt, formatdate, get_url, getdate, nowdate
-
-from erp_dacsinc_custom.report_schedule import when_text
+from frappe.utils import cint, date_diff, escape_html, flt, formatdate, get_url, getdate, nowdate
 
 LATE_DAYS = 15
 
@@ -439,7 +437,7 @@ def mail_html(d):
 	out.append(f'<div style="margin-top:18px;font-size:12px;color:{MUTED};{FONT}">'
 	           + _("▼ less / ▲ extra = raw material sent to the jobber compared with what the SCO PO needs (sent net of returns). "
 	               "Since = days from the SCO PO date; red = more than {0} days and not fully back. Every SCO PO line is in the "
-	               "attached Excel. Sent {1} from the ERP.").format(LATE_DAYS, when_text("jobber_daily")) + "</div></div>")
+	               "attached Excel. Sent daily at 8 PM from the ERP.").format(LATE_DAYS) + "</div></div>")
 	return "".join(out)
 
 
@@ -526,8 +524,8 @@ def _recipients():
 	return sorted(set(out))
 
 
-def send(recipients=None, day=None):
-	d = build(day or nowdate())
+def send(recipients=None):
+	d = build(nowdate())
 	recipients = recipients or _recipients()
 	if not recipients:
 		return 0
@@ -536,10 +534,12 @@ def send(recipients=None, day=None):
 	return len(recipients)
 
 
-def send_scheduled(day=None):
-	"""report_schedule.run_due, at the time set in Admin Settings › Daily Jobber Report Email."""
+def send_daily():
+	"""Scheduler (hooks.py, 8:00 PM): runs only when Admin Settings › Daily Jobber Report Email is ticked."""
+	if not cint(frappe.db.get_single_value("Admin Settings", "jobber_report_enabled")):
+		return
 	try:
-		send(day=day)
+		send()
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Jobber Report")
 

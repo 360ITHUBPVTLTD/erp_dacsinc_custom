@@ -957,7 +957,15 @@ scheduler_events = {
         #   monthly — 7:30 PM, and the job itself exits unless it is the last
         #             day of the month (cron cannot express "last day")
         "0 20 * * *": [
-            "erp_dacsinc_custom.notifications.send_daily_crm_report"
+            "erp_dacsinc_custom.notifications.send_daily_crm_report",
+            # Daily Embroidery Pending and Jobber Report emails, 8:00 PM (docs/report-emails.md)
+            "erp_dacsinc_custom.embroidery_report.send_daily",
+            "erp_dacsinc_custom.jobber_report.send_daily"
+        ],
+        # Weekly Embroidery and Jobber emails, Saturday 8:30 PM: Sunday to Saturday
+        "30 20 * * 6": [
+            "erp_dacsinc_custom.weekly_report.send_embroidery",
+            "erp_dacsinc_custom.weekly_report.send_jobber"
         ],
         "45 19 * * 5": [
             "erp_dacsinc_custom.notifications.send_weekly_crm_report"
@@ -973,11 +981,9 @@ scheduler_events = {
             "erp_dacsinc_custom.custom_leave.clear_expiry_for_exempt_leave_types"
         ]
     },
-	# Daily / weekly embroidery and jobber emails: checked every few minutes, sent at the time set in
-	# Admin Settings › General (report_schedule.py, docs/report-emails.md)
-	"all": [
-		"erp_dacsinc_custom.report_schedule.run_due"
-	],
+	# "all": [
+	# 	"erp_dacsinc_custom.tasks.all"
+	# ],
 	# "daily": [
 	# 	"erp_dacsinc_custom.tasks.daily"
 	# ],

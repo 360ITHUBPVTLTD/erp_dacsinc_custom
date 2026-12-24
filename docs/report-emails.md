@@ -1,24 +1,19 @@
 # Embroidery and Jobber emails: when they go, and the weekly ones
 
-Four emails, set up in **Admin Settings › General**. What the daily ones contain: `docs/embroidery-pending-report.md`,
-`docs/jobber-report.md`. This page covers the schedule and the weekly emails.
+Four emails, sent by fixed `cron` entries in `hooks.py`. What the daily ones contain:
+`docs/embroidery-pending-report.md`, `docs/jobber-report.md`.
 
-| Email | Settings fields | Default time | Code |
+| Email | When | Settings fields | Code |
 |---|---|---|---|
-| Daily Embroidery Pending | `ewo_report_*` | 6:00 PM | `embroidery_report.py` |
-| Daily Jobber Report | `jobber_report_*` | 6:00 PM | `jobber_report.py` |
-| Weekly Embroidery Report | `ewo_weekly_*` | Saturday 6:30 PM | `weekly_report.py` |
-| Weekly Jobber Report | `jobber_weekly_*` | Saturday 6:30 PM | `weekly_report.py` |
+| Daily Embroidery Pending | every day 8:00 PM | `ewo_report_*` | `embroidery_report.send_daily` |
+| Daily Jobber Report | every day 8:00 PM | `jobber_report_*` | `jobber_report.send_daily` |
+| Weekly Embroidery Report | Saturday 8:30 PM | `ewo_weekly_*` | `weekly_report.send_embroidery` |
+| Weekly Jobber Report | Saturday 8:30 PM | `jobber_weekly_*` | `weekly_report.send_jobber` |
 
-## Schedule (`report_schedule.py`)
-
-- `run_due` runs on Frappe's `all` event (every few minutes) and queues each ticked email whose time has come. The time
-  is read each run, so a change in Admin Settings needs no migrate or restart. An empty time / day = the default.
-- Each email goes **once per day it is due** (`report_sent_<key>` in the global defaults, marked before sending: a
-  failed email goes to Error Log and isn't retried).
-- **2 hours' catch-up** (`CATCH_UP`): a time that passed while the server was down is still sent within 2 hours. Later it
-  waits for its next turn, so ticking a report at night, or moving its time earlier, doesn't send at once.
-- `run_due` is the only hooks entry; don't add these emails to `cron` as well, or they go twice.
+- **Admin Settings › General** has the on/off tick, Send To and Send Now of each. The time isn't a setting: change it in
+  `hooks.py` (then migrate) and in the texts that name it (the emails' last line, the Admin Settings descriptions).
+- The daily ones share the `0 20 * * *` entry with the CRM daily report: a second entry with the same time would replace it.
+- Each run is in Scheduled Job Log. A failed email is in Error Log and isn't retried; use Send Now.
 
 ## Weekly emails
 
