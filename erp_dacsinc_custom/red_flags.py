@@ -101,6 +101,42 @@ def _statement_accounts():
 		JOIN `tabBank Transaction` t ON t.bank_account = b.name AND t.docstatus = 1 WHERE b.is_company_account = 1 GROUP BY b.name""")}
 
 
+def _bank_lines_twice(p):
+	"""Bank lines that are there two or more times (same account, date, amounts and description), with the copy to keep:
+	the one matched already, else the one uploaded first."""
+	rows = frappe.db.sql("""SELECT x.k AS grp, t.name, t.date, t.description AS subject, t.deposit AS in_amt, t.withdrawal AS out_amt, t.status,
+			DATE(t.creation) AS uploaded, t.unallocated_amount AS still_open
+		FROM `tabBank Transaction` t JOIN (SELECT MD5(CONCAT_WS('|', bank_account, date, deposit, withdrawal, TRIM(description))) AS k FROM `tabBank Transaction`
+			WHERE docstatus = 1 AND LENGTH(IFNULL(description, '')) > 12 GROUP BY k HAVING COUNT(*) > 1) x
+			ON x.k = MD5(CONCAT_WS('|', t.bank_account, t.date, t.deposit, t.withdrawal, TRIM(t.description)))
+		WHERE t.docstatus = 1 ORDER BY GREATEST(t.deposit, t.withdrawal) DESC, x.k, t.unallocated_amount, t.creation, t.name""", as_dict=True)
+	seen = set()
+	for r in rows:   # in each group the first row is the one to keep
+		if r.grp not in seen:
+			seen.add(r.grp)
+			r.suggest = _("Keep this one")
+		elif flt(r.still_open) == flt(r.in_amt) + flt(r.out_amt):
+			r.suggest = _("Extra copy, can be cancelled")
+		else:
+			r.suggest = _("Extra copy, but matched: undo that first")
+	return rows
+
+
+def _bank_unmatched(p):
+	rows = frappe.db.sql("""SELECT name, date, DATEDIFF(%(today)s, date) AS days, IF(deposit > 0, 'Received', 'Paid') AS kind, description AS subject, unallocated_amount AS amount
+		FROM `tabBank Transaction` WHERE docstatus = 1 AND unallocated_amount > 0.5 ORDER BY unallocated_amount DESC""", p, as_dict=True)
+	extra = {r.name for r in _bank_lines_twice(p) if r.suggest != _("Keep this one")}
+	for r in rows:
+		r.note = _("Extra copy") if r.name in extra else None
+	return rows
+
+
+def _bank_unmatched_hint(rows):
+	n = [flt(r["amount"]) for r in rows if r.get("note")]
+	return _("{0} of these are extra copies from a statement uploaded twice. Without them, {1} lines are really pending. See: Bank statement line loaded twice.").format(
+		len(n), len(rows) - len(n)) if n else ""
+
+
 def _not_in_bank(p):
 	"""Bank entries in the books, up to the last statement date, that no statement line was matched to."""
 	out = []
@@ -335,7 +371,7 @@ def _suggest(rows):
 # tab, level (red = act now, amber = watch), title, why (what this means, in everyday words), who should act, what to do, columns, sql or rows (a function).
 # Columns: (field, heading, type). Types: text, date, money, qty, days, user (shown as the full name),
 # "link:<DocType>" (opens it) and "dyn:<field>" (the DocType is in that field). A `grp` field in the rows puts records
-# that belong together under each other, and the count is then the number of groups. `links` = the DocType whose linked
+# that belong together under each other, and the count is then the number of groups. `hint` = a function giving one more line for the list. `links` = the DocType whose linked
 # documents are counted for each row (LINKS); "count" columns show them.
 PARTY, WHO, AMT, DAYS = ("party", _("Customer"), "text"), ("person", _("Created by"), "user"), ("amount", _("Amount"), "money"), ("days", _("Days"), "days")
 SUPP = ("party", _("Supplier"), "text")
@@ -639,9 +675,8 @@ FLAGS = {
 		why=_("The bank statement shows this money coming in or going out, but it is not matched with any entry in our system. Either the entry is missing, or nobody has matched it yet."),
 		who=_("Accounts"),
 		do=_("Open the Bank Reconciliation Tool, start with the biggest amounts: match the line, or make the missing entry."),
-		cols=[("name", _("Bank line"), "link:Bank Transaction"), ("date", _("Date"), "date"), DAYS, ("kind", _("In / out"), "text"), ("subject", _("Bank description"), "text"), ("amount", _("Not matched"), "money")],
-		sql="""SELECT name, date, DATEDIFF(%(today)s, date) AS days, IF(deposit > 0, 'Received', 'Paid') AS kind, description AS subject, unallocated_amount AS amount
-			FROM `tabBank Transaction` WHERE docstatus = 1 AND unallocated_amount > 0.5 ORDER BY unallocated_amount DESC"""),
+		cols=[("name", _("Bank line"), "link:Bank Transaction"), ("date", _("Date"), "date"), DAYS, ("kind", _("In / out"), "text"), ("subject", _("Bank description"), "text"), ("amount", _("Not matched"), "money"), ("note", _("Note"), "text")],
+		rows=_bank_unmatched, hint=_bank_unmatched_hint),
 	"book_unmatched": dict(tab="bank", level="red", title=_("In the books, not matched with the bank"),
 		why=_("Our system says this money was paid or received through the bank, but it is not matched with the bank statement. Either it is not matched yet, the cheque is not cleared, or the entry is wrong."),
 		who=_("Accounts"),
@@ -650,13 +685,9 @@ FLAGS = {
 	"bank_line_twice": dict(tab="bank", level="red", title=_("Bank statement line loaded twice"),
 		why=_("The same bank line (same date, amount and description) is in the system two or more times. Part of the statement was probably uploaded twice."),
 		who=_("Accounts"),
-		do=_("Compare with the real bank statement and cancel the extra line."),
-		cols=[("name", _("Bank line"), "link:Bank Transaction"), ("date", _("Date"), "date"), ("subject", _("Bank description"), "text"), ("in_amt", _("Received"), "money"), ("out_amt", _("Paid"), "money"), ("status", _("Status"), "text")],
-		sql="""SELECT x.k AS grp, t.name, t.date, t.description AS subject, t.deposit AS in_amt, t.withdrawal AS out_amt, t.status FROM `tabBank Transaction` t
-			JOIN (SELECT MD5(CONCAT_WS('|', bank_account, date, deposit, withdrawal, TRIM(description))) AS k FROM `tabBank Transaction`
-				WHERE docstatus = 1 AND LENGTH(IFNULL(description, '')) > 12 GROUP BY k HAVING COUNT(*) > 1) x
-				ON x.k = MD5(CONCAT_WS('|', t.bank_account, t.date, t.deposit, t.withdrawal, TRIM(t.description)))
-			WHERE t.docstatus = 1 ORDER BY GREATEST(t.deposit, t.withdrawal) DESC, x.k, t.name"""),
+		do=_("Compare with the real bank statement, then cancel the extra copies. Don't make a new entry for them: the money would be counted twice."),
+		cols=[("name", _("Bank line"), "link:Bank Transaction"), ("date", _("Date"), "date"), ("suggest", _("Suggestion"), "suggest"), ("status", _("Status"), "text"), ("uploaded", _("Uploaded on"), "date"), ("subject", _("Bank description"), "text"), ("in_amt", _("Received"), "money"), ("out_amt", _("Paid"), "money")],
+		rows=_bank_lines_twice),
 	"negative_cash": dict(tab="bank", level="red", title=_("Cash or wallet below zero"),
 		why=_("The system says we paid out more cash than we had. That can't happen with real cash, so a receipt was not entered or a payment was put on the wrong account."),
 		who=_("Accounts Manager"),
@@ -962,7 +993,8 @@ def get_flag(key):
 	if key not in FLAGS:
 		frappe.throw(_("Unknown red flag."))
 	rows = _rows(key)
-	return dict(_totals(key, rows), cols=_cols(key), rows=_with_names(key, rows))
+	hint = FLAGS[key]["hint"](rows) if FLAGS[key].get("hint") else ""
+	return dict(_totals(key, rows), hint=hint, cols=_cols(key), rows=_with_names(key, rows))
 
 
 @frappe.whitelist()

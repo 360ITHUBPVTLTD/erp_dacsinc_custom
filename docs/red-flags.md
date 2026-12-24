@@ -47,3 +47,5 @@ full and with which filters: the values must be ones the report's own filter off
 Each module has one colour in `red_flags.js` (`.rf-m-<tab>`).
 - **Opening balance not tallied** lists what was entered against Temporary Opening by kind (`_opening_parts`); have − owe in its
   total line is the difference, so one of the kinds is incomplete or wrong.
+- **Bank statement line loaded twice** (`_bank_lines_twice`): in each group the copy already matched is kept, else the first
+  uploaded. *In the bank, not matched* still counts the extra copies, but marks them and says how many are really pending.

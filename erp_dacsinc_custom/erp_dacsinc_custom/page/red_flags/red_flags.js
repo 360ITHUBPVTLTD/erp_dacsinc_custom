@@ -135,6 +135,7 @@ class RedFlags {
 				<div class="rf-lhead rf-l-${f.level}">
 					<div class="rf-lt"><h3>${RF_E(f.title)} <span class="rf-count-pill">${RF_N(f.count)}</span></h3>${see ? `<div class="rf-see">${see}</div>` : ''}</div>
 					<div class="text-muted rf-means">${RF_E(f.why)}</div>
+					${this.list.hint ? `<div class="rf-hint">${RF_E(this.list.hint)}</div>` : ''}
 					<div class="rf-do"><span>${RF_E(f.do)}</span><span class="rf-team" title="${__('Who should act')}">${RF_E(f.who)}</span></div>
 				</div>
 				<div class="rf-tools">
@@ -181,7 +182,7 @@ class RedFlags {
 		if (type === 'money') return `<span class="${field === 'amount' ? 'rf-amt' : ''} ${v < 0 ? 'rf-late' : ''}">${RF_FULL(v)}</span>`;
 		if (type === 'qty') return RF_N(v);
 		if (type === 'count') return v ? `<span class="rf-pill rf-p-mod">${RF_N(v)}</span>` : '<span class="text-muted">0</span>';
-		if (type === 'suggest') return `<span class="rf-pill ${v.startsWith(__('Keep')) ? 'rf-p-green' : v.startsWith(__('Combine')) ? 'rf-p-amber' : 'rf-p-grey'}">${RF_E(v)}</span>`;
+		if (type === 'suggest') return `<span class="rf-pill ${v.startsWith(__('Keep')) ? 'rf-p-green' : v.startsWith(__('Combine')) || v.startsWith(__('Extra copy')) ? 'rf-p-amber' : 'rf-p-grey'}">${RF_E(v)}</span>`;
 		if (type === 'days') return `<span class="rf-pill ${v > 30 ? 'rf-p-red' : v > 7 ? 'rf-p-amber' : 'rf-p-grey'}">${RF_N(v)}</span>`;
 		if (type.startsWith('link:') || type.startsWith('dyn:')) {
 			const dt = type.startsWith('dyn:') ? r[type.slice(4)] : type.slice(5);
@@ -194,7 +195,7 @@ class RedFlags {
 	// colour of a status word
 	tone(v) {
 		if (/failed|check|credit note|overdue|cancel|igst|cgst/i.test(v)) return 'rf-p-red';
-		if (/pending|to bill|to deliver|draft|partial|unreconciled|enquiry/i.test(v)) return 'rf-p-amber';
+		if (/pending|to bill|to deliver|draft|partial|extra copy|unreconciled|enquiry/i.test(v)) return 'rf-p-amber';
 		if (/completed|received|approved|pipeline|reconciled/i.test(v)) return 'rf-p-green';
 		return 'rf-p-blue';
 	}
@@ -259,6 +260,7 @@ class RedFlags {
 			.rf-list { min-width: 0; scroll-margin-top: 110px; }
 			.rf-lhead h3 { margin: 4px 0 4px; font-size: 17px; color: var(--m); } .rf-lhead h3 .rf-count-pill { font-size: 13px; margin-left: 6px; }
 			.rf-lt { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; }
+			.rf-hint { margin-top: 6px; color: var(--rf-amber); font-weight: 600; }
 			.rf-means { max-width: 100ch; }
 			.rf-do { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; margin-top: 8px; padding: 7px 12px; border-radius: 8px; background: var(--rf-blue-bg); }
 			.rf-do > span:first-child { flex: 1 1 300px; } .rf-team { color: var(--rf-blue); font-size: 12.5px; font-weight: 600; }
