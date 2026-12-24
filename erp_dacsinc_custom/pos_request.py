@@ -1,37 +1,30 @@
-"""POS store Material Requests: HO approval, HO's transfer, the store verifies and submits it.
+"""POS store Material Requests: HO approval, HO's transfer through Transit, the store's receipt.
 
-Only Material Requests raised by a POS Store Manager (pos_notify.mark_pos_request ticks
-"Created by POS User"; a POS Store Manager, admins excluded) take this path. They get a
-POS Request Status (custom_pos_request_status) when created; every other Material Request
-(POS Admin's included) has none and is left exactly as it is. docs/pos-store-scope.md.
+A store's stock request takes this path when it is raised by a POS Store Manager, or by POS Admin / an admin for a
+store (mark_request): it gets a POS Request Status (custom_pos_request_status). Every other Material Request has none
+and is left exactly as it is. docs/pos-store-scope.md.
 
-  Draft ── store: Send for HO Approval ──▶ Pending HO Approval ── mail to HO
-  Pending ── HO: Reject (reason) ──▶ Rejected (store fixes it, sends again) ── mail to store
+  Draft ── Send for HO Approval ──▶ Pending HO Approval ── mail to HO
+  Pending ── HO: Reject (reason) ──▶ Rejected (the store fixes it, sends again) ── mail to store
   Pending ── HO: Approve (may change qty) ──▶ the request is submitted: Approved ── mail to store
-  Approved ── HO: Create Transfer (or ERPNext's Create › Material Transfer) ──▶ a DRAFT
-             Stock Entry VV Puram → the store: In Transit ── mail to store
-  In Transit ── the store's POS user checks what arrived and submits it ──▶ Received
+  Approved ── HO: Send to store ──▶ VV Puram → Transit, submitted at once (pos_transit.py): In Transit ── mail
+  In Transit ── the store checks what arrived and accepts it: Transit → the store ──▶ Received
              (Partly Received when more is still to be sent)
 
 - HO = Admin Settings › POS › Approver Roles (admins always). Every action is checked here,
-  not only by hiding buttons. A store can't submit its own request; while Pending it
-  can't change it either.
-- A transfer into a POS store (for a request, store to store, or HO without a request) is
-  accepted — submitted — by a POS user of the store it goes to who didn't make it, or by POS
-  Admin / Warehouse Incharge, who can accept any (guard_transfer_submit). Other HO roles and
-  admins without one of those can't. The store may lower the qty to what really arrived; HO then sends the rest.
+  not only by hiding buttons. A store can't submit its own request; while Pending it can't change it either.
+- Receiving, rejecting, short receipts and take-back are pos_transit.py's, the same as for every POS transfer.
 - VV Puram short? HO's "Purchase shortfall" opens a draft Purchase Order into VV Puram for
   the missing qty (Purchase Order › POS Request links it back). The stock is sent to the
   store once it has arrived.
 - "Free at VV Puram" leaves out stock held for Sales Orders (stock_hold.py), the same rule
   the Stock Entry submit check applies.
-- The status after approval follows the request's Stock Entries (draft saved / deleted,
-  submit, cancel), so it is never set by hand.
+- The status after approval follows the request's Stock Entries, so it is never set by hand.
 """
 
 import frappe
 from frappe import _
-from frappe.utils import cint, escape_html, flt, formatdate, get_url_to_form, getdate, now_datetime, today
+from frappe.utils import cint, cstr, escape_html, flt, formatdate, get_url_to_form, getdate, now_datetime, today
 
 from erp_dacsinc_custom import pos_notify as N
 
@@ -119,6 +112,12 @@ def is_approver(user=None):
 	return is_admin(user) or bool(set(frappe.get_roles(user)) & set(approver_roles()))
 
 
+def _is_admin(user=None):
+	from erp_dacsinc_custom.order_flow_permissions import is_admin
+
+	return is_admin(user or frappe.session.user)
+
+
 def _targets(doc):
 	return {d.warehouse for d in doc.get("items") or [] if d.warehouse} or {doc.get("set_warehouse")} - {None, ""}
 
@@ -144,7 +143,7 @@ def can_send(doc, user=None):
 	from erp_dacsinc_custom.pos_scope import get_scope, store_warehouses
 
 	user = user or frappe.session.user
-	if doc.owner == user or is_pos_admin(user):
+	if doc.owner == user or is_pos_admin(user) or _is_admin(user):
 		return True
 	scope = get_scope(user, "Material Request")
 	targets = _targets(doc)
@@ -158,9 +157,25 @@ def _require_approver():
 
 
 # ------------------------------------------------------------------ Material Request hooks
+def _is_store_request(doc):
+	"""A POS Store Manager's request, or one POS Admin / an admin raises for a store: stock from the supply
+	warehouse (or no source chosen) to POS store warehouses only."""
+	user = doc.owner or frappe.session.user
+	if cint(doc.get("custom_is_pos_request")) and N._is_store_manager(user):
+		return True
+	if not (is_pos_admin(user) or _is_admin(user)):
+		return False
+	from erp_dacsinc_custom.pos_scope import all_store_warehouses, pos_source_warehouse
+
+	targets = _targets(doc)
+	return bool((cint(doc.get("custom_is_pos_request")) or doc.get("material_request_type") == "Material Transfer")
+				and targets and targets <= set(all_store_warehouses())
+				and {doc.get("set_from_warehouse")} | {d.from_warehouse for d in doc.get("items") or []} <= {pos_source_warehouse(), None, ""})
+
+
 def mark_request(doc, method=None):
-	"""before_insert (after pos_notify.mark_pos_request): a POS Store Manager's request starts as Draft."""
-	doc.set(STATUS_FIELD, DRAFT if cint(doc.get("custom_is_pos_request")) and N._is_store_manager(doc.owner or None) else None)
+	"""before_insert (after pos_notify.mark_pos_request): a store's request starts as Draft."""
+	doc.set(STATUS_FIELD, DRAFT if _is_store_request(doc) else None)
 	for f in ("custom_pos_sent_on", "custom_pos_approved_by", "custom_pos_approved_on", "custom_pos_rejected_by",
 			  "custom_pos_rejection_reason"):
 		doc.set(f, None)
@@ -184,7 +199,8 @@ def guard_submit(doc, method=None):
 	status = doc.get(STATUS_FIELD)
 	if not status:
 		return
-	if status != PENDING:
+	# POS Admin and admins approve anyway: their Submit on a request not yet sent is send + approve in one
+	if status != PENDING and not (status in (DRAFT, REJECTED) and (is_pos_admin() or _is_admin())):
 		frappe.throw(_("Send this request for HO approval first. HO approves it, which submits it."),
 					 title=_("HO approval needed"))
 	_require_approver()
@@ -334,7 +350,10 @@ def get_request(name):
 	doc.check_permission("read")
 	source = _source(doc)
 	codes = [d.item_code for d in doc.items]
-	free = _free_at(codes, source)
+	from erp_dacsinc_custom.pos_item_view import is_limited
+
+	limited = is_limited()  # store logins don't see what HO has
+	free = {} if limited else _free_at(codes, source)
 	at_store = {}
 	targets = sorted(_targets(doc))
 	for b in frappe.get_all("Bin", filters={"item_code": ["in", codes or [""]], "warehouse": ["in", targets or [""]]},
@@ -348,7 +367,7 @@ def get_request(name):
 		rows.append({
 			"name": d.name, "item_code": d.item_code, "item_name": d.item_name, "uom": d.uom, "qty": flt(d.qty),
 			"received": got, "in_transit": coming, "remaining": max(0.0, flt(d.qty) - got - coming),
-			"free_at_source": flt(free.get(d.item_code)) / cf,
+			"free_at_source": 0 if limited else flt(free.get(d.item_code)) / cf,
 			"at_store": at_store.get((d.item_code, d.warehouse or doc.set_warehouse), 0) / cf,
 		})
 	status = doc.get(STATUS_FIELD)
@@ -368,17 +387,17 @@ def get_request(name):
 			"review": doc.docstatus == 0 and status == PENDING and is_approver(),
 			"dispatch": open_send and is_approver(),
 			"purchase": open_send and _can_purchase(),
-			"receive": bool(transfers) and (is_store_user(targets) or accepts_any()),
+			"receive": bool(transfers) and (is_store_user(targets) or accepts_any() or _is_admin()),
 		},
 	}
 
 
 @frappe.whitelist(methods=["POST"])
 def dispatch(name, qtys=None):
-	"""HO's transfer for this request: a DRAFT Stock Entry VV Puram → the store. The store's
-	POS user submits it once the stock has arrived (guard_transfer_submit).
-	qtys: {Material Request Item name: qty to send}; default what is left, up to what is free."""
-	from erpnext.stock.doctype.material_request.material_request import make_stock_entry
+	"""HO's transfer for this request, through Transit (pos_transit.py): it leaves VV Puram now and waits in Transit
+	until the store checks and accepts it. qtys: {Material Request Item name: qty to send}; default what is left, up
+	to what is free."""
+	from erp_dacsinc_custom import pos_transit as T
 
 	_require_approver()
 	doc = _get(name)
@@ -387,35 +406,33 @@ def dispatch(name, qtys=None):
 	qtys = frappe.parse_json(qtys) or {}
 	received, pending = _moved_by_row(doc.name)
 	left = {d.name: max(0.0, flt(d.stock_qty) - flt(received.get(d.name)) - flt(pending.get(d.name))) for d in doc.items}
-	se = make_stock_entry(doc.name)
-	free = _free_at([d.item_code for d in se.items], _source(doc))
-	keep = []
-	for d in se.items:
+	source, targets = _source(doc), _targets(doc)
+	if len(targets) != 1:
+		frappe.throw(_("This request is for several stores. One request per store."))
+	free, rows = _free_at([d.item_code for d in doc.items], source), []
+	for d in doc.items:
 		cf = flt(d.conversion_factor or 1)
-		most = left.get(d.material_request_item, 0) / cf
-		q = flt(qtys[d.material_request_item]) if d.material_request_item in qtys else most
-		q = min(q, most)
+		most = left.get(d.name, 0) / cf
+		q = min(flt(qtys[d.name]) if d.name in qtys else most, most)
 		if q <= EPS:
 			continue
 		if q * cf > flt(free.get(d.item_code)) + EPS:
-			frappe.throw(_("{0}: only {1} free at {2} (stock held for Sales Orders, and stock already in transfers the stores "
-						   "haven't submitted yet, don't count). "
+			frappe.throw(_("{0}: only {1} free at {2} (stock held for Sales Orders doesn't count). "
 						   "Send less, or buy the rest first (Purchase shortfall).").format(
-				frappe.bold(d.item_code), f"{flt(free.get(d.item_code)):g}", d.s_warehouse), title=_("Not enough stock"))
+				frappe.bold(d.item_code), f"{flt(free.get(d.item_code)):g}", source), title=_("Not enough stock"))
 		free[d.item_code] = flt(free.get(d.item_code)) - q * cf
-		d.qty = q
-		keep.append(d)
-	if not keep:
+		rows.append({"item_code": d.item_code, "qty": q, "uom": d.uom, "conversion_factor": cf, "custom_pos_request_item": d.name})
+	if not rows:
 		frappe.throw(_("Nothing left to send: everything is received or already on its way."))
-	se.set("items", keep)
-	se.remarks = _("POS request {0} → {1}. The store checks what arrived and submits it.").format(doc.name, doc.set_warehouse or "")
-	se.insert()
+	se = T.send_rows(source, T.STORE, targets.pop(), rows, request=doc.name)
 	return {"stock_entry": se.name}
 
 
 def _transfers(mr_name):
-	"""Draft Stock Entries made against this request: on their way, waiting for the store."""
-	return [r[0] for r in frappe.db.sql("""
+	"""Stock Entries on their way for this request, waiting for the store: in Transit, and drafts from before Transit."""
+	from erp_dacsinc_custom.pos_transit import request_in_transit
+
+	return request_in_transit(mr_name)[1] + [r[0] for r in frappe.db.sql("""
 		select distinct se.name from `tabStock Entry` se join `tabStock Entry Detail` sed on sed.parent = se.name
 		where sed.material_request = %s and se.docstatus = 0 order by se.name""", mr_name)]
 
@@ -441,9 +458,11 @@ def purchase_shortfall(name):
 
 # ------------------------------------------------------------------ status from the Stock Entries
 def _moved_by_row(mr_name, exclude=None):
-	"""({row: stock qty received}, {row: stock qty on its way}) — submitted / draft Stock
-	Entries made against this request. exclude: a Stock Entry being deleted."""
-	received, pending = {}, {}
+	"""({row: stock qty received}, {row: stock qty on its way}): what reached the store, and what is in Transit (or in a
+	draft from before Transit). exclude: a Stock Entry being deleted."""
+	from erp_dacsinc_custom.pos_transit import request_in_transit
+
+	received, pending = {}, request_in_transit(mr_name)[0]
 	for row, docstatus, qty in frappe.db.sql("""
 		select sed.material_request_item, se.docstatus, sum(sed.transfer_qty)
 		from `tabStock Entry Detail` sed join `tabStock Entry` se on se.name = sed.parent
@@ -468,7 +487,10 @@ def compute_status(mr_name, exclude=None):
 
 
 def _requests_of(se):
-	names = {d.material_request for d in se.items if d.get("material_request")}
+	names = {d.material_request for d in se.items if d.get("material_request")} | {se.get("custom_pos_request")}
+	if se.get("outgoing_stock_entry"):  # received, taken back or written off out of Transit
+		names.add(frappe.db.get_value("Stock Entry", se.outgoing_stock_entry, "custom_pos_request"))
+	names.discard(None)
 	if not names:
 		return []
 	return frappe.get_all("Material Request", filters={"name": ["in", list(names)], "docstatus": 1,
@@ -478,8 +500,11 @@ def _requests_of(se):
 def update_from_stock_entry(doc, method=None):
 	"""Stock Entry on_update (draft saved) / on_submit / on_cancel / on_trash: the requests
 	it moves stock for follow it."""
-	exclude = doc.name if method == "on_trash" else None
-	for name in _requests_of(doc):
+	refresh_status(_requests_of(doc), doc.name if method == "on_trash" else None)
+
+
+def refresh_status(names, exclude=None):
+	for name in names:
 		status = compute_status(name, exclude)
 		if frappe.db.get_value("Material Request", name, STATUS_FIELD) != status:
 			frappe.db.set_value("Material Request", name, STATUS_FIELD, status)
@@ -488,6 +513,8 @@ def update_from_stock_entry(doc, method=None):
 def mail_store_on_transfer(doc, method=None):
 	"""Stock Entry after_insert: stock is on its way to a store — tell the store. For a POS
 	request its creator (with the request); otherwise the receiving store's POS users."""
+	if doc.flags.pos_transit:  # pos_transit.py tells the people itself
+		return
 	names = _requests_of(doc)
 	for name in names:
 		_enqueue_store_mail(name, "dispatched", stock_entry=doc.name)
@@ -554,7 +581,7 @@ def guard_transfer_submit(doc, method=None):
 	"""Stock Entry before_submit: only the receiving store accepts a transfer into a POS store
 	(see above); one made against a POS request never sends more than the request still needs."""
 	targets = store_targets(doc)
-	if not targets:
+	if not targets or doc.flags.pos_transit:  # a store taking its own stock back out of Transit (pos_transit.py)
 		return
 	if len(targets) > 1:
 		frappe.throw(_("This transfer goes to several stores ({0}). Make one transfer per store, so each store "
@@ -681,7 +708,7 @@ def _store_transfers(store=None, received=False):
 		return []
 	lines = {}
 	for r in frappe.get_all("Stock Entry Detail", filters={"parent": ["in", [h.name for h in heads]]},
-							fields=["parent", "item_code", "qty", "uom", "s_warehouse", "t_warehouse", "material_request"],
+							fields=["parent", "item_code", "qty", "uom", "s_warehouse", "t_warehouse", "material_request", "against_stock_entry"],
 							order_by="idx asc"):
 		lines.setdefault(r.parent, []).append(r)
 	from erp_dacsinc_custom.pos_scope import all_store_warehouses
@@ -691,8 +718,8 @@ def _store_transfers(store=None, received=False):
 		its = lines.get(h.name, [])
 		targets = {r.t_warehouse for r in its if r.t_warehouse in stores}
 		sources = {r.s_warehouse for r in its if r.s_warehouse}
-		if not targets or any(r.material_request for r in its):
-			continue
+		if not targets or any(r.material_request or r.against_stock_entry for r in its):
+			continue  # against_stock_entry: a store took its stock back out of Transit (pos_transit.py)
 		if store and store not in targets | sources:
 			continue
 		doc_like = frappe._dict(purpose="Material Transfer", owner=h.owner, items=its)
@@ -713,8 +740,9 @@ def _store_transfers(store=None, received=False):
 
 
 def _store_returns(store=None):
-	"""Draft POS transfers sending stock back INTO the supply warehouse (VV Puram - IND) — a store
-	returning stock. They wait for warehouse approval (pos_notify.needs_warehouse_approval), not
+	"""OLD returns: draft POS transfers INTO the supply warehouse (VV Puram - IND) made before a store sent
+	stock to HO through Transit (pos_transit.py refuses new ones). `short`: items the store no longer has
+	enough of, so approving would fail until the qty is corrected. They wait for warehouse approval (pos_notify.needs_warehouse_approval), not
 	for a store, so _store_transfers never lists them. Through the user's own Stock Entry
 	permissions: POS Admin / HO see all, a store sees what it sent."""
 	from erp_dacsinc_custom.pos_scope import pos_source_warehouse
@@ -731,6 +759,9 @@ def _store_returns(store=None):
 							fields=["parent", "item_code", "qty", "uom", "s_warehouse", "t_warehouse"], order_by="idx asc"):
 		lines.setdefault(r.parent, []).append(r)
 	labels, approver, out = _store_labels(), N.can_approve(), []
+	bins = {(b.item_code, b.warehouse): flt(b.actual_qty) for b in frappe.get_all(
+		"Bin", filters={"item_code": ["in", list({r.item_code for v in lines.values() for r in v})]},
+		fields=["item_code", "warehouse", "actual_qty"])}
 	for h in heads:
 		its = lines.get(h.name, [])
 		if supply not in {r.t_warehouse for r in its}:
@@ -740,6 +771,7 @@ def _store_returns(store=None):
 			continue
 		out.append({
 			"kind": "return", "name": h.name, "status": "Waiting for Approval", "owner": h.owner,
+			"short": sorted({r.item_code for r in its if flt(r.qty) > bins.get((r.item_code, r.s_warehouse), 0) + EPS}),
 			"owner_name": frappe.utils.get_fullname(h.owner), "sent_on": h.creation,
 			"waiting_days": (now_datetime() - h.creation).days,
 			"from": ", ".join(sorted(labels.get(w, w) for w in sources)), "to": supply,
@@ -770,8 +802,41 @@ def _store_labels():
 		"POS Profile", filters={"disabled": 0}, fields=["name", "warehouse", "custom_store_name"]) if p.warehouse}
 
 
+def _search_requests(search):
+	"""Requests in which every typed word is found: number, store, who raised it, status, rejection reason, a transfer or
+	purchase of it, or an item's code / name / barcode."""
+	cond, params = [], {}
+	labels = _store_labels()
+	for n, w in enumerate(search.split()):
+		k = f"%(w{n})s"
+		params[f"w{n}"] = f"%{w}%"
+		params[f"s{n}"] = tuple(wh for wh, label in labels.items() if w.lower() in f"{wh} {label}".lower()) or ("",)
+		cond.append(f"""(mr.name like {k} or mr.`{STATUS_FIELD}` like {k} or mr.custom_pos_rejection_reason like {k} or mr.set_warehouse in %(s{n})s
+			or exists (select 1 from tabUser u where u.name = mr.owner and (u.full_name like {k} or u.name like {k}))
+			or exists (select 1 from `tabMaterial Request Item` i where i.parent = mr.name and (i.item_code like {k} or i.item_name like {k}
+				or exists (select 1 from `tabItem Barcode` b where b.parent = i.item_code and b.barcode like {k})))
+			or exists (select 1 from `tabStock Entry` se where se.custom_pos_request = mr.name and se.docstatus < 2 and se.name like {k})
+			or exists (select 1 from `tabStock Entry Detail` d where d.material_request = mr.name and d.docstatus < 2 and d.parent like {k})
+			or exists (select 1 from `tabPurchase Order` po where po.custom_pos_material_request = mr.name and po.name like {k}))""")
+	return [r[0] for r in frappe.db.sql(f"""select mr.name from `tabMaterial Request` mr
+		where ifnull(mr.`{STATUS_FIELD}`, '') != '' and {' and '.join(cond)}""", params)]
+
+
+def _search_drafts(rows, search):
+	"""The same for transfers still in draft from before Transit (rows of _store_transfers / _store_returns)."""
+	from erp_dacsinc_custom.pos_transit import item_words, words_of
+
+	words = words_of(search)
+	if not words:
+		return rows
+	items = item_words(i["item_code"] for r in rows for i in r["items"])
+	text = lambda r: " ".join([r["name"], r["from"], r["to"], r["status"], "draft", r["owner"], r["owner_name"] or ""]
+							  + [items.get(i["item_code"]) or i["item_code"] for i in r["items"]]).lower()
+	return [r for r in rows if all(w in text(r) for w in words)]
+
+
 @frappe.whitelist()
-def get_board(tab=None, store=None, limit=50):
+def get_board(tab=None, store=None, limit=50, search=None):
 	"""Counts per tab and the rows of one tab, through the user's own list permissions
 	(a store sees its store, POS Admin / HO every store)."""
 	from erp_dacsinc_custom.pos_scope import get_scope
@@ -782,22 +847,38 @@ def get_board(tab=None, store=None, limit=50):
 	base = [[STATUS_FIELD, "is", "set"]]
 	if store:
 		base.append(["set_warehouse", "=", store])
+	search = cstr(search).strip()
+	if search:
+		base.append(["name", "in", _search_requests(search) or [""]])
 	counts = {k: frappe.get_list("Material Request", filters=base + t["filters"], fields=["count(name) as n"])[0].n
 			  for k, t in TABS.items()}
-	store_transfers = _store_transfers(store)
+	store_transfers = _search_drafts(_store_transfers(store), search)
 	counts["transfers"] = len(store_transfers)
-	store_returns = _store_returns(store)
+	store_returns = _search_drafts(_store_returns(store), search)
 	counts["returns"] = len(store_returns)
-	received_transfers = _store_transfers(store, received=True)
-	recent = [["modified", ">=", frappe.utils.add_days(now_datetime(), -RECEIVED_DAYS)]]
+	received_transfers = _search_drafts(_store_transfers(store, received=True), search)
+	from erp_dacsinc_custom import pos_transit as T
+
+	moving = T.board(store, search) or {}  # transfers through Transit
+	if moving:  # a finished one for a request shows as that request
+		moving["done"] = [h for h in moving["done"] if not h.request]
+	counts.update({k: len(moving[k]) for k in moving})
+	store_transfers = T.board_rows([h for h in moving.get("to_store", []) if not h.request]) + store_transfers
+	counts["transfers"] = len(store_transfers)
+	recent = [] if search else [["modified", ">=", frappe.utils.add_days(now_datetime(), -RECEIVED_DAYS)]]
 	counts["received"] = frappe.get_list("Material Request", filters=base + TABS["received"]["filters"] + recent,
-										 fields=["count(name) as n"])[0].n + len(received_transfers)
-	if tab not in TABS and tab not in ("transfers", "returns"):
-		order = ("pending", "dispatch", "transit", "transfers", "returns", "draft", "received") if approver and not is_store else \
-			("transit", "transfers", "draft", "pending", "dispatch", "returns", "received")
+										 fields=["count(name) as n"])[0].n
+	counts["received"] += len(received_transfers) + len(moving.get("done", []))
+	if search and not counts.get(tab):  # a search opens the tile that has something
+		tab = next((k for k in ("pending", "dispatch", "transit", "transfers", "to_ho", "to_online", "short", "draft", "returns", "received")
+					if counts.get(k)), tab)
+	if tab not in TABS and tab not in ("transfers", "returns", "to_ho", "to_online", "short"):
+		order = ("pending", "to_ho", "to_online", "short", "dispatch", "transit", "transfers", "returns", "draft", "received") \
+			if approver and not is_store else \
+			("transit", "transfers", "short", "draft", "pending", "dispatch", "to_ho", "to_online", "returns", "received")
 		tab = next((k for k in order if counts.get(k)), order[0])
 	t = TABS.get(tab) or {"filters": [["name", "=", ""]], "order": "modified desc"}
-	docs = [] if tab in ("transfers", "returns") else frappe.get_list("Material Request", order_by=t["order"],
+	docs = [] if tab in ("transfers", "returns", "to_ho", "to_online", "short") else frappe.get_list("Material Request", order_by=t["order"],
 						   filters=base + t["filters"] + (recent if tab == "received" else []),
 						   limit_page_length=min(cint(limit) or 50, 200),
 						   fields=["name", "set_warehouse", "set_from_warehouse", "owner", "transaction_date", "schedule_date",
@@ -823,6 +904,10 @@ def get_board(tab=None, store=None, limit=50):
 			where sed.material_request in %(n)s and se.docstatus = 0 order by se.creation""", {"n": tuple(names)}):
 			transfers.setdefault(mr_name, []).append(se_name)
 			sent_on.setdefault(mr_name, created)  # the oldest one still waiting
+		for r in frappe.get_all("Stock Entry", filters={"custom_pos_request": ["in", names], "docstatus": 1, "custom_transit_status": ["in", T.OPEN]},
+								fields=["name", "custom_pos_request", "creation"], order_by="creation"):
+			transfers.setdefault(r.custom_pos_request, []).append(r.name)
+			sent_on[r.custom_pos_request] = min(sent_on.get(r.custom_pos_request, r.creation), r.creation)
 	labels = _store_labels()
 	can_purchase = _can_purchase()
 	rows = []
@@ -843,7 +928,7 @@ def get_board(tab=None, store=None, limit=50):
 				"review": d.docstatus == 0 and d.status == PENDING and approver,
 				"dispatch": d.docstatus == 1 and d.status in (APPROVED, PARTLY) and approver,
 				"purchase": d.docstatus == 1 and d.status in (APPROVED, PARTLY) and can_purchase,
-				"receive": d.status == IN_TRANSIT and (is_store_user(_targets(doc_like)) or accepts_any()),
+				"receive": d.status == IN_TRANSIT and (is_store_user(_targets(doc_like)) or accepts_any() or _is_admin()),
 			},
 		})
 	stores = []
@@ -851,32 +936,40 @@ def get_board(tab=None, store=None, limit=50):
 		stores = [{"value": w, "label": l} for w, l in sorted(labels.items(), key=lambda x: x[1])]
 	late = 0
 	if counts.get("transit"):
-		late = frappe.db.sql(f"""select count(distinct mr.name) from `tabMaterial Request` mr
-			join `tabStock Entry Detail` sed on sed.material_request = mr.name
-			join `tabStock Entry` se on se.name = sed.parent and se.docstatus = 0
-			where mr.`{STATUS_FIELD}` = %(st)s and se.creation < %(cut)s and mr.name in %(seen)s""",
-			{"st": IN_TRANSIT, "cut": frappe.utils.add_days(now_datetime(), -LATE_DAYS),
-			 "seen": tuple(frappe.get_list("Material Request", filters=base + TABS["transit"]["filters"], pluck="name",
-										   limit_page_length=0)) or ("",)})[0][0]
+		seen = tuple(frappe.get_list("Material Request", filters=base + TABS["transit"]["filters"], pluck="name", limit_page_length=0)) or ("",)
+		late = frappe.db.sql("""select count(distinct r) from (
+			select se.custom_pos_request r from `tabStock Entry` se where se.docstatus = 1 and se.custom_transit_status in %(open)s
+				and se.custom_pos_request in %(seen)s and se.creation < %(cut)s
+			union select sed.material_request from `tabStock Entry Detail` sed join `tabStock Entry` se on se.name = sed.parent
+				where se.docstatus = 0 and sed.material_request in %(seen)s and se.creation < %(cut)s) x""",
+			{"open": T.OPEN, "seen": seen, "cut": frappe.utils.add_days(now_datetime(), -LATE_DAYS)})[0][0]
 	if tab == "transfers":
 		rows = store_transfers[:min(cint(limit) or 50, 200)]
 	elif tab == "returns":
 		rows = store_returns[:min(cint(limit) or 50, 200)]
+	elif tab in ("to_ho", "to_online", "short"):
+		rows = T.board_rows(moving.get(tab, [])[:min(cint(limit) or 50, 200)])
 	elif tab == "received":
-		# received requests and accepted store transfers together, newest first
-		rows = sorted(rows + received_transfers, key=lambda r: str(r.get("accepted_on") or r.get("modified") or ""),
+		# received requests, accepted store transfers and finished transfers through Transit together, newest first
+		rows = sorted(rows + received_transfers + T.board_rows(moving.get("done", [])[-200:]), key=lambda r: str(r.get("accepted_on") or r.get("modified") or ""),
 					  reverse=True)[:min(cint(limit) or 50, 200)]
 	tabs = [{"key": k, "label": v["label"], "count": counts[k]} for k, v in TABS.items()]
 	tabs.insert(4, {"key": "transfers", "label": "Store Transfers", "count": counts["transfers"]})
-	tabs.insert(5, {"key": "returns", "label": "Returns to HO", "count": counts["returns"]})
+	if moving:
+		tabs[5:5] = [{"key": k, "label": T.TABS[k]["label"], "count": counts[k]} for k in ("to_ho", "to_online", "short")
+					 if k != "short" or counts[k]]
+	if counts["returns"]:  # drafts from before Store to HO went through Transit (pos_transit.py): they finish the old way
+		tabs.insert(len(tabs) - 1, {"key": "returns", "label": "Old Returns to HO", "count": counts["returns"]})
 	return {"tab": tab, "tabs": tabs,
 			"late": late, "late_days": LATE_DAYS,
-			"late_transfers": sum(1 for r in store_transfers if r["waiting_days"] >= LATE_DAYS),
+			"late_transfers": sum(1 for r in store_transfers if (r["days"] if r["kind"] == "transit" else r["waiting_days"]) >= LATE_DAYS),
 			"late_returns": sum(1 for r in store_returns if r["waiting_days"] >= LATE_DAYS),
+			"late_to_ho": {k: sum(1 for h in moving.get(k, []) if T.is_late(h)) for k in ("to_ho", "to_online", "short")},
+			"send": T.send_options(),
 			"rows": rows, "stores": stores, "is_approver": approver, "is_store": is_store,
-			"can_create": frappe.has_permission("Material Request", "create") and is_store,
-			# + New Transfer: a store, or POS Admin / Warehouse Incharge sending stock to a store (user, 19-11-2026)
-			"can_transfer": frappe.has_permission("Stock Entry", "create") and (is_store or accepts_any())}
+			# a store asks for itself; POS Admin and admins for the store they pick (request_stores)
+			"can_create": frappe.has_permission("Material Request", "create") and (is_store or is_pos_admin() or _is_admin()),
+			"request_stores": [] if is_store else stores, "supply": T._supply()}
 
 
 # ------------------------------------------------------------------ mails

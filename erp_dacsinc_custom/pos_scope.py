@@ -74,6 +74,12 @@ def _other_roles_read(user, doctype):
 		and if_owner=0 and role in %(roles)s limit 1""", {"dt": doctype, "roles": list(roles)}))
 
 
+def _is_limited(user):
+	from erp_dacsinc_custom.pos_item_view import is_limited
+
+	return is_limited(user)
+
+
 def get_scope(user=None, doctype=None):
 	"""None (not limited) | ("all", None) for POS Admin | ("stores", [profiles]) for POS Store Manager.
 
@@ -93,7 +99,9 @@ def get_scope(user=None, doctype=None):
 	if is_active() and user not in ("Administrator", "Guest") and not is_admin(user):
 		roles = set(frappe.get_roles(user))
 		pos = roles & set(POS_ROLES)
-		if pos and not (doctype and _other_roles_read(user, doctype)):
+		# a store login's items and warehouses stay its own whatever other role it has (pos_item_view.py)
+		kept = doctype in ("Item", "Warehouse") and _is_limited(user)
+		if pos and (kept or not (doctype and _other_roles_read(user, doctype))):
 			scope = ("all", None) if "POS Admin" in pos else ("stores", _user_stores(user))
 	cache[key] = scope
 	return scope
@@ -311,7 +319,7 @@ def guard_pos_transfer_submit(doc, method=None):
 	if not scope or scope[0] == "all":
 		return
 	targets = {d.t_warehouse for d in doc.get("items") or [] if d.t_warehouse}
-	if not targets:
+	if not targets or doc.flags.pos_transit:  # store → HO through Transit is checked in pos_transit.py
 		return
 	mine = set(store_warehouses(scope[1]))
 	other = sorted(targets - mine)
@@ -374,7 +382,7 @@ def get_my_pos_defaults():
 # - Material Request: source = the supply warehouse (Admin Settings, VV Puram - IND), target =
 #   their store — header and every row. On several stores they pick among their own.
 # - Their own Stock Entry transfer: source = their store; the target is theirs to choose,
-#   among the other POS stores and the supply warehouse.
+#   among the other POS stores (to HO: Send to HO, pos_transit.py).
 # Stock Settings › Default Warehouse (VV Puram) is pre-filled by ERPNext on new documents, so
 # these are set, not only filled when empty. Transfers made by someone else (HO's transfer for
 # a POS request, another store's transfer to them) are never rewritten here.
@@ -392,8 +400,9 @@ def store_manager_warehouses(user=None):
 
 
 def transfer_targets(own):
-	"""Where a store may send stock: the other POS stores and the supply warehouse."""
-	return sorted((set(all_store_warehouses()) | {pos_source_warehouse()}) - set(own or []) - {None})
+	"""Where a store may send stock from the Stock Entry form: the other POS stores. To the supply
+	warehouse (HO) it uses Send to HO, through Transit (pos_transit.py)."""
+	return sorted(set(all_store_warehouses()) - set(own or []) - {None})
 
 
 def enforce_mr_warehouses(doc, method=None):
@@ -414,7 +423,7 @@ def enforce_mr_warehouses(doc, method=None):
 def enforce_se_warehouses(doc, method=None):
 	"""Stock Entry before_validate: a store's own transfer goes out from its store."""
 	mine = store_manager_warehouses()
-	if mine is None or doc.docstatus != 0 or not (doc.is_new() or doc.owner == frappe.session.user):
+	if doc.flags.pos_transit or mine is None or doc.docstatus != 0 or not (doc.is_new() or doc.owner == frappe.session.user):
 		return
 	rows = doc.get("items") or []
 	if doc.purpose != "Material Transfer" or any(d.get("material_request") for d in rows):
@@ -423,7 +432,7 @@ def enforce_se_warehouses(doc, method=None):
 		frappe.throw(_("You aren't listed on any POS Profile, so there is no store to send stock from."))
 	source = doc.from_warehouse if doc.from_warehouse in mine else \
 		next((d.s_warehouse for d in rows if d.s_warehouse in mine), mine[0])
-	allowed = set(transfer_targets([source]))
+	allowed = set(transfer_targets([source])) | {pos_source_warehouse()}  # → HO: pos_transit.guard_entry decides
 	doc.from_warehouse = source
 	if doc.to_warehouse and doc.to_warehouse not in allowed:
 		doc.to_warehouse = None  # ERPNext's default (Stock Settings) — not a store's choice
@@ -431,11 +440,11 @@ def enforce_se_warehouses(doc, method=None):
 		d.s_warehouse = source
 		d.t_warehouse = d.t_warehouse or doc.to_warehouse
 		if not d.t_warehouse:
-			frappe.throw(_("Row {0}: choose the store (or {1}) to send it to.").format(d.idx, pos_source_warehouse()),
+			frappe.throw(_("Row {0}: choose the store to send it to.").format(d.idx),
 						 title=_("Target warehouse"))
 		if d.t_warehouse not in allowed:
-			frappe.throw(_("Row {0}: {1} can't be the target. Send to another POS store or {2}.").format(
-				d.idx, frappe.bold(d.t_warehouse), pos_source_warehouse()), title=_("Target warehouse"))
+			frappe.throw(_("Row {0}: {1} can't be the target. Send to another POS store.").format(
+				d.idx, frappe.bold(d.t_warehouse)), title=_("Target warehouse"))
 	targets = {d.t_warehouse for d in rows}
 	if len(targets) > 1:
 		frappe.throw(_("Send to one store per transfer (this one has {0}), so each store accepts its own.").format(
@@ -447,6 +456,11 @@ def enforce_se_warehouses(doc, method=None):
 def get_stock_for_rows(rows):
 	"""[{item_code, warehouse, from_warehouse}] → actual / projected qty at each (for the MR panel)."""
 	rows = frappe.parse_json(rows) or []
+	if _is_limited(frappe.session.user):  # their own store's stock only
+		from erp_dacsinc_custom.pos_item_view import own_warehouses
+
+		mine = own_warehouses()
+		rows = [{"item_code": r.get("item_code"), "warehouse": r.get("warehouse")} for r in rows if r.get("warehouse") in mine]
 	pairs = {(r.get("item_code"), w) for r in rows for w in (r.get("warehouse"), r.get("from_warehouse"))
 			 if r.get("item_code") and w}
 	if not pairs:

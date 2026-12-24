@@ -1,0 +1,51 @@
+{
+ "content": null,
+ "creation": "2026-12-23 18:26:45.727374",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "list",
+ "idx": 0,
+ "modified": "2026-12-24 19:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Erp Dacsinc Custom",
+ "name": "pos-stock",
+ "owner": "Administrator",
+ "page_name": "pos-stock",
+ "roles": [
+  {
+   "role": "Admin"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Warehouse Incharge"
+  },
+  {
+   "role": "Production Manager"
+  },
+  {
+   "role": "Production Assistant"
+  },
+  {
+   "role": "POS Admin"
+  },
+  {
+   "role": "POS Store Manager"
+  },
+  {
+   "role": "POS User"
+  },
+  {
+   "role": "Warhouse Executive"
+  },
+  {
+   "role": "Super Admin"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "POS Stock"
+}

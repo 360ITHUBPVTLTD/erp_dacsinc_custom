@@ -161,6 +161,13 @@
   "pos_mr_email_recipients",
   "pos_request_section",
   "pos_request_approver_roles",
+  "pos_transit_section",
+  "pos_transit_ho_roles",
+  "pos_transit_colbreak",
+  "pos_transit_online_roles",
+  "pos_transit_warehouse",
+  "pos_limited_item_section",
+  "pos_limited_item_roles",
   "stock_hold_tab",
   "stock_hold_section",
   "stock_hold_override_users",
@@ -1001,6 +1008,49 @@
    "options": "Order Flow Tab Role"
   },
   {
+   "description": "A store sends stock to HO from the POS Stock page. The stock leaves the store at once and waits in Transit until an approver of its Send To checks it. Admin and System Manager can always do everything.",
+   "fieldname": "pos_transit_section",
+   "fieldtype": "Section Break",
+   "label": "Send to HO \u2014 Approvers"
+  },
+  {
+   "description": "Empty = only Admin.",
+   "fieldname": "pos_transit_ho_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "HO (Offline) \u2014 Approver Roles",
+   "options": "Order Flow Tab Role"
+  },
+  {
+   "fieldname": "pos_transit_colbreak",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Empty = only Admin.",
+   "fieldname": "pos_transit_online_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Online \u2014 Approver Roles",
+   "options": "Order Flow Tab Role"
+  },
+  {
+   "description": "Where stock waits between the store and HO. Don't change it while transfers are in Transit.",
+   "fieldname": "pos_transit_warehouse",
+   "fieldtype": "Link",
+   "label": "Transit Warehouse",
+   "options": "Warehouse"
+  },
+  {
+   "description": "What these roles see of an item: its selling side and their own store's stock. Never cost, buying price, suppliers, accounts, BOM, or the stock of HO and other stores \u2014 on the Item form, lists, reports and exports. A second role does not lift it; POS Admin and Admin are never limited. Empty = nobody is limited.",
+   "fieldname": "pos_limited_item_section",
+   "fieldtype": "Section Break",
+   "label": "Limited Item View"
+  },
+  {
+   "fieldname": "pos_limited_item_roles",
+   "fieldtype": "Table MultiSelect",
+   "label": "Limited Item View \u2014 Roles",
+   "options": "Order Flow Tab Role"
+  },
+  {
    "fieldname": "stock_hold_tab",
    "fieldtype": "Tab Break",
    "label": "Stock Hold"
@@ -1180,7 +1230,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 11:00:00.000000",
+ "modified": "2026-12-24 19:45:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",

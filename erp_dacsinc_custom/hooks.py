@@ -33,6 +33,8 @@ extend_bootinfo = [
     "erp_dacsinc_custom.si_return_approval.extend_bootinfo",
     # letter head for report / list Print and PDF (export_letter_head.py)
     "erp_dacsinc_custom.export_letter_head.extend_bootinfo",
+    # store logins: the limited Item form (pos_item_view.py)
+    "erp_dacsinc_custom.pos_item_view.extend_bootinfo",
 ]
 
 app_include_js = [
@@ -57,7 +59,11 @@ app_include_js = [
     # list filter boxes match parts of words: "mo ra" finds "Mohan Madhan Raj" (list_words.js)
     "/assets/erp_dacsinc_custom/js/list_words.js?v=1.0.0",
     # POS store requests board + dialogs (workspace block and Material Request form) — bump ?v= on change
-    "/assets/erp_dacsinc_custom/js/pos_requests_board.js?v=1.0.7",
+    "/assets/erp_dacsinc_custom/js/pos_requests_board.js?v=1.3.1",
+    # Store logins see no cost, BOM or other stores' stock on an Item (pos_item_view.py)
+    "/assets/erp_dacsinc_custom/js/pos_item_view.js?v=1.0.0",
+    # Send to HO through Transit: dialogs for the POS Requests Board and the Stock Entry form (pos_transit.py)
+    "/assets/erp_dacsinc_custom/js/pos_transit.js?v=1.2.3",
     # Overall discount skips items ticked "Exclude from Overall Discount" (overall_discount.py)
     "/assets/erp_dacsinc_custom/js/overall_discount.js?v=1.0.1",
     # Workspace shortcuts without a count filter are not counted (single DocTypes have no table)
@@ -277,7 +283,13 @@ permission_query_conditions = {
         "erp_dacsinc_custom.master_guard.customer_query",
     ],
     "Supplier": "erp_dacsinc_custom.master_guard.supplier_query",
-    "Item Price": "erp_dacsinc_custom.master_guard.item_price_query",
+    "Item Price": [
+        "erp_dacsinc_custom.master_guard.item_price_query",
+        # store logins: no buying prices; stock of their own store only (pos_item_view.py)
+        "erp_dacsinc_custom.pos_item_view.item_price_query",
+    ],
+    "Bin": "erp_dacsinc_custom.pos_item_view.bin_query",
+    "Stock Ledger Entry": "erp_dacsinc_custom.pos_item_view.ledger_query",
     "POS Invoice": "erp_dacsinc_custom.pos_scope.pos_invoice_query",
     "POS Opening Entry": "erp_dacsinc_custom.pos_scope.pos_opening_query",
     "POS Closing Entry": "erp_dacsinc_custom.pos_scope.pos_closing_query",
@@ -298,7 +310,12 @@ has_permission = {
         "erp_dacsinc_custom.pos_scope.has_stock_entry_permission",
         "erp_dacsinc_custom.custom_script.has_stock_entry_merchandiser_permission",
     ],
-    "Item": "erp_dacsinc_custom.pos_scope.has_item_permission",
+    "Item": [
+        "erp_dacsinc_custom.pos_scope.has_item_permission",
+        "erp_dacsinc_custom.pos_item_view.has_item_permission",
+    ],
+    "Bin": "erp_dacsinc_custom.pos_item_view.has_warehouse_permission",
+    "Stock Ledger Entry": "erp_dacsinc_custom.pos_item_view.has_warehouse_permission",
     "Delivery Note": "erp_dacsinc_custom.custom_script.has_delivery_note_permission",
     "Sales Invoice": [
         "erp_dacsinc_custom.custom_script.has_sales_invoice_permission",
@@ -312,7 +329,10 @@ has_permission = {
         "erp_dacsinc_custom.master_guard.has_permission",
     ],
     "Supplier": "erp_dacsinc_custom.master_guard.has_permission",
-    "Item Price": "erp_dacsinc_custom.master_guard.has_permission",
+    "Item Price": [
+        "erp_dacsinc_custom.master_guard.has_permission",
+        "erp_dacsinc_custom.pos_item_view.has_item_price_permission",
+    ],
     # contents only for those who may edit it (read stays for everyone else's server-side use)
     "Admin Settings": "erp_dacsinc_custom.erp_dacsinc_custom.doctype.admin_settings.admin_settings.has_permission",
     "POS Invoice": "erp_dacsinc_custom.pos_scope.has_store_permission",
@@ -684,6 +704,8 @@ doc_events = {
         # POS Store Manager's own transfer: from their store; target another store / VV Puram (pos_scope).
         "before_validate": [
             "erp_dacsinc_custom.pos_scope.enforce_se_warehouses",
+            # Store → HO goes only through Transit, and Transit only through Send to HO (pos_transit.py).
+            "erp_dacsinc_custom.pos_transit.guard_entry",
             # Only Admin / Production Manager may create a Material Receipt / Material Issue (pos_notify.py).
             "erp_dacsinc_custom.pos_notify.guard_restricted_stock_entry_type",
         ],
@@ -714,10 +736,15 @@ doc_events = {
             # POS store requests follow their dispatch / receipt entries (pos_request.py).
             "erp_dacsinc_custom.pos_request.update_from_stock_entry",
         ],
-        "before_cancel": "erp_dacsinc_custom.stock_hold.guard_cancel",
+        "before_cancel": [
+            "erp_dacsinc_custom.pos_transit.guard_cancel",
+            "erp_dacsinc_custom.stock_hold.guard_cancel",
+        ],
         "on_cancel": [
             "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
             "erp_dacsinc_custom.pos_request.update_from_stock_entry",
+            # Store → HO: the Transit status follows a cancelled entry (pos_transit.py).
+            "erp_dacsinc_custom.pos_transit.after_cancel",
             # Make Kit / Break Kit cancelled from the form: history line (kit_api.py)
             "erp_dacsinc_custom.kit_api.on_cancel_comment",
         ],
@@ -887,6 +914,8 @@ after_migrate = [
     "erp_dacsinc_custom.payment_modes.ensure_field",
     # POS store requests: fields, Goods In Transit warehouse, workspace board block (pos_request.py). Idempotent.
     "erp_dacsinc_custom.pos_request.setup",
+    # Store → HO through Transit: Stock Entry fields, the Transit warehouse (pos_transit.py). Idempotent.
+    "erp_dacsinc_custom.pos_transit.setup",
     # Cash-in-the-drawer fields on POS Opening / Closing Entry (pos_cash.py). Idempotent.
     "erp_dacsinc_custom.pos_cash.create_fields",
     # Sales Order › Order Category (Corporate / School), mandatory (so_order_category.py). Idempotent.
@@ -966,6 +995,10 @@ scheduler_events = {
         "30 20 * * 6": [
             "erp_dacsinc_custom.weekly_report.send_embroidery",
             "erp_dacsinc_custom.weekly_report.send_jobber"
+        ],
+        # Store → HO transfers waiting 2 days or more: one mail per person, 10 AM (pos_transit.py)
+        "0 10 * * *": [
+            "erp_dacsinc_custom.pos_transit.remind_daily"
         ],
         "45 19 * * 5": [
             "erp_dacsinc_custom.notifications.send_weekly_crm_report"
@@ -1084,7 +1117,10 @@ before_request = [
     "erp_dacsinc_custom.master_guard.before_request",
     # Reports run by POS logins: their brands' items and their stores' warehouses only.
     "erp_dacsinc_custom.pos_report_scope.install",
+    # Store logins: cost can't be asked for, and every answer is cleaned of it (pos_item_view.py).
+    "erp_dacsinc_custom.pos_item_view.before_request",
 ]
+after_request = ["erp_dacsinc_custom.pos_item_view.after_request"]
 # Prepared reports run in the background: the same report rule there.
 before_job = ["erp_dacsinc_custom.pos_report_scope.install"]
 # after_request = ["erp_dacsinc_custom.utils.after_request"]
