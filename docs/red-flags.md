@@ -49,3 +49,6 @@ Each module has one colour in `red_flags.js` (`.rf-m-<tab>`).
   total line is the difference, so one of the kinds is incomplete or wrong.
 - **Bank statement line loaded twice** (`_bank_lines_twice`): in each group the copy already matched is kept, else the first
   uploaded. *In the bank, not matched* still counts the extra copies, but marks them and says how many are really pending.
+- **Payment entered twice** (`_payment_twice`): the rule of [payment-duplicate.md](./payment-duplicate.md), plus same party, day
+  and amount. Part entries within the bank amount are left out.
+- **Bank line on the wrong side**: the rule of [bank-line-check.md](./bank-line-check.md).

@@ -13,6 +13,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, format_datetime, getdate, now_datetime, nowdate
 
+from erp_dacsinc_custom.bank_line_guard import wrong_side_lines
+
 PAGE = "red-flags"
 CACHE_KEY = "red_flags_summary"
 CACHE_SECONDS = 600
@@ -121,6 +123,36 @@ def _bank_lines_twice(p):
 		else:
 			r.suggest = _("Extra copy, but matched: undo that first")
 	return rows
+
+
+def _payment_twice(p):
+	"""Same reference for more money than the bank shows (payment_duplicate.py), and same party, day and amount."""
+	from erp_dacsinc_custom.payment_duplicate import flagged_groups
+	groups, fine = flagged_groups()
+	taken = {n for names in groups.values() for n in names}
+	same_day = {}
+	for r in frappe.db.sql("""SELECT CONCAT_WS('|', p.party, p.paid_amount, p.posting_date, p.payment_type) AS grp, p.name
+			FROM `tabPayment Entry` p JOIN (SELECT party, paid_amount, posting_date, payment_type FROM `tabPayment Entry`
+				WHERE docstatus < 2 AND IFNULL(party, '') != '' GROUP BY 1, 2, 3, 4 HAVING COUNT(*) > 1) x
+				ON x.party = p.party AND x.paid_amount = p.paid_amount AND x.posting_date = p.posting_date AND x.payment_type = p.payment_type
+			WHERE p.docstatus < 2 ORDER BY p.name""", as_dict=True):
+		same_day.setdefault(r.grp, []).append(r.name)
+	for key, names in same_day.items():
+		if not (set(names) <= fine or set(names) <= taken):
+			groups[key] = names
+	names = {n for v in groups.values() for n in v}
+	if not names:
+		return []
+	info = {r.name: r for r in frappe.db.sql("""SELECT name, IF(payment_type = 'Receive', 'Received', 'Paid') AS kind, party_name AS party, posting_date AS date,
+			reference_no AS ref, IF(clearance_date IS NULL, 'Not matched', 'Matched') AS matched, paid_amount AS amount, owner AS person
+		FROM `tabPayment Entry` WHERE name IN %s""", (tuple(names),), as_dict=True)}
+	out, seen = [], set()
+	for key, group in sorted(groups.items(), key=lambda g: (-max(flt(info[n].amount) for n in g[1]), g[0])):
+		for n in group:
+			if n not in seen:   # one payment is listed once
+				seen.add(n)
+				out.append(dict(info[n], grp=key))
+	return out
 
 
 def _bank_unmatched(p):
@@ -689,6 +721,11 @@ FLAGS = {
 		do=_("Compare with the real bank statement, then cancel the extra copies. Don't make a new entry for them: the money would be counted twice."),
 		cols=[("name", _("Bank line"), "link:Bank Transaction"), ("date", _("Date"), "date"), ("suggest", _("Suggestion"), "suggest"), ("status", _("Status"), "text"), ("uploaded", _("Uploaded on"), "date"), ("subject", _("Bank description"), "text"), ("in_amt", _("Received"), "money"), ("out_amt", _("Paid"), "money")],
 		rows=_bank_lines_twice),
+	"bank_wrong_side": dict(tab="bank", level="red", title=_("Bank line on the wrong side"),
+		why=_("The bank's description says money received, but the line was loaded as paid, or the other way round. It can't be matched correctly."), who=_("Accounts"),
+		do=_("Compare with the real bank statement. Undo any match, cancel the line and enter it again on the right side."),
+		cols=[("name", _("Bank line"), "link:Bank Transaction"), ("date", _("Date"), "date"), ("loaded", _("Loaded as"), "text"), ("should", _("Should be"), "text"), ("status", _("Status"), "text"), ("subject", _("Bank description"), "text"), ("amount", _("Amount"), "money")],
+		rows=lambda p: wrong_side_lines()),
 	"negative_cash": dict(tab="bank", level="red", title=_("Cash or wallet below zero"),
 		why=_("The system says we paid out more cash than we had. That can't happen with real cash, so a receipt was not entered or a payment was put on the wrong account."),
 		who=_("Accounts Manager"),
@@ -696,15 +733,10 @@ FLAGS = {
 		cols=[("name", _("Account"), "link:Account"), ("amount", _("Balance"), "money"), ("date", _("Below zero since"), "date"), ("entry", _("Biggest payment out"), "dyn:entry_type"), ("entry_date", _("Dated"), "date"), ("entry_amount", _("Entry amount"), "money"), ("person", _("Entered by"), "user")],
 		rows=_negative_cash),
 	"payment_twice": dict(tab="bank", level="red", title=_("Payment entered twice"),
-		why=_("Two or more payments to or from the same party, on the same day, for the same amount. One may be a double entry."), who=_("Accounts Manager"),
-		do=_("Check the bank: if only one went, cancel the other."),
-		cols=[("name", _("Payment"), "link:Payment Entry"), ("kind", _("Kind"), "text"), ("party", _("Party"), "text"), ("date", _("Date"), "date"), ("ref", _("Reference"), "text"), ("amount", _("Amount"), "money"), WHO],
-		sql="""SELECT CONCAT_WS('|', p.party, p.paid_amount, p.posting_date, p.payment_type) AS grp, p.name, IF(p.payment_type = 'Receive', 'Received', 'Paid') AS kind,
-				p.party_name AS party, p.posting_date AS date, p.reference_no AS ref, p.paid_amount AS amount, p.owner AS person
-			FROM `tabPayment Entry` p JOIN (SELECT party, paid_amount, posting_date, payment_type FROM `tabPayment Entry`
-				WHERE docstatus < 2 AND IFNULL(party, '') != '' GROUP BY 1, 2, 3, 4 HAVING COUNT(*) > 1) x
-				ON x.party = p.party AND x.paid_amount = p.paid_amount AND x.posting_date = p.posting_date AND x.payment_type = p.payment_type
-			WHERE p.docstatus < 2 ORDER BY p.paid_amount DESC, grp, p.name"""),
+		why=_("The same bank reference is entered for more money than the bank shows, or the same party has the same amount on the same day. One may be a double entry."), who=_("Accounts Manager"),
+		do=_("Check the bank: if only one went, cancel the other. Usually it is the one not matched with the bank."),
+		cols=[("name", _("Payment"), "link:Payment Entry"), ("kind", _("Kind"), "text"), ("party", _("Party"), "text"), ("date", _("Date"), "date"), ("ref", _("Reference"), "text"), ("matched", _("With the bank"), "text"), ("amount", _("Amount"), "money"), WHO],
+		rows=_payment_twice),
 	"wrong_gst": dict(tab="bank", level="red", title=_("Wrong type of GST"),
 		why=_("Inside our state the GST must be CGST + SGST; for another state it must be IGST. These documents have the wrong one, so the GST return will be wrong."),
 		who=_("Accounts"),
@@ -881,7 +913,7 @@ SEE = {
 	"pay_soon": [("payable", {})], "delivery_unbilled": [("fulfilment", {"stage_filter": ["Delivered (to bill)"]})],
 	"receipt_unbilled": [("inward", {"status": "To Bill"}), ("vendor", {"billing_status": ["Not Billed", "Partially Billed"]})],
 	"no_irn": [("billing", {"side": "Sales"}), ("tax", {})], "no_eway": [("dispatch", {})], "below_cost": [("closing_stock", {})], "unallocated": [("debtors", {})],
-	"bank_unmatched": [("reco_tool", {}), ("reco", {})], "book_unmatched": [("reco_tool", {}), ("reco", {})], "bank_line_twice": [("reco_tool", {})],
+	"bank_unmatched": [("reco_tool", {}), ("reco", {})], "book_unmatched": [("reco_tool", {}), ("reco", {})], "bank_line_twice": [("reco_tool", {})], "bank_wrong_side": [("reco_tool", {})],
 	"statement_old": [("reco_tool", {})], "negative_cash": [("ledger", {}), ("store_cash", {})], "payment_twice": [("reco", {})], "wrong_gst": [("gstr3b", {}), ("tax", {})],
 	"supplier_advance": [("group", {"party_type": "Supplier", "show": "credits"}), ("debtors", {"party_type": "Supplier", "balance": "Dr only"})], "customer_credit": [("group", {"party_type": "Customer", "show": "credits"}), ("debtors", {"party_type": "Customer", "balance": "Cr only"})],
 	"opening_open": [("trial", {})], "ledger_side": [("trial", {})], "late_entry": [("ledger", {})],

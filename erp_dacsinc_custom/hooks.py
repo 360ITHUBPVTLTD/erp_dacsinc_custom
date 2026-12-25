@@ -376,6 +376,9 @@ doc_events = {
     },
     # Finance tab: another user's payment changes outstanding amounts — tell open dashboards
     "Payment Entry": {
+        # one bank reference is not entered for more money than the bank shows (payment_duplicate.py)
+        "validate": "erp_dacsinc_custom.payment_duplicate.warn_on_save",
+        "before_submit": "erp_dacsinc_custom.payment_duplicate.block_on_submit",
         "on_trash": "erp_dacsinc_custom.erp_dacsinc_custom.doctype.bulk_payment.bulk_payment.payment_entry_on_trash",
         "on_submit": "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
         "on_cancel": [
@@ -385,6 +388,8 @@ doc_events = {
             "erp_dacsinc_custom.order_flow_api.broadcast_order_flow_change",
         ],
     },
+    # the same statement line is not loaded twice, nor on the wrong side — upload or by hand (bank_line_guard.py)
+    "Bank Transaction": {"validate": "erp_dacsinc_custom.bank_line_guard.check"},
     # Role Permission Manager edits reach the access sheet (access_reverse.py).
     "Custom DocPerm": {
         "after_insert": "erp_dacsinc_custom.access_reverse.on_custom_docperm_change",
