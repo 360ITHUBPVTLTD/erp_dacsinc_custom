@@ -648,19 +648,23 @@ def get_bulk_orders(days=120, search=None, scope="open", include_closed=0, **kwa
 	quantity and item summary. Opening one shows the real SO's full Item Stock & Action Plan.
 
 	`include_closed`: also return Closed / Completed orders (flagged `is_closed`) even when `scope` is "open"
-	— the tab's own Status filter (Open / Closed / All) picks among them. `total` still counts only the
-	rows `scope` asks for, so the Bulk Production count card is unchanged."""
+	— asked for when the tab's own Status filter is Closed / All. Without it they are only counted
+	(`closed_count`, `has_closed` 0). `total` counts only the rows `scope` asks for."""
 	from erp_dacsinc_custom.custom_script import check_bom_raw_materials_in_stock
 	conds = [f"so.`{SO_FLAG}` = 1", "so.docstatus < 2"]
 	vals = {}
-	if scope == "open" and not cint(include_closed):
-		conds.append("so.status NOT IN ('Closed', 'Completed', 'Cancelled')")
 	if days:
 		conds.append("so.transaction_date >= %(fr)s")
 		vals["fr"] = add_days(nowdate(), -int(days))
 	if search:
 		conds.append("(so.name LIKE %(q)s OR so.custom_order_category LIKE %(q)s)")
 		vals["q"] = f"%{search}%"
+	has_closed = cint(include_closed) or scope != "open"
+	closed_count = 0
+	if not has_closed:
+		closed_count = frappe.db.sql(f"""SELECT COUNT(*) FROM `tabSales Order` so
+			WHERE {' AND '.join(conds)} AND so.status IN ('Closed', 'Completed')""", vals)[0][0]
+		conds.append("so.status NOT IN ('Closed', 'Completed', 'Cancelled')")
 	orders = frappe.db.sql(f"""
 		SELECT so.name, so.customer, so.customer_name, so.transaction_date, so.delivery_date, so.status,
 		       so.workflow_state, so.custom_order_category, so.docstatus, so.set_warehouse, so.modified,
@@ -710,7 +714,7 @@ def get_bulk_orders(days=120, search=None, scope="open", include_closed=0, **kwa
 	in_scope = [o for o in rows if not (scope == "open" and o.is_closed)]
 	return {"rows": rows, "total": len(in_scope),
 	        "open_count": sum(1 for o in rows if not o.is_closed),
-	        "closed_count": sum(1 for o in rows if o.is_closed)}
+	        "closed_count": sum(1 for o in rows if o.is_closed) if has_closed else closed_count, "has_closed": 1 if has_closed else 0}
 
 
 # --------------------------------------------------------------------------

@@ -107,9 +107,9 @@ filled in (`new_bulk_order`). No prompt: the customer sets the bulk flag and BSO
 number, each item its default BOM. On any new Sales Order, picking a bulk customer ticks the flag at once and fills an empty
 delivery date (`bulk_flag_form.js`).
 
-- **Status filter — Open / Closed / All statuses**, each with its count. The tracker asks for closed orders too
-  (`include_closed=1`), so a Closed (auto-closed when fully produced, or closed by hand) or Completed order is
-  still listed; the filter starts on **Open** (on **All statuses** while the toolbar's scope is "All") and keeps
+- **Status filter — Open / Closed / All statuses**, each with its count. Closed (auto-closed when fully
+  produced, or closed by hand) and Completed orders are only counted until Closed / All is chosen, then loaded
+  (`bulk_closed` → `include_closed=1`); the filter starts on **Open** (on **All statuses** while the toolbar's scope is "All") and keeps
   what the user picks. Closed rows carry a grey **Closed** badge; the list row offers no Request RM / Subcontract
   PO / Purchase Order button for them, only **Transfer Produced** for stock still in the warehouse (the expanded
   Item Plan is the form's own widget, which doesn't look at Closed — don't raise production from it on a

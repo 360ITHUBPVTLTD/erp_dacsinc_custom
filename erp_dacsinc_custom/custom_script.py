@@ -5156,7 +5156,11 @@ def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_o
     pools = {}
     if sales_order:
         from erp_dacsinc_custom.order_flow_api import _rm_stock_pools, _rm_available_for
-        pools = _rm_stock_pools({rm["item_code"] for rm in rm_lines}, "VV Puram - IND")
+        codes = {rm["item_code"] for rm in rm_lines}
+        # Set only while the Sales Tracker works out its stages (order_flow_api._pools_for_pending_boms);
+        # everything that checks before writing still reads the stock afresh.
+        shared = getattr(frappe.local, "_of_rm_pools", None)
+        pools = shared if shared is not None and codes <= shared.keys() else _rm_stock_pools(codes, "VV Puram - IND")
 
     shortages = []
     for rm in rm_lines:

@@ -873,10 +873,48 @@ class OrderFlow {
         return `${OF_PREFS_KEY}:${frappe.session.user}`;
     }
 
+    // Finished (completed / closed) orders are never remembered: every visit, and every tab, starts on "Open
+    // orders", which is also what keeps it fast. "All orders" and "Everything" hold for the tab they were
+    // chosen on; a filter that looks for finished documents (Paid, Fully received…) switches to All while it is on.
+    filter_finds_closed(key, field, value) {
+        const def = this.tf_def(key, field) || [];
+        const opts = def[1] === 'status' ? (OF_STATUS_OPTIONS[def[2]] || []) : (Array.isArray(def[2]) ? def[2] : []);
+        return !!(opts.find(o => o[0] === value) || [])[2];
+    }
+
+    tab_filters_closed(tab) {
+        return Object.keys(this.table_filters).some(key => (key === tab || key.startsWith(`${tab}.`))
+            && Object.keys(this.table_filters[key] || {}).some(f => this.filter_finds_closed(key, f, this.table_filters[key][f])));
+    }
+
+    // after a table filter changed: All while one looks for what "Open orders" hides, then back
+    follow_filters() {
+        const closed = this.tab_filters_closed(this.active);
+        if (closed && this.scope === 'open') this.set_scope('all', true);
+        else if (!closed && this.scope_auto) this.set_scope('open');
+    }
+
+    // auto: switched by a filter / link, so it goes back to Open by itself
+    set_scope(scope, auto) {
+        this.scope = scope;
+        this.scope_auto = !!auto;
+        this.$body.find('#of-scope').val(scope);
+        if (scope === 'open' && this.stage_filter === 'completed') this.stage_filter = 'all';
+        this.show_completed_stage();
+    }
+
+    // The Completed card and stage chip: only with "All orders" (the server doesn't count them otherwise)
+    show_completed_stage() {
+        this.$body.find('.of-stage-btn[data-stage="completed"]').toggleClass('of-hidden', this.scope === 'open');
+        this.$body.find('.of-stage-btn').removeClass('is-active').filter(`[data-stage="${this.stage_filter}"]`).addClass('is-active');
+    }
+
     save_view_prefs() {
+        const days = this.link_days === undefined ? this.days : this.link_days;
         try {
             localStorage.setItem(this.view_prefs_key(), JSON.stringify({
-                days: this.days, scope: this.scope, searches: this.searches, stage_filter: this.stage_filter,
+                days, scope: this.scope === 'mine' ? 'mine' : 'open', searches: this.searches,
+                stage_filter: this.stage_filter === 'completed' ? 'all' : this.stage_filter,
                 date_from: this.$body.find('#of-date-from').val() || '', date_to: this.$body.find('#of-date-to').val() || '',
                 table_filters: this.table_filters, docstatus_filter: this.docstatus_filter,
                 merchandiser_filter: this.merchandiser_filter, approval_stage_filter: this.approval_stage_filter,
@@ -894,17 +932,21 @@ class OrderFlow {
         try { p = JSON.parse(localStorage.getItem(this.view_prefs_key()) || 'null'); } catch (e) { p = null; }
         if (!p || typeof p !== 'object') return;
         const str = (v) => (typeof v === 'string' ? v : '');
-        if (p.days !== undefined && p.days !== null && p.days !== '') this.days = p.days;
-        if (['open', 'all', 'mine'].includes(p.scope)) this.scope = p.scope;
+        if (p.days !== undefined && p.days !== null && !['', '3650'].includes(String(p.days))) this.days = p.days;
+        if (p.scope === 'mine') this.scope = p.scope;
         if (p.searches && typeof p.searches === 'object') {
             Object.keys(p.searches).forEach(t => { if (str(p.searches[t])) this.searches[t] = p.searches[t]; });
         }
-        if (str(p.stage_filter)) this.stage_filter = p.stage_filter;
+        if (str(p.stage_filter) && p.stage_filter !== 'completed') this.stage_filter = p.stage_filter;
         if (p.table_filters && typeof p.table_filters === 'object') this.table_filters = p.table_filters;
+        Object.keys(this.table_filters).forEach(key => Object.keys(this.table_filters[key] || {}).forEach(f => {
+            if (this.filter_finds_closed(key, f, this.table_filters[key][f])) delete this.table_filters[key][f];
+        }));
         if (p.docstatus_filter && typeof p.docstatus_filter === 'object') {
             Object.keys(this.docstatus_filter).forEach(t => Object.assign(this.docstatus_filter[t], p.docstatus_filter[t] || {}));
         }
         ['merchandiser_filter', 'approval_stage_filter', 'uniform_status_filter', 'tracker_industry_filter', 'tracker_category_filter'].forEach(k => { this[k] = str(p[k]); });
+        if (['Received', 'Cancelled'].includes(this.uniform_status_filter)) this.uniform_status_filter = '';
         // Stock Tracker is locked to the main warehouse — a stale saved warehouse must not revive another one.
         this.stock_warehouse_filter = OF_MAIN_WAREHOUSE;
         ['tracker_subtab', 'pur_subtab', 'job_subtab', 'acc_subtab', 'approval_subtab'].forEach(k => { if (str(p[k])) this[k] = p[k]; });
@@ -935,6 +977,7 @@ class OrderFlow {
             this.stage_filter = 'all';
             $b.find('.of-stage-btn[data-stage="all"]').addClass('is-active');
         }
+        this.show_completed_stage();
     }
 
     // UI only: the controls that narrow the whole tab — search, Open / All, Last N days (custom
@@ -1583,7 +1626,7 @@ class OrderFlow {
             frappe.require('/assets/erp_dacsinc_custom/js/bulk_payment.js',
                 () => dacs_pay_invoice($b.data('doctype'), String($b.data('name')), () => this.refresh(true)));
         });
-        this.$body.on('change', '#of-scope', (e) => { this.scope = e.target.value; this.reset_all_pagination(); this.refresh(true); });
+        this.$body.on('change', '#of-scope', (e) => { this.set_scope(e.target.value); this.reset_all_pagination(); this.refresh(true); });
         this.$body.on('change', '#of-days', (e) => {
             const custom = e.target.value === 'custom';
             this.$body.find('#of-daterange').toggle(custom);
@@ -1595,7 +1638,7 @@ class OrderFlow {
                 this.apply_date_range();
                 return;
             }
-            this.days = e.target.value; this.reset_all_pagination(); this.refresh(true);
+            this.days = e.target.value; this.link_days = undefined; this.reset_all_pagination(); this.refresh(true);
         });
         this.$body.on('change', '#of-date-from, #of-date-to', () => this.apply_date_range());
         // Table filters (OF_TABLE_FILTERS): selects, the mirrored toolbar controls, POS switch, clear.
@@ -1604,13 +1647,7 @@ class OrderFlow {
             const key = $s.data('list'), field = $s.data('f'), value = e.target.value || '';
             const f = (this.table_filters[key] = this.table_filters[key] || {});
             if (value) f[field] = value; else delete f[field];
-            const def = this.tf_def(key, field) || [];
-            const opts = def[1] === 'status' ? (OF_STATUS_OPTIONS[def[2]] || []) : (Array.isArray(def[2]) ? def[2] : []);
-            const opt = opts.find(o => o[0] === value);
-            if (opt && opt[2] && this.scope === 'open') {   // finds what "Open orders" hides
-                this.scope = 'all';
-                this.$body.find('#of-scope').val('all');
-            }
+            this.follow_filters();
             this.reset_all_pagination();
             this.refresh(true);
         });
@@ -1639,6 +1676,7 @@ class OrderFlow {
             e.preventDefault();
             const key = $(e.currentTarget).data('list');
             delete this.table_filters[key];
+            this.follow_filters();
             (OF_TABLE_FILTERS[key] || []).filter(d => d[1] === 'mirror').forEach(d => {
                 const $t = this.$body.find(d[2]);
                 const back = d[2] === '#of-stock-warehouse' ? OF_MAIN_WAREHOUSE : '';   // Stock Tracker returns to the main warehouse
@@ -1979,6 +2017,8 @@ class OrderFlow {
         this.$body.on('change', '.of-bpp-status', (e) => {
             // Chosen by hand → kept; until then it follows the toolbar's Open / All.
             this.bpp_filter = Object.assign(this.bpp_filter || {}, { status: e.target.value });
+            // closed ones are loaded only when asked for
+            if (e.target.value !== 'open' && !((this.bulk_data || {}).has_closed)) { this.refresh(true); return; }
             this.apply_bpp_filter();
         });
         this.$body.on('click', '.of-bpp-clear', (e) => {
@@ -3243,8 +3283,10 @@ class OrderFlow {
         if (!tab || !this.can_see(tab)) return false;
         if (q.search) {
             this.searches[tab] = String(q.search).trim();
+            if (this.link_days === undefined) this.link_days = this.days;   // back to it on leaving the tab
             this.days = '3650';
-            this.scope = 'all';   // a job finished today (all received) must still show
+            this.link_tab = tab;
+            this.set_scope('all', true);   // a job finished today (all received) must still show
             if (tab === 'uniform') this.uniform_status_filter = '';
             this.apply_view_prefs_to_controls();
         }
@@ -3272,6 +3314,15 @@ class OrderFlow {
         if (!this.can_see(tab)) return;
         this.active = tab;
         localStorage.setItem(OF_LAST_TAB_KEY, tab);
+        if (this.link_tab !== tab) {   // "All orders" was for the tab it was chosen on
+            this.link_tab = null;
+            if (this.link_days !== undefined) {
+                this.days = this.link_days;
+                this.link_days = undefined;
+                this.$body.find('#of-days').val(String(this.days).includes('~') ? 'custom' : String(this.days));
+            }
+            if (this.scope !== 'mine') this.set_scope(this.tab_filters_closed(tab) ? 'all' : 'open', true);
+        }
         // Each tab keeps its own search: a search typed on one tab does not narrow the others.
         this.search = this.searches[tab] || '';
         this.$body.find('#of-search').val(this.search);
@@ -3391,6 +3442,7 @@ class OrderFlow {
         const args = { days: this.days, search: this.search || null, scope: this.scope, merchandiser: merch, approval_stage: this.approval_stage_filter || null };
         if (this.active === 'tracker') {
             args.stage_filter = this.stage_filter;
+            args.bulk_closed = ['closed', 'all'].includes((this.bpp_filter || {}).status) ? 1 : 0;
             args.industry = this.tracker_industry_filter || null;
         }
         if (this.active === 'tracker' || OF_CATEGORY_TABS.includes(this.active)) {
@@ -3463,7 +3515,7 @@ class OrderFlow {
     render_tracker_summary(s) {
         s = s || {};
 
-        const tiles = OF_STAGES.map(st => {
+        const tiles = OF_STAGES.filter(st => st.key !== 'completed' || this.scope !== 'open').map(st => {
             const restricted = this.of_stage_restricted(s, st.key);
             const value = of_num(s[OF_STAGE_COUNT_KEY[st.key]]);
             // "Overdue" is only alarming when there is something in it.
@@ -3599,7 +3651,7 @@ class OrderFlow {
     /** Stages with no orders fold behind "+N more" (UI only — they stay clickable once shown). */
     update_stage_more() {
         const $bar = this.$body.find('#of-stage-bar');
-        const n = $bar.find('.of-stage-btn.is-empty:not(.is-active)').length;
+        const n = $bar.find('.of-stage-btn.is-empty:not(.is-active):not(.of-hidden)').length;
         const open = $bar.hasClass('of-stage-bar--all');
         $bar.find('#of-stage-more').toggle(n > 0)
             .text(open ? __('Show less') : __('+{0} more', [n]));
@@ -5686,7 +5738,7 @@ class OrderFlow {
     // out by hand.
     // ── Bulk Production: Sales-Tracker sub-tab, make-to-stock orders with full production tracking ──
     bulkprod_html(data) {
-        data = data || {};
+        data = this.bulk_data = data || {};
         const rows = data.rows || [];
         // Production stage pill — mirrors the Sales Tracker's stage pills, but with make-to-stock stages.
         // Exact same colours/icons as the Sales Order form's so-pill (teal Produced, green Ready, amber In
@@ -5802,7 +5854,7 @@ class OrderFlow {
         // Filter values survive a refresh (apply_bpp_filter keeps them); Status follows the toolbar until chosen.
         const f = this.bpp_filter || {};
         const status = f.status || this.bpp_default_status();
-        const n_closed = rows.filter(o => o.is_closed).length, n_open = rows.length - n_closed;
+        const n_open = rows.filter(o => !o.is_closed).length, n_closed = flt_of(this.bulk_data.closed_count);
         const sel = (v, cur) => (v === (cur || '') ? ' selected' : '');
         return of_card(__('Bulk Production Orders'), 'industry', `
             <div style="margin-bottom:8px;"><span class="text-muted" style="font-size:12px;">${__('Make-to-stock production — a Sales Order produced into stock (no delivery or invoice). Use the + Create menu (top right) to add one. Click a row to see its items and raise production.')}</span></div>
@@ -5814,7 +5866,7 @@ class OrderFlow {
                 <select class="of-bpp-status" title="${__('Open, Closed or all bulk orders')}" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
                     <option value="open"${sel('open', status)}>${__('Open')} (${n_open})</option>
                     <option value="closed"${sel('closed', status)}>${__('Closed')} (${n_closed})</option>
-                    <option value="all"${sel('all', status)}>${__('All statuses')} (${rows.length})</option>
+                    <option value="all"${sel('all', status)}>${__('All statuses')} (${n_open + n_closed})</option>
                 </select>
                 <select class="of-bpp-stage" style="border:1px solid var(--border-color,#d1d8dd);border-radius:4px;padding:4px 8px;font-size:12px;">
                     <option value="">${__('All stages')}</option>
@@ -5843,7 +5895,7 @@ class OrderFlow {
                 </tr></thead>
                 <tbody>${body
                     ? `${body}<tr class="bpp-none-match" style="display:none;"><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders match this filter — try Status: All statuses.')}</td></tr>`
-                    : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${__('No bulk production orders yet. Use + Create › Bulk Production Order to start.')}</td></tr>`}</tbody>
+                    : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:20px;">${n_closed ? __('No open bulk production orders. Choose Status: Closed to see the finished ones.') : __('No bulk production orders yet. Use + Create › Bulk Production Order to start.')}</td></tr>`}</tbody>
             </table>
             </div>
         `);

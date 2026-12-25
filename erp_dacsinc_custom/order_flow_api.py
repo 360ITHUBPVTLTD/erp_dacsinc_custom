@@ -1546,8 +1546,16 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
     # Orders with fresh activity first; then by order date.
     orders.sort(key=lambda r: (r.get("last_event_on") or r.get("modified") or ""), reverse=True)
 
+    # Every order's raw-material check below reads the same pools: worked out once for all of them.
+    # (Not for the few orders of so_stage.py, on every save: usually none of them needs it.)
+    frappe.local._of_rm_pools = _pools_for_pending_boms(names) if len(names) > 5 else None
+    try:
+        for o in orders:
+            o["stage"] = _compute_stage_info(o)
+    finally:
+        frappe.local._of_rm_pools = None
+
     for o in orders:
-        o["stage"] = _compute_stage_info(o)
         # A completed order (including "Delivered & Returned") must not still carry any leftover "to do"
         # qty that a Sales Return pulled out of delivered_qty — those goods WERE shipped and then came
         # back, so there is nothing left to make / ship / source. Clear the RM-ready action AND the
@@ -1567,7 +1575,7 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
                        approval_stage=None, page=1, page_size=100, so_page=1, so_page_size=100,
                        mr_page=1, mr_page_size=100, industry=None, order_category=None, mr_docstatus=None,
                        ewo_fp_page=1, ewo_fp_page_size=100, ewo_pn_page=1, ewo_pn_page_size=100,
-                       ewo_fp_docstatus=None, ewo_pn_docstatus=None):
+                       ewo_fp_docstatus=None, ewo_pn_docstatus=None, bulk_closed=0):
     """
     Paginated view over _get_tracker_rows, with `stage_filter` applied in
     Python (stage is a computed field, not a column — see
@@ -1602,6 +1610,8 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
                               industry=industry, order_category=order_category,
                               with_filter_options=True) if reads_so else {"rows": [], "truncated": False}
     rows = full["rows"]
+    if effective_scope == "open":  # ERPNext may still say "To Deliver" (delivered and returned): finished all the same
+        rows = [o for o in rows if o.get("stage", {}).get("stage_key") != "completed"]
     if not billing_visible:
         rows = [o for o in rows if o.get("stage", {}).get("stage_key") not in ("need_to_bill", "ready_to_deliver")]
     if stage_filter and stage_filter != "all":
@@ -1699,9 +1709,9 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
     # Bulk / make-to-stock orders — their own Sales-Tracker sub-tab (full production tracking), keyed on the
     # customer's Bulk Production flag (mirrored to the order as custom_is_bulk_order). These orders are kept
     # out of every OTHER list/count here (_NOT_BULK_SO); this sub-tab is the one place they surface.
-    # Closed ones come too (include_closed) — the sub-tab's own Status filter shows Open / Closed / All.
+    # Closed ones only when its own Status filter asks for them (Closed / All), or with All orders.
     from erp_dacsinc_custom import bulk_order
-    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search, include_closed=1)
+    bulk = bulk_order.get_bulk_orders(days=days, scope=scope, search=search, include_closed=bulk_closed)
 
     return {
         "rows": page_rows,
@@ -2042,6 +2052,19 @@ def _rm_stock_pools(rm_codes, warehouse):
             "free": flt(phys - sum(earmarked.values()) - held - owed, 3),
         }
     return pools
+
+
+def _pools_for_pending_boms(order_names):
+    """_rm_stock_pools of every raw material the undelivered BOM lines of these orders use, in one go.
+    One raw material's pool doesn't depend on which others are asked with it, so this equals asking per BOM
+    (which the tracker did 50-80 times per load). Read only: check_bom_raw_materials_in_stock takes it from
+    frappe.local while the stages are computed; _rm_ready_for_sco draws from its own copy."""
+    codes = frappe.db.sql_list("""
+        SELECT DISTINCT bi.item_code FROM `tabBOM Item` bi WHERE bi.parent IN (
+            SELECT soi.bom_no FROM `tabSales Order Item` soi
+            WHERE soi.parent IN %(names)s AND IFNULL(soi.bom_no, '') != '' AND soi.qty > IFNULL(soi.delivered_qty, 0))
+    """, {"names": tuple(order_names)}) if order_names else []
+    return _rm_stock_pools(set(codes), "VV Puram - IND")
 
 
 def _earmark_priority(sales_orders):
@@ -4078,10 +4101,9 @@ def get_summary(days=120, scope="open", search=None, merchandiser=None, approval
     # follow those orders through every stage (Ready for Delivery, Need to Bill) without
     # being given the Pending DN/SI tab, which lists everyone's. An Operations Manager follows
     # every order the same way (stage counts only — no invoice amounts, no Pending DN/SI tab).
-    # To compute accurate summary counts for all stages (including completed ones),
-    # we override "open" scope to "all". "mine" scope is preserved to only count the user's orders.
-    summary_scope = "all" if scope == "open" else scope
-    orders_all = _get_tracker_rows(days=days, scope=summary_scope, search=search,
+    # "Open orders" doesn't read the finished ones just to count them: completed is None then, and the page
+    # hides that card. With "All orders" it is counted.
+    orders_all = _get_tracker_rows(days=days, scope=scope, search=search,
                                     merchandiser=merchandiser, approval_stage=approval_stage,
                                     industry=industry, order_category=order_category)["rows"]
 
@@ -4100,7 +4122,7 @@ def get_summary(days=120, scope="open", search=None, merchandiser=None, approval
     rm_ready_for_sco = 0
 
     for o in orders_all:
-        if o.get("status") in ('Closed', 'Completed', 'Cancelled'):
+        if o.get("status") in ('Closed', 'Completed', 'Cancelled') or o.get("stage", {}).get("stage_key") == "completed":
             completed += 1
             continue
 
@@ -4147,7 +4169,7 @@ def get_summary(days=120, scope="open", search=None, merchandiser=None, approval
         "newly_created": newly_created,
         "overdue": overdue,
         "rm_ready_for_sco": rm_ready_for_sco,
-        "completed": completed,
+        "completed": None if scope == "open" else completed,
         "billing_visible": billing_visible,
     }
 
