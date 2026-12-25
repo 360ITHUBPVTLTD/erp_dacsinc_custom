@@ -996,8 +996,8 @@ scheduler_events = {
             "erp_dacsinc_custom.embroidery_report.send_daily",
             "erp_dacsinc_custom.jobber_report.send_daily"
         ],
-        # Weekly Embroidery and Jobber emails, Saturday 8:30 PM: Sunday to Saturday
-        "30 20 * * 6": [
+        # Weekly Embroidery and Jobber emails, Saturday 8:00 AM: the week that ended on Friday
+        "0 8 * * 6": [
             "erp_dacsinc_custom.weekly_report.send_embroidery",
             "erp_dacsinc_custom.weekly_report.send_jobber"
         ],

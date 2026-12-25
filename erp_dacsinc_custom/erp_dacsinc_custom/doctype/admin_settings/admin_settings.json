@@ -1120,7 +1120,7 @@
   },
   {
    "default": "0",
-   "description": "Every Saturday at 8:30 PM, for Sunday to Saturday, by Work Order Type and by embroidery jobber: new jobs and pieces received back in the week, and total, received and pending of everything open, with the full list as Excel.",
+   "description": "Every Saturday at 8:00 AM, for the week before (Saturday to Friday), by Work Order Type and by embroidery jobber: new jobs and pieces received back in the week, and total, received and pending of everything open, with the full list as Excel.",
    "fieldname": "ewo_weekly_enabled",
    "fieldtype": "Check",
    "label": "Send Weekly Embroidery Report Email"
@@ -1136,7 +1136,7 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Shows a preview for the 7 days ending today; send it from the preview (save first).",
+   "description": "Shows a preview for the 7 days ending yesterday; send it from the preview (save first).",
    "fieldname": "ewo_weekly_send_now",
    "fieldtype": "Button",
    "label": "Send Now"
@@ -1176,7 +1176,7 @@
   },
   {
    "default": "0",
-   "description": "Every Saturday at 8:30 PM, for Sunday to Saturday, per stitching jobber: new SCO POs and pieces received back in the week, and total, received and pending quantity of everything open, with the full list as Excel.",
+   "description": "Every Saturday at 8:00 AM, for the week before (Saturday to Friday), per stitching jobber: new SCO POs and pieces received back in the week, and total, received and pending quantity of everything open, with the full list as Excel.",
    "fieldname": "jobber_weekly_enabled",
    "fieldtype": "Check",
    "label": "Send Weekly Jobber Report Email"
@@ -1192,7 +1192,7 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Shows a preview for the 7 days ending today; send it from the preview (save first).",
+   "description": "Shows a preview for the 7 days ending yesterday; send it from the preview (save first).",
    "fieldname": "jobber_weekly_send_now",
    "fieldtype": "Button",
    "label": "Send Now"
@@ -1230,7 +1230,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-25 11:00:00.000000",
+ "modified": "2026-12-25 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",

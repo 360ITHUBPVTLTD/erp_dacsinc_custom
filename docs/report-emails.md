@@ -7,8 +7,8 @@ Four emails, sent by fixed `cron` entries in `hooks.py`. What the daily ones con
 |---|---|---|---|
 | Daily Embroidery Pending | every day 8:00 PM | `ewo_report_*` | `embroidery_report.send_daily` |
 | Daily Jobber Report | every day 8:00 PM | `jobber_report_*` | `jobber_report.send_daily` |
-| Weekly Embroidery Report | Saturday 8:30 PM | `ewo_weekly_*` | `weekly_report.send_embroidery` |
-| Weekly Jobber Report | Saturday 8:30 PM | `jobber_weekly_*` | `weekly_report.send_jobber` |
+| Weekly Embroidery Report | Saturday 8:00 AM | `ewo_weekly_*` | `weekly_report.send_embroidery` |
+| Weekly Jobber Report | Saturday 8:00 AM | `jobber_weekly_*` | `weekly_report.send_jobber` |
 
 - **Admin Settings › General** has the on/off tick, Send To and Send Now of each. The time isn't a setting: change it in
   `hooks.py` (then migrate) and in the texts that name it (the emails' last line, the Admin Settings descriptions).
@@ -17,7 +17,8 @@ Four emails, sent by fixed `cron` entries in `hooks.py`. What the daily ones con
 
 ## Weekly emails
 
-- They cover the **7 days ending on the send day** (Saturday: Sunday to Saturday). Empty *Send To* = the daily email's.
+- They cover the **7 full days before the send day** (sent Saturday morning: Saturday to Friday). What is pending is as it is
+  when the email goes. Empty *Send To* = the daily email's.
 - **This week** = new SCO POs / jobs and their pieces, and pieces received back. **Total qty, Received, Pending** = everything
   open now, whenever it was raised, from the daily emails' own `build()`, so they equal the daily email and the tracker.
 - Jobber: per stitching jobber and day by day; received = Subcontracting Receipts by posting date (returns not counted).
