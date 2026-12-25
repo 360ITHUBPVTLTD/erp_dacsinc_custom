@@ -18,7 +18,7 @@ only by this module:
 - HO's transfer for a store's request carries it in `custom_pos_request`; the RECEIPT carries ERPNext's own
   Material Request link, so the request counts what arrived, not what was sent (dispatch in pos_request.py).
 - Every rule is checked here; the screen only shows what `can` says. The documents are written with
-  ignore_permissions after that check. Shown on the POS Stock page, the POS Requests Board and the Stock Entry form.
+  ignore_permissions after that check. Shown on the POS Stock Requests & Transfers page, the POS Requests Board and the Stock Entry form.
 - `custom_transit_status` on the sending entry is computed from the entries against it (recompute).
 - `move_drafts` turns the drafts made before this into transfers in Transit.
 """
@@ -526,8 +526,8 @@ def guard_entry(doc, method=None):
 	rows = [(d.get("s_warehouse") or doc.get("from_warehouse"), d.get("t_warehouse") or doc.get("to_warehouse"))
 			for d in doc.get("items") or []]
 	if any(transit in pair for pair in rows):
-		frappe.throw(_("The Transit warehouse is used only by the POS Stock page: receive, reject or take back there, or with "
-					   "the buttons on the transfer that was sent."), title=_("Use POS Stock"))
+		frappe.throw(_("The Transit warehouse is used only by the POS Stock Requests & Transfers page: receive, reject or take back there, or with "
+					   "the buttons on the transfer that was sent."), title=_("Use POS Stock Requests & Transfers"))
 	if (doc.get("purpose") or doc.get("stock_entry_type")) != "Material Transfer":
 		return
 	places = set(all_store_warehouses()) | {_supply()}
@@ -537,9 +537,9 @@ def guard_entry(doc, method=None):
 	else:
 		before = set(frappe.get_all("Stock Entry Detail", filters={"parent": doc.name}, pluck="t_warehouse"))
 	if targets - before:
-		frappe.throw(_("Stock to or from a POS store is sent from the POS Stock page (Send stock, or Send to store on a "
+		frappe.throw(_("Stock to or from a POS store is sent from the POS Stock Requests & Transfers page (Send stock, or Send to store on a "
 					   "request). It then leaves the sender at once and waits in Transit until it is received."),
-					 title=_("Use POS Stock"))
+					 title=_("Use POS Stock Requests & Transfers"))
 
 
 def guard_cancel(doc, method=None):
@@ -751,7 +751,7 @@ def movable_drafts():
 
 @frappe.whitelist(methods=["POST"])
 def move_drafts(name=None):
-	"""POS Stock page, by whoever made the draft, its sending store or an admin: turn the old drafts into transfers in Transit — the same Stock Entry, submitted from the
+	"""POS Stock Requests & Transfers page, by whoever made the draft, its sending store or an admin: turn the old drafts into transfers in Transit — the same Stock Entry, submitted from the
 	sender into Transit, with its number, sender and date of making kept. What the sender no longer has can't be moved:
 	that qty is taken off (written in a comment); a draft with nothing left stays a draft. Tells nobody by mail."""
 	mine = [d for d in movable_drafts() if not name or d[0] == name]

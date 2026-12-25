@@ -119,7 +119,7 @@ Manager / POS Admin keep the button** — they make store transfers from this fo
     and on every row, always as a Material Transfer, and is locked. A store manager
     listed on several POS Profiles picks among their own stores' warehouses.
   - **POS Store Manager**, a Stock Entry of their own on the form: source = their store, locked (header and
-    rows); targets only among the POS stores. New store transfers are sent from the POS Stock page instead.
+    rows); targets only among the POS stores. New store transfers are sent from the POS Stock Requests & Transfers page instead.
   - These are set every time, not only when empty: ERPNext pre-fills new documents with
     Stock Settings › Default Warehouse (VV Puram), which used to leave a store's request
     pointing at VV Puram.
@@ -128,7 +128,7 @@ Manager / POS Admin keep the button** — they make store transfers from this fo
     they are.
   - **POS Admin**: the store and VV Puram are filled in on a new document only; nothing
     is locked.
-- **Every transfer from or to a store goes through Transit** (docs/pos-stock-transit.md): sent from the POS Stock page or
+- **Every transfer from or to a store goes through Transit** (docs/pos-stock-transit.md): sent from the POS Stock Requests & Transfers page or
   the board (**Send stock**, **Send to store**), accepted, rejected or taken back there. A transfer into a store is
   accepted by a POS Store Manager of that store who didn't send it, or by POS Admin / Warehouse Incharge (any, their own
   included: `pos_request.ACCEPT_ANY_ROLES`) or an admin. One transfer goes to one store.

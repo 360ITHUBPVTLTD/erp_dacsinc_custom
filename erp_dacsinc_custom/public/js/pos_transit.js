@@ -1,5 +1,5 @@
 // Send stock: POS store stock through the Transit warehouse — store → HO, store → store, HO → store (pos_transit.py,
-// docs/pos-stock-transit.md). The dialogs and actions, used by the POS Stock page, the POS Requests Board (pos_requests_board.js) and the
+// docs/pos-stock-transit.md). The dialogs and actions, used by the POS Stock Requests & Transfers page, the POS Requests Board (pos_requests_board.js) and the
 // Stock Entry form (pos_stock.js), so all behave alike. What a user may do comes from the server (row.can); it checks again.
 (function () {
 	if (window.erp_pos_transit) return;
@@ -112,7 +112,7 @@
 			dlg.set_value("send_to", list.some((x) => x.value === had) ? had : "");
 		};
 		const dlg = new frappe.ui.Dialog({
-			title: d.only === "to_ho" ? __("Send stock to HO") : d.only === "to_store" ? __("Send stock to a store") : __("Send stock"),
+			title: d.only === "to_ho" ? __("Send to HO (Stock Entry)") : d.only === "to_store" ? __("Send to a Store (Stock Entry)") : __("Send stock"),
 			size: "large", static: true, // a scanned list isn't lost by a click outside
 			fields: [
 				{ fieldtype: "Select", fieldname: "store", label: __("From"), reqd: 1, read_only: one ? 1 : 0, options: from, default: one ? from[0].value : "", change: from_changed },
@@ -166,7 +166,7 @@
 				+ __("HO is asked to approve it, then sends the stock. No stock moves yet."), __("Yes, ask HO"), go) : go();
 		};
 		const dlg = new frappe.ui.Dialog({
-			title: __("Ask HO for stock"), size: "large", static: true,
+			title: __("New Request to HO (Material Request)"), size: "large", static: true,
 			fields: [
 				{ fieldtype: "Select", fieldname: "store", label: __("For which store?"), reqd: 1, read_only: one ? 1 : 0, options: one ? d.stores : [""].concat(d.stores), default: one ? d.stores[0].value : "",
 					change() { const now = dlg.get_value("store"); if (items && now !== last) { last = now; items.clear(); } } },

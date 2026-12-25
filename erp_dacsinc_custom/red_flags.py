@@ -863,7 +863,7 @@ REPORTS = {
 	"store_ops": ("stores", _("Store Daily Ops and Sales"), "report", "Store Daily Ops and Sales", _("Each store's day: sales, closing and cash difference.")),
 	"store_cash": ("stores", _("Store Cash Book"), "report", "Store Cash Book", _("Cash in, out and in hand at each store.")),
 	"store_stock": ("stores", _("Stock Balance Summary"), "report", "Stock Balance Summary", _("Stock at the stores by item.")),
-	"pos_stock": ("stores", _("POS Stock"), "page", "pos-stock", _("Store stock, and goods sent back to HO.")),
+	"pos_stock": ("stores", _("POS Stock Requests & Transfers"), "page", "pos-stock", _("Store stock, and goods sent back to HO.")),
 	"roles": ("master", _("Roles and Permissions"), "page", "roles-and-permissions", _("Who can see and do what.")),
 }
 # flag → the reports that show it in full, opened with these filters
