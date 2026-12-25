@@ -2163,8 +2163,19 @@ while parked outside the Sales Orders card (`.of-page > .of-stage-bar`). The sta
 title, above its filter bar, and wrap onto a second line when needed — nothing to scroll; stages
 with no orders fold behind "+N more" (`update_stage_more`).
 
+**Every tab opens on "Open orders"** — completed and closed documents are not listed, and not read, unless asked for:
+- *All orders* holds only for the tab it was chosen on, and is never remembered; nor are *Everything* (all dates), the
+  Completed stage or a filter that looks for finished documents (`filter_finds_closed`: Paid, Fully received…). Such a
+  filter switches the tab to All while it is on (`follow_filters`), a mail link while its tab is open (`link_tab`).
+- Sales Tracker hides an order whose **stage** is Completed although ERPNext still says To Deliver (*Delivered & Returned*).
+- The **Completed** card / chip shows with All orders only: `get_summary` returns `completed: None` under Open instead of
+  reading every finished order to count it.
+- The tracker works out the raw-material pools of all its orders in one go (`_pools_for_pending_boms`, in
+  `frappe.local._of_rm_pools` while the stages are computed) instead of once per BOM. Checks made before writing a
+  document still read the stock afresh.
+
 **Filters are remembered across reloads** (per user, in this browser — `localStorage`
-`dac_order_flow_filters:<user>`): tab (as before), sub-tabs, each tab's search, Open / All, Last N days /
+`dac_order_flow_filters:<user>`): tab (as before), sub-tabs, each tab's search, Last N days /
 custom range, stage, Draft / Submitted pills, every table filter and the mirrored toolbar
 filters. `refresh` saves on every change (sub-tab clicks too); `load_view_prefs` restores them
 before the first paint and `apply_view_prefs_to_controls` puts them back into the controls (the
@@ -2200,7 +2211,7 @@ The older toolbar controls (Merchandiser, Approval stage, Industry, Warehouse, T
 POS) stay in the DOM as hidden state holders (`.of-moved`); the header shows a mirrored select
 (`.of-tf-mirror`) / POS switch that sets them, so their existing server arguments are unchanged.
 An option that finds what "Open orders" hides (Fully billed, Paid, Completed…) switches the scope to
-All orders. **Clear** resets one table. The activity stream ignores table filters.
+All orders, and back when it is cleared. **Clear** resets one table. The activity stream ignores table filters.
 
 The search boxes list **names only**, never ids. Records sharing a name (five suppliers called
 "DAC") are one entry (`of_tf_merged`) whose value is their ids joined by `||`
