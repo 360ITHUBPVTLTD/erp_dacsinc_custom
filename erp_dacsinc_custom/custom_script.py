@@ -5073,6 +5073,51 @@ def _request_bom_cache():
     return cache
 
 
+def _bom_rm_lines(bom_nos):
+    """{bom_no: [raw material line]} for check_bom_raw_materials_in_stock: qty for ONE finished good and what is on
+    the shelf. A BOM that doesn't exist (no quantity) has no lines, which reads as fulfilled."""
+    out = {b: [] for b in bom_nos}
+    if not out:
+        return out
+    p = {"boms": tuple(out)}
+    batch_qty = {n: q for n, q in frappe.db.sql("SELECT name, quantity FROM `tabBOM` WHERE name IN %(boms)s", p) if q is not None}
+    bom_items = frappe.db.sql("""
+        SELECT parent, item_code, item_name, uom, stock_uom, stock_qty, qty
+        FROM `tabBOM Item` WHERE parent IN %(boms)s ORDER BY parent, idx
+    """, p, as_dict=True)
+    stock_map = {}
+    if bom_items:
+        for s in frappe.db.sql("""
+            SELECT item_code, SUM(actual_qty) as qty FROM `tabBin`
+            WHERE item_code IN %s AND actual_qty > 0 AND warehouse = %s GROUP BY item_code
+        """, (tuple({bi.item_code for bi in bom_items}), "VV Puram - IND"), as_dict=1):
+            stock_map[s.item_code] = flt(s.qty)
+    for bi in bom_items:
+        if bi.parent not in batch_qty:
+            continue
+        # BOM Item.stock_qty is the qty needed for the BOM's OWN reference
+        # quantity (BOM.quantity — usually 1, but not always), not
+        # automatically "per 1 finished good" — normalizing by it here is
+        # what makes `qty_per_fg` actually mean that, for any BOM whose own
+        # Quantity isn't 1 (same normalization get_pending_so_with_raw_materials_summary
+        # and _explode_rm_requirements apply to this same BOM data).
+        qty_per_fg = (flt(bi.stock_qty) if bi.stock_qty else flt(bi.qty)) / (flt(batch_qty[bi.parent]) or 1.0)
+        out[bi.parent].append({
+            "item_code": bi.item_code,
+            "item_name": bi.item_name or frappe.db.get_value("Item", bi.item_code, "item_name") or bi.item_code,
+            "uom": bi.uom or bi.stock_uom,
+            "qty_per_fg": qty_per_fg,
+            "available_qty": stock_map.get(bi.item_code, 0.0),
+        })
+    return out
+
+
+def prime_bom_cache(bom_nos):
+    """Read these BOMs in one go for the checks that follow in this request (the Sales Tracker's)."""
+    cache = _request_bom_cache()
+    cache.update(_bom_rm_lines([b for b in bom_nos if b and b not in cache]))
+
+
 def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_order=None):
     """
     True only if every raw material in `bom_no` has enough qty physically in
@@ -5106,44 +5151,7 @@ def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_o
     cache = bom_cache if bom_cache is not None else _request_bom_cache()
     rm_lines = cache.get(bom_no)
     if rm_lines is None:
-        # Read only the BOM Item columns used, and BOM.quantity, instead of
-        # frappe.get_doc("BOM", ...) which hydrates every child table. A BOM
-        # that doesn't exist has no quantity → treat as fulfilled, as before.
-        bom_batch_qty = frappe.db.get_value("BOM", bom_no, "quantity")
-        if bom_batch_qty is None:
-            cache[bom_no] = []
-            return True, []
-        bom_items = frappe.db.sql("""
-            SELECT item_code, item_name, uom, stock_uom, stock_qty, qty
-            FROM `tabBOM Item` WHERE parent = %s ORDER BY idx
-        """, bom_no, as_dict=True)
-
-        rm_codes = [bi.item_code for bi in bom_items]
-        stock_map = {}
-        if rm_codes:
-            for s in frappe.db.sql("""
-                SELECT item_code, SUM(actual_qty) as qty FROM `tabBin`
-                WHERE item_code IN %s AND actual_qty > 0 AND warehouse = %s GROUP BY item_code
-            """, (tuple(rm_codes), "VV Puram - IND"), as_dict=1):
-                stock_map[s.item_code] = flt(s.qty)
-
-        # BOM Item.stock_qty is the qty needed for the BOM's OWN reference
-        # quantity (BOM.quantity — usually 1, but not always), not
-        # automatically "per 1 finished good" — normalizing by it here is
-        # what makes `qty_per_fg` actually mean that, for any BOM whose own
-        # Quantity isn't 1 (same normalization get_pending_so_with_raw_materials_summary
-        # and _explode_rm_requirements apply to this same BOM data).
-        bom_batch_qty = flt(bom_batch_qty) or 1.0
-        rm_lines = []
-        for bi in bom_items:
-            qty_per_fg = (flt(bi.stock_qty) if bi.stock_qty else flt(bi.qty)) / bom_batch_qty
-            rm_lines.append({
-                "item_code": bi.item_code,
-                "item_name": bi.item_name or frappe.db.get_value("Item", bi.item_code, "item_name") or bi.item_code,
-                "uom": bi.uom or bi.stock_uom,
-                "qty_per_fg": qty_per_fg,
-                "available_qty": stock_map.get(bi.item_code, 0.0),
-            })
+        rm_lines = _bom_rm_lines([bom_no])[bom_no]
         cache[bom_no] = rm_lines
 
     # With a Sales Order in hand, "available" means what THAT order may draw —
@@ -5157,7 +5165,7 @@ def check_bom_raw_materials_in_stock(bom_no, qty_needed, bom_cache=None, sales_o
     if sales_order:
         from erp_dacsinc_custom.order_flow_api import _rm_stock_pools, _rm_available_for
         codes = {rm["item_code"] for rm in rm_lines}
-        # Set only while the Sales Tracker works out its stages (order_flow_api._pools_for_pending_boms);
+        # Set only while the Sales Tracker works out its stages (order_flow_api._rm_ready_for_sco) or the Bulk Production list;
         # everything that checks before writing still reads the stock afresh.
         shared = getattr(frappe.local, "_of_rm_pools", None)
         pools = shared if shared is not None and codes <= shared.keys() else _rm_stock_pools(codes, "VV Puram - IND")
