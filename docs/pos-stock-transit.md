@@ -1,4 +1,4 @@
-# POS stock through Transit: the POS Stock page (`pos_transit.py`, `pos_request.py`)
+# POS stock through Transit: the POS Stock Requests & Transfers page (`pos_transit.py`, `pos_request.py`)
 
 Every transfer of POS store stock — store → HO, store → store, HO → store — is ERPNext's **Add to Transit** pair of
 Stock Entries, made only by `pos_transit.py`: the first leaves the sender at once into **In Transit - IND**, the second
@@ -9,12 +9,20 @@ stock, could be sold or sent again, and accepting days later failed for the whol
 
 ## The page (`/app/pos-stock`, `pos_stock.py`)
 
-1. **What do you want to do?** — *Ask HO for stock* (`create_request`: makes the store's Material Request and sends it to
-   HO, or keeps it as a draft), *Send to another store*, *Send stock to HO*. Only the ones the user may do.
-2. **One list** of requests and transfers: **Your turn** (this user can do the next step), **Waiting for others**,
-   **Finished** (30 days). Filters: Asked from HO / Store to store / Sent to HO, and the store. Each entry says who → who,
-   its steps with the one it is at, one sentence for what happens next, and the buttons, the next step first. HO's
-   transfer for a request shows inside the request.
+Two tabs, because one mixed list of Material Requests and Stock Entries confused people. A document is in one tab only.
+
+| Tab | Documents | Create buttons (only what the user may do) |
+|---|---|---|
+| **Stock Requests** | Material Request: a store asks HO | *New Request to HO* (`create_request`: sent to HO, or kept as a draft) |
+| **Stock Transfers** | Stock Entry: store → store, store → HO, HO → store, old drafts | *Send to a Store*, *Send to HO* |
+
+- The number on a tab is what needs this user there, or, while searching, what was found there.
+- Each tab has **Your turn** (this user can do the next step), **Waiting for others**, **Finished** (30 days) and the store
+  filter; transfers also To a store / To HO. Each card says who → who, its steps with the one it is at, one sentence for
+  what happens next, and the buttons, the next step first.
+- HO's transfer for a request is a transfer: it is accepted under Stock Transfers. The request only points to it
+  (*See the transfer*), and so waits for others while it is on the way.
+- A mail link (`?name=`) opens the tab of the document itself.
 
 `pos_stock.py` adds no rules: what is listed and `can` be done comes from `pos_request.get_board` and `pos_transit.board`.
 The dialogs and actions (`pos_transit.js`, `pos_requests_board.js`) are shared with the POS Requests Board on the POS /

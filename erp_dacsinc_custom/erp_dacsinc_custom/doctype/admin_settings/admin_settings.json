@@ -1008,7 +1008,7 @@
    "options": "Order Flow Tab Role"
   },
   {
-   "description": "A store sends stock to HO from the POS Stock page. The stock leaves the store at once and waits in Transit until an approver of its Send To checks it. Admin and System Manager can always do everything.",
+   "description": "A store sends stock to HO from the POS Stock Requests & Transfers page. The stock leaves the store at once and waits in Transit until an approver of its Send To checks it. Admin and System Manager can always do everything.",
    "fieldname": "pos_transit_section",
    "fieldtype": "Section Break",
    "label": "Send to HO \u2014 Approvers"
@@ -1230,7 +1230,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 19:45:00.000000",
+ "modified": "2026-12-25 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",
