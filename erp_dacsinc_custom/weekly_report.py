@@ -1,7 +1,7 @@
 """Weekly Embroidery and Jobber emails (docs/report-emails.md).
 
 The same data as the daily emails (embroidery_report.build / jobber_report.build) for what is pending now, plus what
-was raised and received back in the 7 days ending on the day the email goes out.
+was raised and received back in the 7 full days before the day the email goes out (Saturday morning: Saturday to Friday).
 """
 
 import io
@@ -19,8 +19,9 @@ from erp_dacsinc_custom.jobber_report import (
 
 
 def _week(day=None):
-	end = getdate(day or nowdate())
-	return getdate(add_days(end, -6)), end
+	"""(first day, last day, send day): the 7 full days before the send day, which itself has only just begun."""
+	sent = getdate(day or nowdate())
+	return getdate(add_days(sent, -7)), getdate(add_days(sent, -1)), sent
 
 
 def _d(date):
@@ -29,8 +30,8 @@ def _d(date):
 
 # ------------------------------------------------------------------ jobber data
 def build_jobber(day=None):
-	start, end = _week(day)
-	d = job.build(end)
+	start, end, sent = _week(day)
+	d = job.build(sent)  # pending: as it is now
 	span = {"s": start, "e": end}
 	received = frappe.db.sql("""
 		SELECT scr.posting_date AS date, sco.purchase_order, ri.item_code, ri.item_name, ri.qty,
@@ -118,8 +119,8 @@ def _receipts(start, end, rows):
 
 
 def build_embroidery(day=None):
-	start, end = _week(day)
-	d = emb.build(end, scope="all")
+	start, end, sent = _week(day)
+	d = emb.build(sent, scope="all")  # pending: as it is now
 	raised = dict(frappe.db.sql("""SELECT name, DATE(creation) FROM `tabEmbroidery Work Order`
 		WHERE docstatus = 1 AND DATE(creation) BETWEEN %s AND %s""", (start, end)))
 	received, unknown = _receipts(start, end, d.rows)
@@ -191,7 +192,7 @@ def _days_tbl(d, unit):
 def _foot(late_days, extra=""):
 	return (f'<div style="margin-top:18px;font-size:12px;color:{MUTED};{FONT}">' + extra
 	        + _("Total qty, Received and Pending are for everything still open now, whenever it was raised. Over {0} days = raised more "
-	            "than {0} days ago and still open. Every line is in the attached Excel. Sent every Saturday at 8:30 PM from the ERP.").format(late_days)
+	            "than {0} days ago and still open. Every line is in the attached Excel. Sent every Saturday at 8:00 AM from the ERP.").format(late_days)
 	        + "</div></div>")
 
 
@@ -346,7 +347,7 @@ def send(report, day=None):
 
 
 def _scheduled(report):
-	"""Scheduler (hooks.py, Saturday 8:30 PM): runs only when its weekly email is ticked in Admin Settings."""
+	"""Scheduler (hooks.py, Saturday 8:00 AM): runs only when its weekly email is ticked in Admin Settings."""
 	if not cint(frappe.db.get_single_value("Admin Settings", f"{WEEKLY[report][4]}_enabled")):
 		return
 	try:
@@ -371,7 +372,7 @@ def _check(report):
 
 @frappe.whitelist()
 def preview(report):
-	"""Admin Settings › Weekly … › Send Now: the 7 days ending today, exactly as it will go."""
+	"""Admin Settings › Weekly … › Send Now: the 7 days ending yesterday, as it goes on a Saturday morning."""
 	_check(report)
 	d = WEEKLY[report][0]()
 	return {"subject": _subject(report, d), "recipients": ", ".join(_recipients(report)), "html": WEEKLY[report][1](d)}

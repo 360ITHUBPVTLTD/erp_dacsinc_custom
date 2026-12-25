@@ -96,8 +96,8 @@ previously-buggy edge cases — are documented in `docs/`:
   every invoice / item, Check Before Filing, Not in GSTR-3B; each row ties out to the form.
 - `docs/embroidery-pending-report.md` — Daily Embroidery Pending email (preview before send) and the Embroidery
   Tracker page (same counts, clickable cards, action → Order Flow link): with us vs at jobber, Late > 7 days.
-- `docs/report-emails.md` — when the embroidery / jobber emails go (daily 8 PM, weekly Saturday 8:30 PM, `hooks.py`) and the two
-  weekly emails: 7 days ending on the send day, received quantities from the work order's change history.
+- `docs/report-emails.md` — when the embroidery / jobber emails go (daily 8 PM, weekly Saturday 8 AM, `hooks.py`) and the two
+  weekly emails: the 7 days up to Friday, received quantities from the work order's change history.
 - `docs/jobber-report.md` — Daily Jobber Report email (preview before send) and the Jobber Tracker page: open /
   completed SCO POs per stitching jobber, raw material sent less / extra; only the SCO PO number is ever shown.
 - `docs/grn-po-required.md` — a GRN (Purchase Receipt) can't be saved with a stock item that has no Purchase Order;
