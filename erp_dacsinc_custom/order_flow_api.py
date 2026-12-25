@@ -937,7 +937,7 @@ def _user_context():
 
     final_users = []
     try:
-        settings = frappe.get_doc("Admin Settings")
+        settings = frappe.get_cached_doc("Admin Settings")
         final_users = [d.user for d in (settings.get("sales_order_final_approval") or []) if d.user]
     except Exception:
         frappe.log_error(title="Order Flow: could not read final approvers",
@@ -1342,7 +1342,8 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
             row["returned_qty"] = flt(r.returned_qty)
 
     # "Raw material has arrived — a Subcontract PO can be raised now."
-    for so_name, info in _rm_ready_for_sco(names).items():
+    rm_pools = {}   # what it read, for the stages below
+    for so_name, info in _rm_ready_for_sco(names, rm_pools).items():
         row = by_name.get(so_name)
         if not row:
             continue
@@ -1546,14 +1547,18 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
     # Orders with fresh activity first; then by order date.
     orders.sort(key=lambda r: (r.get("last_event_on") or r.get("modified") or ""), reverse=True)
 
-    # Every order's raw-material check below reads the same pools: worked out once for all of them.
+    # What the stages below need of every order is asked once for all of them, not order by order.
     # (Not for the few orders of so_stage.py, on every save: usually none of them needs it.)
-    frappe.local._of_rm_pools = _pools_for_pending_boms(names) if len(names) > 5 else None
+    if len(names) > 5:
+        # the orders that can come down to the raw-material check (_has_bom_rm_shortage): nothing open on them
+        fresh = [o.name for o in orders if not (o["mrs"] or o["pos"] or o["draft_pick_lists"] or o["receipts"])]
+        frappe.local._of_facts = _load_order_facts(names, fresh)
+        frappe.local._of_rm_pools = rm_pools
     try:
         for o in orders:
             o["stage"] = _compute_stage_info(o)
     finally:
-        frappe.local._of_rm_pools = None
+        frappe.local._of_facts = frappe.local._of_rm_pools = None
 
     for o in orders:
         # A completed order (including "Delivered & Returned") must not still carry any leftover "to do"
@@ -1610,6 +1615,8 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
                               industry=industry, order_category=order_category,
                               with_filter_options=True) if reads_so else {"rows": [], "truncated": False}
     rows = full["rows"]
+    # The stage cards' counts come with the list, from the same rows (get_summary would work them out again).
+    summary = _count_stages(rows, scope, billing_visible) if reads_so and effective_scope == scope else None
     if effective_scope == "open":  # ERPNext may still say "To Deliver" (delivered and returned): finished all the same
         rows = [o for o in rows if o.get("stage", {}).get("stage_key") != "completed"]
     if not billing_visible:
@@ -1719,6 +1726,7 @@ def get_sales_tracker(days=120, search=None, scope="open", stage_filter=None, me
         "page": effective_page,
         "page_size": effective_page_size,
         "truncated": full["truncated"],
+        "summary": summary,
         "filter_options": full.get("filter_options"),
         "material_requests": material_requests,
         "ewo_fp": ewo["ewo_fp"],
@@ -2054,17 +2062,79 @@ def _rm_stock_pools(rm_codes, warehouse):
     return pools
 
 
+def _load_order_facts(names, fresh):
+    """{fact: {order: value}} — what _compute_stage_info otherwise asks the database order by order, for all these
+    orders in one query each. Same conditions as the single-order queries it stands in for (_fact, the callers).
+    Lives in frappe.local only while the tracker computes its stages; saving documents never reads it."""
+    p = {"names": tuple(names), "fresh": tuple(fresh) or ("",)}
+
+    def group(sql, value):
+        out = {}
+        for r in frappe.db.sql(sql, p, as_dict=True):
+            out.setdefault(r.so, []).append(value(r))
+        return out
+
+    from erp_dacsinc_custom.custom_script import prime_bom_cache
+    prime_bom_cache(_pending_boms(fresh))
+    dn = """FROM `tabDelivery Note Item` dni JOIN `tabDelivery Note` dn ON dn.name = dni.parent
+        WHERE dni.against_sales_order IN %(names)s AND IFNULL(dn.is_return, 0) = 0"""
+    return {
+        "orders": set(names),
+        "items": group("""SELECT parent AS so, name AS so_item, item_code, bom_no, qty, delivered_qty, picked_qty
+            FROM `tabSales Order Item` WHERE parent IN %(names)s ORDER BY parent, idx""", lambda r: r),
+        "open_picks": group("""SELECT pli.sales_order AS so, pl.name,
+                GREATEST(IFNULL(pli.picked_qty, 0) - IFNULL(pli.delivered_qty, 0), 0) AS left_qty
+            FROM `tabPick List Item` pli JOIN `tabPick List` pl ON pl.name = pli.parent
+            WHERE pli.sales_order IN %(names)s AND pl.docstatus = 1 AND pl.status IN ('Open', 'Partly Delivered')
+            ORDER BY pli.sales_order, pli.name""", lambda r: r),
+        "submitted_dn": group(f"SELECT DISTINCT dni.against_sales_order AS so {dn} AND dni.docstatus = 1", lambda r: 1),
+        "draft_dns": group(f"""SELECT DISTINCT dni.against_sales_order AS so, dni.parent, dn.modified {dn}
+            AND dn.docstatus = 0 ORDER BY dn.modified DESC""", lambda r: r.parent),
+        "billable_dns": group(f"""SELECT DISTINCT dni.against_sales_order AS so, dni.parent {dn} AND dn.docstatus = 1
+            AND IFNULL(dn.per_billed, 0) < 100 AND IFNULL(dn.status, '') NOT IN ('Closed', 'Return Issued')
+            ORDER BY dni.parent""", lambda r: r.parent),
+        "stock_si": group("""SELECT DISTINCT sii.sales_order AS so FROM `tabSales Invoice Item` sii
+            JOIN `tabSales Invoice` si ON si.name = sii.parent
+            WHERE sii.sales_order IN %(names)s AND si.docstatus = 1 AND si.update_stock = 1""", lambda r: 1),
+        # per Sales Order Item of the `fresh` orders: on Pick Lists and not delivered yet
+        "fresh": set(fresh),
+        "pick_qty": {r.so_item: flt(r.qty) for r in frappe.db.sql("""
+            SELECT pli.sales_order_item AS so_item, SUM(CASE
+                WHEN pl.docstatus = 1 THEN GREATEST(0, IFNULL(pli.picked_qty, 0) - IFNULL(pli.delivered_qty, 0))
+                WHEN pl.docstatus = 0 THEN IFNULL(pli.qty, 0) ELSE 0 END) AS qty
+            FROM `tabSales Order Item` soi JOIN `tabPick List Item` pli ON pli.sales_order_item = soi.name
+            JOIN `tabPick List` pl ON pl.name = pli.parent
+            WHERE soi.parent IN %(fresh)s AND IFNULL(soi.bom_no, '') != '' AND pl.docstatus < 2
+            GROUP BY pli.sales_order_item""", p, as_dict=True)},
+    }
+
+
+def _fact(name, order, ask):
+    """This order's rows of one fact: from _load_order_facts while the tracker runs, else ask()."""
+    facts = getattr(frappe.local, "_of_facts", None)
+    return facts[name].get(order, []) if facts and order in facts["orders"] else ask()
+
+
+def _order_item_qtys(order):
+    return _fact("items", order, lambda: frappe.db.get_values(
+        "Sales Order Item", {"parent": order}, ["qty", "delivered_qty", "picked_qty"], as_dict=True))
+
+
+def _pending_boms(order_names):
+    """The BOMs of these orders' lines still to be delivered."""
+    return frappe.db.sql_list("""SELECT DISTINCT bom_no FROM `tabSales Order Item` WHERE parent IN %(names)s
+        AND IFNULL(bom_no, '') != '' AND qty > IFNULL(delivered_qty, 0)""", {"names": tuple(order_names)}) if order_names else []
+
+
 def _pools_for_pending_boms(order_names):
-    """_rm_stock_pools of every raw material the undelivered BOM lines of these orders use, in one go.
-    One raw material's pool doesn't depend on which others are asked with it, so this equals asking per BOM
-    (which the tracker did 50-80 times per load). Read only: check_bom_raw_materials_in_stock takes it from
-    frappe.local while the stages are computed; _rm_ready_for_sco draws from its own copy."""
-    codes = frappe.db.sql_list("""
-        SELECT DISTINCT bi.item_code FROM `tabBOM Item` bi WHERE bi.parent IN (
-            SELECT soi.bom_no FROM `tabSales Order Item` soi
-            WHERE soi.parent IN %(names)s AND IFNULL(soi.bom_no, '') != '' AND soi.qty > IFNULL(soi.delivered_qty, 0))
-    """, {"names": tuple(order_names)}) if order_names else []
-    return _rm_stock_pools(set(codes), "VV Puram - IND")
+    """Read the BOMs these orders still have to make, and the _rm_stock_pools of all their raw material, in one go.
+    One raw material's pool doesn't depend on which others are asked with it, so this equals asking per BOM.
+    Put in frappe.local._of_rm_pools by a list that only reads; check_bom_raw_materials_in_stock takes it there."""
+    from erp_dacsinc_custom.custom_script import _bom_rm_lines, _request_bom_cache
+
+    boms = _bom_rm_lines(_pending_boms(order_names))
+    _request_bom_cache().update(boms)
+    return _rm_stock_pools({l["item_code"] for lines in boms.values() for l in lines}, "VV Puram - IND")
 
 
 def _earmark_priority(sales_orders):
@@ -2141,7 +2211,7 @@ def _rm_draw(pool, sales_order, qty):
     pool["free"] = flt(flt(pool["free"]) - (flt(qty) - take_own), 3)
 
 
-def _rm_ready_for_sco(order_names):
+def _rm_ready_for_sco(order_names, share=None):
     """
     {so_name: {"fg_qty": x, "items": [{"item_code", "item_name", "so_item",
     "bom_no", "qty", "warehouse"}, ...]}} for orders whose raw material has
@@ -2264,6 +2334,8 @@ def _rm_ready_for_sco(order_names):
     # order draws its own earmarked material plus whatever is genuinely free;
     # another order's earmark is borrowable, but never silently here.
     pools = _rm_stock_pools(rm_codes, target_warehouse)
+    if share is not None:   # as read, before the draws below change them
+        share.update({code: {**pool, "earmarked": dict(pool["earmarked"])} for code, pool in pools.items()})
     # What is physically on the shelf and not picked, whoever it belongs to —
     # decremented by what each candidate actually draws, like `pools`. Only
     # used for `shelf_ready_qty`: how much MORE a line could make by using
@@ -2476,7 +2548,7 @@ def _billable_delivery_notes(sales_order):
     (confirmed live, and it happened regardless of the order they were passed
     in). Filtering here is what keeps that impossible.
     """
-    rows = frappe.db.sql("""
+    return _fact("billable_dns", sales_order, lambda: frappe.db.sql("""
         SELECT DISTINCT dni.parent
         FROM `tabDelivery Note Item` dni
         JOIN `tabDelivery Note` dn ON dn.name = dni.parent
@@ -2485,8 +2557,7 @@ def _billable_delivery_notes(sales_order):
           AND IFNULL(dn.per_billed, 0) < 100
           AND IFNULL(dn.status, '') NOT IN ('Closed', 'Return Issued')
         ORDER BY dni.parent
-    """, sales_order, as_dict=True)
-    return [r.parent for r in rows]
+    """, sales_order, pluck=True))
 
 
 def _resolve_secondary_billing_action(order):
@@ -2676,12 +2747,7 @@ def _compute_primary_stage_info(order):
     is_fully_picked_or_delivered = False
     if skip_dn:
         # Load so_items to compute picker status
-        so_items = frappe.db.get_values(
-            "Sales Order Item",
-            {"parent": order["name"]},
-            ["qty", "delivered_qty", "picked_qty"],
-            as_dict=True
-        )
+        so_items = _order_item_qtys(order["name"])
         total_qty = sum(flt(i.qty) for i in so_items)
         total_picked_or_delivered = sum(min(flt(i.qty), flt(i.picked_qty) + flt(i.delivered_qty)) for i in so_items)
         is_fully_picked_or_delivered = (total_picked_or_delivered >= total_qty) if total_qty > 0 else False
@@ -2775,12 +2841,7 @@ def _compute_primary_stage_info(order):
     # the other route at submit time anyway.
     if subm_pls and not skip_dn:
         pl_name = subm_pls[0]
-        so_items = frappe.db.get_values(
-            "Sales Order Item",
-            {"parent": order["name"]},
-            ["qty", "delivered_qty", "picked_qty"],
-            as_dict=True
-        )
+        so_items = _order_item_qtys(order["name"])
         total_qty = sum(flt(i.qty) for i in so_items)
         # picked_qty is a cumulative, ever-picked total — it does NOT drop
         # back down once a Delivery Note ships those same units, so adding
@@ -2798,11 +2859,12 @@ def _compute_primary_stage_info(order):
         # own picked_qty − delivered_qty counted goods a customer RETURNED (a Sales Return lowers
         # delivered_qty, never picked_qty) as picked-and-waiting: SAL-ORD-2026-00209 read "Partially
         # Ready for Delivery" with all its Pick Lists Completed, and the button found nothing.
-        open_pl_rows = frappe.db.sql("""
+        open_pl_rows = _fact("open_picks", order["name"], lambda: frappe.db.sql("""
             SELECT pl.name, GREATEST(IFNULL(pli.picked_qty, 0) - IFNULL(pli.delivered_qty, 0), 0) AS left_qty
             FROM `tabPick List Item` pli JOIN `tabPick List` pl ON pl.name = pli.parent
             WHERE pli.sales_order = %s AND pl.docstatus = 1 AND pl.status IN ('Open', 'Partly Delivered')
-        """, order["name"], as_dict=True)
+            ORDER BY pli.name
+        """, order["name"], as_dict=True))
         undelivered_picked_qty = sum(flt(r.left_qty) for r in open_pl_rows)
         open_pls = list(dict.fromkeys(r.name for r in open_pl_rows if flt(r.left_qty) > 0.001))
         if open_pls:
@@ -2819,9 +2881,9 @@ def _compute_primary_stage_info(order):
         # one raised).
         if undelivered_picked_qty > 0.001:
             route_lock = ""
-            if _so_has_submitted_dn(order["name"]):
+            if _fact("submitted_dn", order["name"], lambda: _so_has_submitted_dn(order["name"])):
                 route_lock = "dn"
-            elif _so_has_submitted_stock_si(order["name"]):
+            elif _fact("stock_si", order["name"], lambda: _so_has_submitted_stock_si(order["name"])):
                 route_lock = "si"
 
             # Commented out as per requirement: always force Delivery Note creation instead of SI with Update Stock
@@ -2844,7 +2906,7 @@ def _compute_primary_stage_info(order):
             # Delivery Note" — an action that exists only to tell you not to
             # take it. Offer the document itself instead, under the same
             # wording the Delivery column uses for this state.
-            draft_dns = _so_draft_delivery_notes(order["name"])
+            draft_dns = _fact("draft_dns", order["name"], lambda: _so_draft_delivery_notes(order["name"]))
             if draft_dns:
                 return {
                     "stage_key": "ready_to_deliver",
@@ -3244,14 +3306,16 @@ def _has_bom_rm_shortage(sales_order_name):
     fulfilled) on any lookup error so a bad BOM never breaks the tracker.
     """
     try:
-        bom_rows = frappe.db.sql("""
+        facts = getattr(frappe.local, "_of_facts", None)
+        facts = facts if facts and sales_order_name in facts["fresh"] else None
+        bom_rows = [r for r in _fact("items", sales_order_name, lambda: frappe.db.sql("""
             SELECT name AS so_item, item_code, bom_no, qty, delivered_qty
             FROM `tabSales Order Item`
             WHERE parent = %s AND bom_no IS NOT NULL AND bom_no != ''
-        """, sales_order_name, as_dict=True)
+        """, sales_order_name, as_dict=True)) if r.bom_no]
 
         for row in bom_rows:
-            pl_qty = frappe.db.sql("""
+            pl_qty = facts["pick_qty"].get(row.so_item, 0) if facts else frappe.db.sql("""
                 SELECT SUM(CASE
                     WHEN pl.docstatus = 1 THEN GREATEST(0, IFNULL(pli.picked_qty, 0) - IFNULL(pli.delivered_qty, 0))
                     WHEN pl.docstatus = 0 THEN IFNULL(pli.qty, 0)
@@ -3281,9 +3345,15 @@ def _has_bom_rm_shortage(sales_order_name):
         return False
 
 
+# what filter_tab_rows and the unseen counts in order_flow.js look at
+_ACTIVITY_COUNT_FIELDS = ("doctype", "name", "sales_order", "docstatus", "so_docstatus", "is_subcontracted", "for_me", "seen_tabs")
+
+
 @frappe.whitelist()
-def get_activity(days=21, limit=80, merchandiser=None, scope="open", search=None):
-    """
+def get_activity(days=21, limit=80, merchandiser=None, scope="open", search=None, counts_only=0):
+    """`counts_only`: the same rows with just what the page counts its badges by (_ACTIVITY_COUNT_FIELDS) — asked
+    for while the stream is closed; opening it asks for the whole rows.
+
     The notification stream: what happened to the records the page is showing.
 
     Scope matters as much as content here. The stream is deliberately held to the
@@ -3418,7 +3488,10 @@ def get_activity(days=21, limit=80, merchandiser=None, scope="open", search=None
         per_doctype[dt] = taken + 1
         balanced.append(row)
 
-    return balanced[: limit * 6]
+    balanced = balanced[: limit * 6]
+    if cint(counts_only):
+        return [{f: row.get(f) for f in _ACTIVITY_COUNT_FIELDS} for row in balanced]
+    return balanced
 
 
 # --------------------------------------------------------------------------
@@ -4103,10 +4176,14 @@ def get_summary(days=120, scope="open", search=None, merchandiser=None, approval
     # every order the same way (stage counts only — no invoice amounts, no Pending DN/SI tab).
     # "Open orders" doesn't read the finished ones just to count them: completed is None then, and the page
     # hides that card. With "All orders" it is counted.
-    orders_all = _get_tracker_rows(days=days, scope=scope, search=search,
+    rows = _get_tracker_rows(days=days, scope=scope, search=search,
                                     merchandiser=merchandiser, approval_stage=approval_stage,
                                     industry=industry, order_category=order_category)["rows"]
+    return _count_stages(rows, scope, billing_visible)
 
+
+def _count_stages(orders_all, scope, billing_visible):
+    """The Sales Tracker's stage counts, from the rows of its own list."""
     open_orders = 0
     completed = 0
     need_to_bill = 0

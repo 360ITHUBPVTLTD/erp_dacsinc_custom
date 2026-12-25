@@ -2170,9 +2170,20 @@ with no orders fold behind "+N more" (`update_stage_more`).
 - Sales Tracker hides an order whose **stage** is Completed although ERPNext still says To Deliver (*Delivered & Returned*).
 - The **Completed** card / chip shows with All orders only: `get_summary` returns `completed: None` under Open instead of
   reading every finished order to count it.
-- The tracker works out the raw-material pools of all its orders in one go (`_pools_for_pending_boms`, in
-  `frappe.local._of_rm_pools` while the stages are computed) instead of once per BOM. Checks made before writing a
-  document still read the stock afresh.
+
+**What the page asks for, and how often** (time grows with the number of *open* orders, not with the history):
+- **No question per order.** `_get_tracker_rows` reads what the stages need of all its orders in one query each
+  (`_load_order_facts`), plus the raw-material pools `_rm_ready_for_sco` already read; `_compute_stage_info` finds them in
+  `frappe.local._of_facts` / `_of_rm_pools` through `_fact`, which otherwise asks for the one order. They are set only
+  while a list computes its stages; saving or creating a document always reads afresh. **A new check inside
+  `_compute_stage_info` that queries per order belongs in `_load_order_facts`.**
+- `check_bom_raw_materials_in_stock` reads a BOM through `_bom_rm_lines`, for one BOM or many (`prime_bom_cache`). The
+  Bulk Production list reads the stock of all its items at once (`bulk_order._stock_of`).
+- **Stage counts come with the list** (`summary` in `get_sales_tracker`, `_count_stages`): the page calls `get_summary`
+  only when they didn't (the Completed stage).
+- **Activity stream:** while it is closed only the fields the badges are counted by are sent (`counts_only`,
+  `_ACTIVITY_COUNT_FIELDS`: add to it a field `filter_tab_rows` starts using); the bell loads the whole rows. Changing tab
+  doesn't ask again for a minute; Refresh and any filter change do.
 
 **Filters are remembered across reloads** (per user, in this browser — `localStorage`
 `dac_order_flow_filters:<user>`): tab (as before), sub-tabs, each tab's search, Last N days /

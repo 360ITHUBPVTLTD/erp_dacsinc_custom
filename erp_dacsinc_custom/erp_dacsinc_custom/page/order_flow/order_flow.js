@@ -2151,6 +2151,7 @@ class OrderFlow {
         this.$body.on('click', '#of-bell-btn', (e) => {
             e.stopPropagation();
             this.$body.toggleClass('of-stream-open');
+            if (this.$body.hasClass('of-stream-open') && (this.activity_loaded || {}).counts_only !== false) this.load_activity();
         });
         this.$body.on('click', '.of-stream-close', (e) => {
             e.stopPropagation();
@@ -3396,13 +3397,14 @@ class OrderFlow {
         // after the rows arrive (below), so the two don't compete and the table shows first.
         // Other tabs build their cards from the rows' own data (a "loading" note until then).
         if (this.active !== 'tracker') this.load_summary();
-        if (force) this.cache = {};
+        if (force) { this.cache = {}; this.activity_loaded = Object.assign({}, this.activity_loaded, { key: null }); }
 
         const key = `${this.active}:${this.days}:${this.scope}:${this.stage_filter}:${this.search}:${this.merchandiser_filter}:${this.approval_stage_filter}:${this.uniform_status_filter}:${this.stock_warehouse_filter}:${this.tracker_industry_filter}:${this.tracker_category_filter}:${JSON.stringify(this.docstatus_filter[this.active] || {})}:${this.pagination_cache_part(this.active)}:${JSON.stringify(this.party_args(this.active))}`;
         if (this.cache[key]) {
             this._req_seq = (this._req_seq || 0) + 1;   // any answer still on its way is now stale
             this.$body.find(`#of-panel-${this.active}`).removeClass('of-is-loading');
             this.collect_filter_options(this.cache[key]);
+            this.shown_data = { tab: this.active, data: this.cache[key] };
             this.paint_keeping_view(this.cache[key]);
             this.load_summary();
             this.load_activity();
@@ -3465,6 +3467,7 @@ class OrderFlow {
             if (req !== this._req_seq) return;   // superseded by a newer filter change
             panel.removeClass('of-is-loading');
             this.collect_filter_options(data);
+            this.shown_data = { tab, data };
             this.paint_keeping_view(data);
             this.load_summary();
             this.load_activity();
@@ -3476,6 +3479,11 @@ class OrderFlow {
         if (this.active === 'picklist') return; // counts render inline in the card header
         if (this.active === 'tracker') {
             const req = this._summary_seq = (this._summary_seq || 0) + 1;
+            // The stage counts come with the rows; asked for on their own only when they didn't (Completed stage)
+            if (this.shown_data && this.shown_data.tab === 'tracker' && this.shown_data.data.summary) {
+                this.render_tracker_summary(this.shown_data.data.summary);
+                return;
+            }
             frappe.call({
                 method: 'erp_dacsinc_custom.order_flow_api.get_summary',
                 // Same filters as the rows below it — merchandiser included — so a
@@ -3725,12 +3733,20 @@ class OrderFlow {
     load_activity() {
         // The stream is Sales Order milestones: nothing to load for a user who can't read them.
         if (this.perms && this.perms.reads_sales_orders === false) {
+            this.activity_loaded = { counts_only: false };
             this.render_activity([]);
             return;
         }
         if (this.activity_cache) {
             this.render_activity(this.activity_cache);
         }
+        // Closed stream: only what the badges are counted by. The whole rows come when the bell is pressed. Nothing
+        // is asked again when only the tab changed (the feed is the same for every tab), for a minute.
+        const counts_only = !this.$body.hasClass('of-stream-open');
+        const key = JSON.stringify([this.days, this.scope, this.search, this.merch_filter_allowed() ? this.merchandiser_filter : null]);
+        const last = this.activity_loaded || {};
+        if (last.key === key && (counts_only || !last.counts_only) && Date.now() - last.at < 60000) return;
+        const req = this._activity_seq = (this._activity_seq || 0) + 1;
 
         frappe.call({
             method: 'erp_dacsinc_custom.order_flow_api.get_activity',
@@ -3743,11 +3759,14 @@ class OrderFlow {
                 merchandiser: this.merch_filter_allowed() ? this.merchandiser_filter : null,
                 scope: this.scope,
                 search: this.search || null,
+                counts_only: counts_only ? 1 : 0,
                 ...this.party_args(this.active)
             }
         }).then(r => {
+            if (req !== this._activity_seq) return;   // superseded
             const rows = r.message || [];
             this.activity_cache = rows;
+            this.activity_loaded = { key, counts_only, at: Date.now() };
 
             // A user with no orders of their own (a plain admin, say) would
             // otherwise land on an empty stream. Relax the default filter once,
@@ -3900,7 +3919,8 @@ class OrderFlow {
 
         const $feed = this.$body.find(`#of-activity-${this.active}`);
         if ($feed.length) {
-            $feed.html(this.activity_html(active_rows, all_active));
+            $feed.html((this.activity_loaded || {}).counts_only === false ? this.activity_html(active_rows, all_active)
+                : `<div class="of-empty"><i class="fa fa-spinner fa-spin"></i> ${__('Loading…')}</div>`);
         }
     }
 

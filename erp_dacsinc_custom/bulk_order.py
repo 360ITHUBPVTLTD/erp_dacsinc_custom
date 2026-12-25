@@ -542,9 +542,31 @@ def _incoming_docs_by_item(so_name):
 	return out
 
 
-def _enrich_bulk_items(so_name, items, produce_mode, wh, check_bom):
+def _stock_of(pairs):
+	"""{(item, warehouse): (free, other warehouses with stock)} — _free_stock and the count for many items at once."""
+	from erp_dacsinc_custom import stock_hold
+
+	codes = {i for i, _w in pairs if i}
+	if not codes:
+		return {}
+	bins = {}
+	for b in frappe.get_all("Bin", filters={"item_code": ["in", list(codes)]}, fields=["item_code", "warehouse", "actual_qty"]):
+		bins.setdefault(b.item_code, {})[b.warehouse] = flt(b.actual_qty)
+	holds, out = stock_hold.holds_for({i for i, w in pairs if w == stock_hold.HOLD_WAREHOUSE}), {}
+	for item, wh in pairs:
+		mine = bins.get(item, {})
+		actual = mine.get(wh, 0.0)
+		held = sum(got for _h, got in stock_hold.allocate(holds.get(item, []), actual) if got > 0) \
+			if wh == stock_hold.HOLD_WAREHOUSE else 0.0
+		out[(item, wh)] = (flt(max(0.0, actual - held), 3), sum(1 for w, q in mine.items() if w != wh and q > 0))
+	return out
+
+
+def _enrich_bulk_items(so_name, items, produce_mode, wh, check_bom, stock=None):
 	"""Fill each SO item with produced / available / incoming / remaining / stage / next-action for the bulk
-	Item Plan. `produce_mode` = the order's custom_bulk_produce_mode. Mutates `items` in place."""
+	Item Plan. `produce_mode` = the order's custom_bulk_produce_mode. `stock`: _stock_of, when the caller has it.
+	Mutates `items` in place."""
+	stock = stock or _stock_of({(i.get("item_code"), wh) for i in items})
 	prod_map, oo_map = _production_by_item(so_name)
 	inc_map = _incoming_docs_by_item(so_name)
 	done_map = _transferred_out(so_name)
@@ -554,12 +576,11 @@ def _enrich_bulk_items(so_name, items, produce_mode, wh, check_bom):
 		it["produced"] = min(req, flt(prod_map.get(it.get("item_code"), 0)))
 		it["transferred"] = flt(done_map.get(it.get("item_code"), 0))
 		it["on_order"] = flt(oo_map.get(it.get("item_code"), 0))
-		it["available"] = _free_stock(it.get("item_code"), wh)
+		it["available"], other_wh_count = stock.get((it.get("item_code"), wh), (0.0, 0))
 		it["transferable"] = max(0.0, min(it["available"], max(0.0, it["produced"] - it["transferred"])))
 		it["warehouse"] = wh
 		it["incoming_docs"] = inc_map.get(it.get("item_code"), [])
-		it["other_wh_count"] = frappe.db.count("Bin", {"item_code": it.get("item_code"), "actual_qty": [">", 0],
-		                                               "warehouse": ["!=", wh]})
+		it["other_wh_count"] = other_wh_count
 		it["is_bom_item"] = bool(it.get("bom_no"))
 		it["rm_short_names"] = []
 		# Full = required − produced − on order; Only Shortfall = (required − stock) − on order.
@@ -675,13 +696,19 @@ def get_bulk_orders(days=120, search=None, scope="open", include_closed=0, **kwa
 		LIMIT 200
 	""", vals, as_dict=1)
 	can_appr = 1 if user_can_approve() else 0
-	rows = []
+	rows, items_of = [], {o.name: [] for o in orders}
+	for i in frappe.get_all("Sales Order Item", filters={"parent": ["in", list(items_of) or [""]]},
+	                        fields=["parent", "item_code", "item_name", "qty", "delivered_qty", "bom_no", "uom", "stock_uom"],
+	                        order_by="parent, idx"):
+		items_of[i.pop("parent")].append(i)
+	# the stock of every item, and the raw material of every BOM, in one go for all the orders
+	stock = _stock_of({(i.item_code, o.set_warehouse or BULK_WAREHOUSE) for o in orders for i in items_of[o.name]})
+	from erp_dacsinc_custom.order_flow_api import _pools_for_pending_boms
+	frappe.local._of_rm_pools = _pools_for_pending_boms(list(items_of)) if orders else None
 	for o in orders:
-		items = frappe.get_all("Sales Order Item", filters={"parent": o.name},
-		                       fields=["item_code", "item_name", "qty", "delivered_qty", "bom_no", "uom", "stock_uom"],
-		                       order_by="idx")
+		items = items_of[o.name]
 		wh = o.set_warehouse or BULK_WAREHOUSE
-		_enrich_bulk_items(o.name, items, o.get("custom_bulk_produce_mode"), wh, check_bom_raw_materials_in_stock)
+		_enrich_bulk_items(o.name, items, o.get("custom_bulk_produce_mode"), wh, check_bom_raw_materials_in_stock, stock)
 		ordered = sum(flt(i.qty) for i in items)
 		received = sum(flt(i.get("produced")) for i in items)
 		on_order = sum(flt(i.get("on_order")) for i in items)
@@ -711,6 +738,7 @@ def get_bulk_orders(days=120, search=None, scope="open", include_closed=0, **kwa
 		o["stage_key"] = key
 		o["is_closed"] = 1 if o.status in ("Closed", "Completed") else 0
 		rows.append(o)
+	frappe.local._of_rm_pools = None
 	in_scope = [o for o in rows if not (scope == "open" and o.is_closed)]
 	return {"rows": rows, "total": len(in_scope),
 	        "open_count": sum(1 for o in rows if not o.is_closed),
