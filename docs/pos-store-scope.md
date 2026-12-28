@@ -269,10 +269,10 @@ permission query conditions (`item_query` / `has_item_permission`).
       available for POS logins"), and so are stock valuation / accounting checks (COGS
       By Item Group, Stock and Account Value Comparison, …).
   - **POS Profile column:** for a POS Store Manager, the POS Profile filter is set to
-    their store and other stores' rows are removed. POS Register shows only their store;
-    POS Admin sees all stores. But POS Register is built on POS Invoice, which store
-    managers hold only for their own records (O on the access sheet), and Frappe refuses
-    to run a report on own-record rights, so today only POS Admin can run it.
+    their store and other stores' rows are removed.
+  - **POS Register:** for a POS Store Manager its query reads only their stores
+    (`register_filters`), with every Group by; subtotals are theirs too. With several
+    stores it shows all of them, or the one chosen. POS Admin sees all stores.
   - Reports without Item / Warehouse columns are untouched; non-POS users never.
   - Checked as JP Nagar's store manager: Stock Balance, Stock Ledger, Stock Projected
     Qty, Stock Ageing, Warehouse-wise Item Balance Age and Value and Item Shortage

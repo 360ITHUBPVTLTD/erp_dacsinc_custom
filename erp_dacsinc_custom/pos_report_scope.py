@@ -7,7 +7,8 @@ exported, or as a prepared report in the background — is cut after it is built
 
 - a row whose Item column (a Link to Item) holds an item outside the user's brands goes;
 - a row whose POS Profile column holds another store goes (POS Store Manager; the POS
-  Profile filter is set to their store first — e.g. POS Register);
+  Profile filter is set to their store first);
+- the POS Register reads only their stores' sales (register_filters), so every Group by and its subtotals are theirs;
 - a row whose Warehouse column (a Link to Warehouse) holds a warehouse outside their
   stores goes (POS Store Manager: their stores' warehouses; POS Admin: every store's
   warehouse plus the supply warehouse, Admin Settings › POS Stock Requests);
@@ -35,8 +36,9 @@ from erp_dacsinc_custom import pos_item_view, pos_scope
 # Reports a POS login may run at all (pos_scope.is_pos_staff): stock and selling reports
 # (cut to their brands / stores below) and the POS Register — never finance, GST, HR,
 # projects, manufacturing or CRM reports, nor stock valuation / accounting checks.
+POS_REGISTER = "POS Register"
 POS_REPORT_MODULES = ("Stock", "Selling")
-POS_REPORTS_ALLOWED = ("POS Register", "Stock Balance Summary", "Store Cash Book")
+POS_REPORTS_ALLOWED = (POS_REGISTER, "Stock Balance Summary", "Store Cash Book")
 POS_REPORTS_BLOCKED = ("COGS By Item Group", "Stock and Account Value Comparison", "Incorrect Stock Value Report",
 					   "Incorrect Serial No Valuation", "Stock Ledger Variance", "Incorrect Balance Qty After Transaction")
 
@@ -65,6 +67,9 @@ def install(*args, **kwargs):
 		check_pos_report(report, user or frappe.session.user)
 		run = lambda f: original(report, filters=f, user=user, custom_columns=custom_columns,
 								 is_tree=is_tree, parent_field=parent_field)
+		if report.name == POS_REGISTER:
+			res = scope_result(run(register_filters(filters, user or frappe.session.user)), user or frappe.session.user)
+			return pos_item_view.drop_cost_columns(res, user or frappe.session.user)
 		scoped = filters
 		try:
 			scoped = scope_filters(filters, user or frappe.session.user)
@@ -90,6 +95,7 @@ def install(*args, **kwargs):
 				raise
 		return pos_item_view.drop_cost_columns(res, user or frappe.session.user)
 
+	_limit_register_query()
 	generate_report_result._dacs_scoped = True
 	qr.generate_report_result = generate_report_result
 	try:
@@ -97,6 +103,35 @@ def install(*args, **kwargs):
 		pr.generate_report_result = generate_report_result
 	except ImportError:
 		pass
+
+
+def _limit_register_query():
+	"""ERPNext's POS Register takes one POS Profile, and refuses it together with Group by POS Profile (its default).
+	Its query gets the stores as a condition of its own instead."""
+	from erpnext.accounts.report.pos_register import pos_register
+
+	original = pos_register.get_conditions
+	if getattr(original, "_dacs_scoped", False):
+		return
+
+	def get_conditions(filters):
+		return original(filters) + (" AND p.pos_profile IN %(only_stores)s" if filters.get("only_stores") else "")
+
+	get_conditions._dacs_scoped = True
+	pos_register.get_conditions = get_conditions
+
+
+def register_filters(filters, user):
+	"""POS Register for a POS Store Manager: the store they chose when it is theirs, else all their stores."""
+	if isinstance(filters, str):
+		filters = frappe.parse_json(filters or "{}")
+	filters = frappe._dict(filters or {})
+	filters.pop("only_stores", None)
+	stores = _store_profiles(user)
+	if stores is not None:
+		chosen = filters.pop("pos_profile", None)
+		filters["only_stores"] = (chosen,) if chosen in stores else tuple(sorted(stores)) or ("",)
+	return filters
 
 
 def _store_profiles(user):
@@ -133,7 +168,7 @@ def scope_filters(filters, user):
 		filters = frappe.parse_json(filters or "{}")
 	filters = frappe._dict(filters or {})
 	if stores and filters.get("pos_profile") not in stores:
-		filters["pos_profile"] = sorted(stores)[0]  # e.g. POS Register: their store
+		filters["pos_profile"] = sorted(stores)[0]
 	if not warehouses:
 		return filters
 	chosen = filters.get("warehouse")
