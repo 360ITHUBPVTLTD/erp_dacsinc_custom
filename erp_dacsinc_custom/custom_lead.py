@@ -7941,6 +7941,7 @@ def convert_lead_to_business_contact(lead_name):
         bc.status = "Open"
         bc.lead_id = None          
 
+    bc.flags.from_lead = True   # its mobile number is tidied, never refused (business_contacts.py)
     bc.insert(ignore_permissions=True)
 
     # ----------------------------------------------------
