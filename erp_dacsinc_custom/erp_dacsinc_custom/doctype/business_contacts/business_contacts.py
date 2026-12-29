@@ -1,11 +1,36 @@
 # Copyright (c) 2026, Pankaj and contributors
 # For license information, please see license.txt
 
+import re
+
 import frappe
+from frappe import _
 from frappe.model.document import Document
+
+NO_MOBILE = "0000000000"   # when the number is not known: the field is mandatory
 
 
 class BusinessContacts(Document):
+	def validate(self):
+		self.check_mobile_number()
+
+	def check_mobile_number(self):
+		"""Mobile No holds one number, digits only. The field stays Data: an Int can't hold 10 digits and drops a zero in
+		front. An older record is checked only when its number is changed."""
+		if not self.is_new() and not self.has_value_changed("mobile_number"):
+			return
+		typed = (self.mobile_number or "").strip()
+		if not typed:
+			return   # mandatory: Frappe's own message
+		digits = re.sub(r"[\s+().-]", "", typed)
+		if self.flags.from_lead:   # Lead → Business Contact: an unclear number of the Lead must not stop it
+			self.mobile_number = re.sub(r"[^0-9]", "", typed) or NO_MOBILE
+			return
+		if not re.fullmatch(r"[0-9]{10,15}", digits):
+			frappe.throw(_("Mobile No {0} is not a phone number. Enter one number, 10 to 15 digits, without letters. A second number goes to Alternative Mobile No, an email to Email ID. If the number is not known, enter {1}.").format(
+				frappe.bold(frappe.utils.escape_html(typed)), frappe.bold(NO_MOBILE)), title=_("Check the Mobile No"))
+		self.mobile_number = digits
+
 	def before_save(self):
 		if not self.is_new():
 			old_status = frappe.db.get_value("Business Contacts", self.name, "status")

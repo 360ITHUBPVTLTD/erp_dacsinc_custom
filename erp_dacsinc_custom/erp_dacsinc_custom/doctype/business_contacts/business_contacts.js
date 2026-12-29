@@ -1,4 +1,15 @@
 frappe.ui.form.on("Business Contacts", {
+    // Mobile No takes digits only; the full check is on the server (business_contacts.py)
+    onload_post_render(frm) {
+        const field = frm.get_field("mobile_number");
+        if (field && field.$input) {
+            field.$input.attr({ inputmode: "numeric", placeholder: __("Numbers only. Not known: 0000000000") });
+            field.$input.off("input.digits").on("input.digits", function () {
+                const clean = this.value.replace(/[^0-9+\s().-]/g, "");
+                if (clean !== this.value) this.value = clean;
+            });
+        }
+    },
     refresh(frm) {
 
         if (!frm.location_data) {
