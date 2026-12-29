@@ -52,6 +52,8 @@ app_include_js = [
     "/assets/erp_dacsinc_custom/js/print_prompt.js?v=1.0.6",
     # All · Normal · Returns on the SI / DN / PI / PR lists (called by their *_list.js)
     "/assets/erp_dacsinc_custom/js/return_list_toggle.js?v=1.0.1",
+    # SI / PI / PO / DN / PR open in Report view with their main columns (default_report_view.js)
+    "/assets/erp_dacsinc_custom/js/default_report_view.js?v=1.0.0",
     # outstanding balance on the Customer / Supplier lists (called by their *_list.js)
     "/assets/erp_dacsinc_custom/js/party_balance_list.js?v=1.0.5",
     # one "Search everything" box on the Customer / Supplier lists (called by their *_list.js)
@@ -162,6 +164,7 @@ doctype_list_js = {
 	"Delivery Note": "public/js/delivery_note_list.js",
 	"Purchase Invoice": "public/js/purchase_invoice_list.js",
 	"Purchase Receipt": "public/js/purchase_receipt_list.js",
+	"Purchase Order": "public/js/purchase_order_list.js",
 	# outstanding balance on each row (public/js/party_balance_list.js)
 	"Supplier": "public/js/supplier_list.js",
 	# Receive / Pay and the Journal Entry prompt, as on Order Flow › Finance › New
