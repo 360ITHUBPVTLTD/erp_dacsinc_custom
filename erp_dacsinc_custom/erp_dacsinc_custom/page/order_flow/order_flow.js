@@ -7358,6 +7358,8 @@ class OrderFlow {
                     });
                 }
 
+                wf_check_billing_gst(so, values).then((go_on) => {
+                if (!go_on) return enable_buttons();
                 frappe.call({
                     method: 'erp_dacsinc_custom.order_flow_api.save_and_approve_sales_order',
                     args: {
@@ -7374,6 +7376,7 @@ class OrderFlow {
                     dialog.hide();
                     frappe.show_alert({ message: __('Customer details updated and Sales Order approved'), color: 'green' });
                     this.refresh(true);
+                });
                 });
             },
             secondary_action_label: __('Skip & Approve'),

@@ -660,6 +660,19 @@ approval of one order uses the one-step Final Approve dialog instead (above).
 
 Backed by `verify_customer_details(sales_order)` in `order_flow_api.py`.
 
+**GST number and billing address.** An order takes its GSTIN and GST Category from the billing address, not from the customer.
+All three windows ask `check_billing_gst` first (`wf_check_billing_gst` in `workflow.js`, before anything is saved) when the
+customer has a GSTIN and the address does not give one (`_billing_gst_check`):
+
+| Billing address | What happens |
+|---|---|
+| none, order's Place of Supply in the GSTIN's state | the order takes GSTIN and category from the customer; an alert reminds of the address |
+| none, another state | stopped: the address must be chosen (it decides CGST + SGST or IGST) |
+| this customer's own, same state, no GSTIN | the customer's GSTIN is put in the address (with a comment on it), and the order takes it |
+| another state's or shared, no GSTIN | asks; Yes approves the order as Unregistered |
+
+Approving with a comment (Skip & Approve) does not check this.
+
 - Under the notice, both copies show "**Rate vs last bill:** … **Compare rates**" (`dacs_rate_compare`, filled
   after the dialog opens; nothing for a user who may not see the customer rates — Merchandiser Users and the
   Operations Manager only when picked in Admin Settings › Sales Order › Customer Rates — Allowed Roles). docs/item-rate-history.md › "In the Sales Order approval dialogs".

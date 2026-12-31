@@ -247,6 +247,8 @@ class WorkflowOverride extends frappe.ui.form.States {
                                                      });
                                                  }
 
+                                                 wf_check_billing_gst(me.frm.doc.name, values).then((go_on) => {
+                                                 if (!go_on) return enable_buttons();
                                                  frappe.call({
                                                      method: 'erp_dacsinc_custom.order_flow_api.save_and_approve_sales_order',
                                                      args: {
@@ -263,6 +265,7 @@ class WorkflowOverride extends frappe.ui.form.States {
                                                      dialog.hide();
                                                      frappe.show_alert({message: __('Customer details updated and Sales Order approved'), color: 'green'});
                                                      me.frm.reload_doc();
+                                                 });
                                                  });
                                              },
                                              secondary_action_label: __('Skip & Approve'),
@@ -497,6 +500,31 @@ window.dacs_rate_compare = function ($wrap, so) {
     return rh.order_compare($wrap, so);
 };
 
+// Before an approval window saves: the order takes its GST number from the billing address. When the customer has one and
+// the address doesn't, the approval fills it in from the customer; only where it can't (another state) this stops or asks
+// (order_flow_api._billing_gst_check). Resolves true to go on, false to stay in the window.
+window.wf_check_billing_gst = function (sales_order, values) {
+    if (!(values.gstin || '').trim()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+        frappe.call({
+            method: 'erp_dacsinc_custom.order_flow_api.check_billing_gst',
+            args: { sales_order, gstin: values.gstin, billing_address: values.billing_address || null },
+            error: () => resolve(false)
+        }).then((r) => {
+            const found = (r && r.message) || {};
+            if (found.level === 'block') {
+                frappe.msgprint({ title: __('Billing Address needed'), message: found.message, indicator: 'orange' });
+                resolve(false);
+            } else if (found.level === 'ask') {
+                frappe.confirm(found.message, () => resolve(true), () => resolve(false));
+            } else {
+                if (found.message) frappe.show_alert({ message: found.message, indicator: 'orange' }, 12);
+                resolve(true);
+            }
+        });
+    });
+};
+
 // The Verify Customer Details fields (GSTIN, GST / Tax Category, addresses, contact, skip comment), shared by the
 // Sales Order form's customer dialog and the one-step Final Approve dialog (dacs_final_approve_dialog).
 // get_dialog() returns the dialog they end up in (their onchange handlers need it).
@@ -673,7 +701,7 @@ window.dacs_final_approve_dialog = function (so, opts) {
                     : `<span class="indicator-pill green">${__("Normal item")}</span>`}</td>
             </tr>`).join("");
         let dialog;
-        const go = (values, skip) => {
+        const go = (values, skip, gst_checked) => {
             if (!values.bom_checked) {
                 frappe.msgprint(__('Tick "I have checked which rows have a BOM…" first.'));
                 return;
@@ -684,6 +712,11 @@ window.dacs_final_approve_dialog = function (so, opts) {
                 return;
             }
             buttons(false);
+            if (!comment && !gst_checked) {
+                // before the prices are saved
+                wf_check_billing_gst(so, values).then((go_on) => go_on ? go(values, skip, true) : buttons(true));
+                return;
+            }
             const prices = changed();
             let prices_saved = false;
             const save_prices = prices.length
