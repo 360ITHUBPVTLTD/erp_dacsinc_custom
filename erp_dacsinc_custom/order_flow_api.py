@@ -6299,10 +6299,49 @@ def _drop_stale_contact_links(cont):
         cont.links.remove(d)
 
 
+def _billing_gst_check(so, gstin, billing_address=None):
+    """An order takes its GST Category and GSTIN from the billing address, not from the customer. When the customer has a
+    GSTIN and the address does not give one: {"level", "message"}, else None.
+    - use_customer: no address, same state → the order takes them from the customer
+    - fill_address: the address (of this customer only) has no GSTIN, same state → put the customer's in it
+    - ask:          another state's or a shared address without GSTIN → only the user can say; the order stays Unregistered
+    - block:        no address and another state → CGST + SGST or IGST can't be known"""
+    gstin = (gstin or "").strip()
+    if not gstin or (so.gst_category or "Unregistered") != "Unregistered" and not billing_address:
+        return None
+    number = frappe.bold(frappe.utils.escape_html(gstin))
+    address = billing_address or so.customer_address
+    if not address:
+        if (so.place_of_supply or "")[:2] == gstin[:2]:
+            return {"level": "use_customer", "message": _("This order has no Billing Address. The GST number {0} is taken from the customer. Please add the address before making the invoice.").format(number)}
+        return {"level": "block", "message": _("Please choose the Billing Address. The customer's GST number {0} is of another state than the order's Place of Supply ({1}), so the address decides between CGST + SGST and IGST.").format(
+            number, frappe.utils.escape_html(so.place_of_supply or "-"))}
+
+    a = frappe.db.get_value("Address", address, ["gstin", "gst_category", "gst_state_number"], as_dict=True) or frappe._dict()
+    if a.gstin or a.gst_category == "Overseas":
+        return None
+    link = frappe.utils.get_link_to_form("Address", address)
+    parties = set(frappe.get_all("Dynamic Link", filters={"parenttype": "Address", "parent": address,
+        "link_doctype": ["in", ["Customer", "Supplier", "Company"]]}, fields=["link_doctype", "link_name"], as_list=True))
+    if a.gst_state_number == gstin[:2] and parties == {("Customer", so.customer)}:
+        return {"level": "fill_address", "message": _("The billing address {0} had no GST number. The customer's GST number {1} is put in it.").format(link, number)}
+    return {"level": "ask", "message": _("The billing address {0} has no GST number, and the customer's {1} can't be put in it: the address is in another state or belongs to others too. The order will be Unregistered, and its invoice will not carry a GST number. Approve it like this?").format(link, number)}
+
+
+@frappe.whitelist()
+def check_billing_gst(sales_order, gstin=None, billing_address=None):
+    """The approval windows ask this before they save anything (workflow.js › wf_check_billing_gst)."""
+    _guard()
+    return _billing_gst_check(frappe.get_doc("Sales Order", sales_order), gstin, billing_address) or {}
+
+
 @frappe.whitelist()
 def save_and_approve_sales_order(sales_order, gstin=None, gst_category=None, tax_category=None, billing_address=None, shipping_address=None, contact_data=None, skip_delivery_note=None):
     _guard()
     so = frappe.get_doc("Sales Order", sales_order)
+    gst = _billing_gst_check(so, gstin, billing_address) or {}
+    if gst.get("level") == "block":
+        frappe.throw(gst["message"], title=_("Billing Address needed"))
     customer_name = so.customer
 
     customer = frappe.get_doc("Customer", customer_name)
@@ -6375,6 +6414,14 @@ def save_and_approve_sales_order(sales_order, gstin=None, gst_category=None, tax
         so.contact_person = cont_name
     if gstin is not None:
         so.billing_address_gstin = gstin
+    if gst.get("level") == "use_customer":
+        so.gst_category = customer.gst_category
+    elif gst.get("level") == "fill_address":
+        # the order then takes both from the address, as always
+        address = frappe.get_doc("Address", billing_address or so.customer_address)
+        address.gstin, address.gst_category = customer.gstin, customer.gst_category
+        address.save(ignore_permissions=True)
+        address.add_comment("Comment", _("GST number {0} added from the customer while approving {1}.").format(customer.gstin, so.name))
     if skip_delivery_note is not None:
         so.skip_delivery_note = int(skip_delivery_note)
     so.save(ignore_permissions=True)
