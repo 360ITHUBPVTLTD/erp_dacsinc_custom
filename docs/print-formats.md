@@ -14,7 +14,7 @@ the desk.
 | **Payment Receipt DAC** | Payment Entry (default print format, `custom/payment_entry.json`) | Receipt Voucher / Payment Voucher / Contra Voucher ; notes "Part of Bulk Payment …" |
 | **Bulk Payment Receipt** | Bulk Payment (default) | one Receipt / Payment Voucher for the whole amount: parties, invoices, set-off, Payment Entry per party — see `docs/bulk-payment.md` |
 | **Sales Order Print Format 3** | Sales Order (default; form button with "DAC Letter Header") | Format 4's layout for an order; heading "No · Date · Delivery Date"; amount in words printed once as "Rupees … Only" (Frappe's "INR … only." wording stripped) |
-| **Purchase Order Print Format** | Purchase Order (default; Print PO on a submitted PO, on a saved draft of a normal PO, and in Order Flow; no letter head) | its own company header (bordered box) + Format 4's layout |
+| **Purchase Order Print Format** | Purchase Order (default; Print PO on a submitted PO and in Order Flow; no letter head) | its own company header (bordered box) + Format 4's layout. The document's Letter Head is hidden in its CSS, so the standard Print menu doesn't print two headers |
 | **Subcontracting Order Print Format 3** | Subcontracting Order (Print SCO / Order Flow, no letter head) | Goods Issue Note: issue and receivable tables |
 | **Proforma Invoice Quotation** | Quotation (default) | proforma invoice — the same body as the Quotation PDF (`templates/print/quotation_body.html`), titled PROFORMA INVOICE, no GSTIN line |
 | **Delivery Note Version 3** / **Delivery Note Without Amount Version 3** | Delivery Note › Custom Print › With / Without Amount (`public/js/delivery_note.js`, document's letter head) | Format 4's layout, with / without rates and totals |
@@ -52,19 +52,20 @@ letter head and heading (with the copy chip) in `<div id="header-html">`. In a P
 (`frappe/utils/pdf.py › prepare_header_footer`) — so all four pages read "ORIGINAL". The master
 renames that block to `class="dacs-copy-head"` so each copy keeps its own header in the page body.
 
-## Print only once submitted (SO / SI / DN / PO / PI / PR / PE)
+## Print only once submitted (Admin Settings › Printing)
 
-These seven transaction doctypes print **only once submitted** (`docstatus === 1`), never as a draft.
-The custom **Print …** buttons on each form are gated to submitted at their source — `sales_order.js`,
-`sales_invoice.js`, `delivery_note.js`, `payment_entry.js`, and `purchase_invoice.js`; on a Purchase
-Order the submitted block already carries Print PO / Print SCO and the old draft-only *Print PO* block
-was removed; Purchase Receipt has no custom print button. Frappe's **standard** Print icon + "Print"
-menu item are shown only when submitted by `public/js/print_submitted_only.js` (wired in
-`app_include_js`) — it **toggles** them (inline display, not Frappe's "hide" class, which `toolbar.refresh()`
-would un-hide on any saved doc), so submitting a draft *in place* brings the button straight back without
-a reload. Deliberately **scoped to these seven**: the global *Allow Print for Draft* Print Setting is
-left ON, so Quotation and every other submittable doctype keep their draft printing. (The button is
-hidden, not the Ctrl+P shortcut.)
+A draft of the forms in **Admin Settings › Printing › Forms** (table `draft_print_block`, child doctype *Draft Print Block*:
+Form + Block Draft Print) can't be printed by anyone. It starts with SO, SI, DN, PO, PI, PR and PE; the patch
+`set_draft_print_block` adds them once, and rows changed later are never put back.
+
+- **Server:** `draft_print.guard`, hooked on `before_print` of every doctype, so it covers the Print page, a PDF link, several
+  documents at once and an email's PDF. Message: "… is a draft. Please submit it before printing."
+  Printing several from a list leaves the drafts out.
+- **Buttons:** `public/js/print_submitted_only.js` hides Frappe's Print icon and menu item on those drafts and shows them
+  again when the document is submitted. The app's own Print buttons are for submitted documents only; Order Flow hides
+  Print on a draft PO.
+- Only forms with Submit can be added, each once. The new list reaches a browser when it is refreshed; the server uses it at once.
+- Frappe's own *Allow Print for Draft* stays ON: it is for all forms, and draft Quotations are printed.
 
 ## Uniform layout (all the formats above)
 

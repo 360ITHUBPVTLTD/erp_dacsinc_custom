@@ -6,7 +6,10 @@ from frappe.model.document import Document
 
 
 class AdminSettings(Document):
-	pass
+	def validate(self):
+		from erp_dacsinc_custom.draft_print import validate_settings
+
+		validate_settings(self)
 
 
 # Opening the form on the desk (frappe.desk.form.load.getdoc) shows every recipient, user
