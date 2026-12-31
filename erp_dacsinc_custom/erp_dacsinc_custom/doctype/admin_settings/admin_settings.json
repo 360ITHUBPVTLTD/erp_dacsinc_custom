@@ -173,7 +173,11 @@
   "stock_hold_override_users",
   "customer_tab",
   "customer_protected_section",
-  "customer_protected_field_roles"
+  "customer_protected_field_roles",
+  "si_return_approval",
+  "printing_tab",
+  "draft_print_section",
+  "draft_print_block"
  ],
  "fields": [
   {
@@ -1224,13 +1228,30 @@
    "fieldtype": "Table MultiSelect",
    "label": "Roles that may change them",
    "options": "Order Flow Tab Role"
+  },
+  {
+   "fieldname": "printing_tab",
+   "fieldtype": "Tab Break",
+   "label": "Printing"
+  },
+  {
+   "description": "A draft of these forms can't be printed by anyone: not from the Print button, a PDF link or an email. Submit it first. Untick a form, or delete its row, to allow draft printing again. Forms not in the list print as before.",
+   "fieldname": "draft_print_section",
+   "fieldtype": "Section Break",
+   "label": "No Printing While in Draft"
+  },
+  {
+   "fieldname": "draft_print_block",
+   "fieldtype": "Table",
+   "label": "Forms",
+   "options": "Draft Print Block"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-25 18:00:00.000000",
+ "modified": "2026-12-31 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Erp Dacsinc Custom",
  "name": "Admin Settings",

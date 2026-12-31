@@ -35,6 +35,8 @@ extend_bootinfo = [
     "erp_dacsinc_custom.export_letter_head.extend_bootinfo",
     # store logins: the limited Item form (pos_item_view.py)
     "erp_dacsinc_custom.pos_item_view.extend_bootinfo",
+    # forms whose drafts can't be printed (draft_print.py)
+    "erp_dacsinc_custom.draft_print.extend_bootinfo",
 ]
 
 app_include_js = [
@@ -76,9 +78,9 @@ app_include_js = [
     "/assets/erp_dacsinc_custom/js/live_total.js?v=1.0.0",
     # GSTR-1 → "B2CS Invoice Excel" + "B2CS Detail Report" buttons on the GSTR-1 report (gstr1_b2cs.py + gstr1_b2cs_export.js)
     "/assets/erp_dacsinc_custom/js/gstr1_b2cs_export.js?v=1.0.5",
-    # SO / SI / DN / PO / PI / PR / PE: remove the standard Print icon + menu item until the doc is
+    # forms in Admin Settings › Printing: remove the standard Print icon + menu item until the doc is
     # submitted (custom Print buttons are gated at source) — print_submitted_only.js
-    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.0.0",
+    "/assets/erp_dacsinc_custom/js/print_submitted_only.js?v=1.1.0",
     # report / list Print and PDF: "With Letter head" ticked with the export letter head (export_letter_head.py)
     "/assets/erp_dacsinc_custom/js/export_letter_head.js?v=1.0.0",
 ]
@@ -367,7 +369,11 @@ persistent_cache_keys = ["_user_settings"]
 
 doc_events = {
     # the series of a new sales / purchase / stock / payment document, never picked by hand (naming.py)
-    "*": {"before_insert": "erp_dacsinc_custom.naming.set_series"},
+    "*": {
+        "before_insert": "erp_dacsinc_custom.naming.set_series",
+        # drafts of the forms in Admin Settings › Printing are not printed (draft_print.py)
+        "before_print": "erp_dacsinc_custom.draft_print.guard",
+    },
     "Unreconcile Payment": {
         # not on a Bulk Payment's Payment Entry (bulk_payment.py)
         "before_submit": "erp_dacsinc_custom.erp_dacsinc_custom.doctype.bulk_payment.bulk_payment.unreconcile_before_submit",

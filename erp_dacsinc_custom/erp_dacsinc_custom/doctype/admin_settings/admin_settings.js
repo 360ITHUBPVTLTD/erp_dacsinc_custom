@@ -11,6 +11,8 @@ frappe.ui.form.on("Admin Settings", {
 		frm.set_query("pos_request_approver_roles", () => ({
 			query: "erp_dacsinc_custom.erp_dacsinc_custom.doctype.admin_settings.admin_settings.access_role_query",
 		}));
+		// Printing › forms that can be a draft
+		frm.set_query("document_type", "draft_print_block", () => ({ filters: { is_submittable: 1, istable: 0 } }));
 	},
 	// Daily Embroidery Pending Email › Send Now (docs/embroidery-pending-report.md)
 	ewo_report_send_now(frm) {

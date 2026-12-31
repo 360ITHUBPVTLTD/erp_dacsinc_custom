@@ -5182,7 +5182,7 @@ class OrderFlow {
                         <a class="of-btn" href="/app/purchase-order/${encodeURIComponent(p.name)}" target="_blank">
                             <i class="fa fa-external-link"></i> Open PO
                         </a>
-                        <button class="of-btn of-po-print-btn" data-name="${of_esc(p.name)}" title="${__('Print Purchase Order')}">
+                        <button class="of-btn of-po-print-btn" ${!cint(p.docstatus) && (frappe.boot.dacs_no_draft_print || []).includes('Purchase Order') ? 'style="display:none"' : ''} data-name="${of_esc(p.name)}" title="${__('Print Purchase Order')}">
                             <i class="fa fa-print"></i>
                         </button>
                     </div>
