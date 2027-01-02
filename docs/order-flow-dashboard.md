@@ -536,6 +536,26 @@ has records); step 2 lists exactly those records, ticked, qty editable up to
 what is short, and creates one draft Material Request (RM rows carry
 purpose Raw Material). Nothing to request → a plain "Nothing to request".
 
+### Search in item lists (`public/js/item_search.js`)
+
+Every window that lists items (an Item / Raw Material / Finished Good column, from 2 lines) gets a "Search item code or
+name" box above the list. It is loaded on every page and finds the tables itself: a new window needs nothing. From 6 lines the same box is
+on the item lists of a page (`AREAS`): the items of an opened PO / MR / Receipt / Invoice / Embroidery row, a BOM item's raw
+materials (here and on the Sales Order form), and the opened rows of the Embroidery and Jobber Trackers.
+
+- It only hides lines on the screen. Ticks, quantities and what is created stay as they are; "Showing 3 of 40. Hidden items
+  stay as they are." says so. While searching, the tick box in the table head ticks only the lines on the screen.
+- A window with its own search box is left alone. Rows joined by a merged cell count as one line.
+- Frappe's editable table in a window (Make / Break Kit, Create Embroidery Transfer, Receive from Embroidery, POS request
+  Review / Send to store): the box from 2 to 19 lines; from 20 Frappe shows its own search row. A line without an item yet is
+  not hidden.
+- **Items table of a form** (Sales Order, Material Request, Purchase Order, Delivery Note, Sales Invoice; `form_search`): the
+  same box from 6 lines. The table is given the matching lines only, across its pages; the document keeps every line and is not
+  marked unsaved. Adding a line ends the search; while searching, lines can't be dragged and Delete All is hidden.
+- **Search box of a tab:** Sales Tracker, Pending DN / SI, Finance (sales and purchase invoices) and Logistics also find a
+  document by its items (`_search_or_item`): every word on the document's own fields, or every word on one item line.
+- Lists that are not a table: give the `<ul>` the class `dacs-item-list`.
+
 `stage_key` values are used for filtering (stage tiles, `stage_filter`) and
 must stay stable; `stage_label` is free text rendered as-is and safe to
 reword without touching any client-side logic.

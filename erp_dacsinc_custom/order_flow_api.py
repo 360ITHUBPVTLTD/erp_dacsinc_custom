@@ -1096,13 +1096,9 @@ def _get_tracker_rows(days=120, search=None, scope="open", merchandiser=None, ap
         conditions.append("so.owner = %(me)s")
         params["me"] = frappe.session.user
 
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            conditions.append(
-                f"(so.name LIKE %({param_key})s OR so.customer_name LIKE %({param_key})s "
-                f"OR so.customer LIKE %({param_key})s OR so.po_no LIKE %({param_key})s)")
-            params[param_key] = f"%{word}%"
+    _search_or_item(conditions, params, search,
+                    "so.name LIKE {k} OR so.customer_name LIKE {k} OR so.customer LIKE {k} OR so.po_no LIKE {k}",
+                    "Sales Order", "so", "customer")
 
     # An explicit "view as this merchandiser" pick from the tracker's own
     # filter dropdown — distinct from is_scoped_to_own_customers below, which
@@ -3502,6 +3498,23 @@ def get_activity(days=21, limit=80, merchandiser=None, scope="open", search=None
 _SUPPLIER_BILL_MATCH = ("IFNULL({a}.custom_supplier_invoice_no, '') LIKE {k} "
                         "OR IFNULL(DATE_FORMAT({a}.custom_supplier_invoice_date, '%%d-%%m-%%Y'), '') LIKE {k}")
 
+def _search_or_item(conditions, params, search, word_match, doctype, alias, party):
+    """A tab's search box. word_match: what one typed word ({k}) is looked up in, every word must match. Or: every word
+    matches one item line of the document (item code / name), together with the document's own number and party. The
+    document is picked in a subquery, so its figures stay those of the whole document."""
+    words = cstr(search).split()
+    if not words:
+        return
+    keys = []
+    for idx, word in enumerate(words):
+        params[f"q_{idx}"] = f"%{word}%"
+        keys.append(f"%(q_{idx})s")
+    fields = " AND ".join(f"({word_match.format(k=k)})" for k in keys)
+    line = " AND ".join(f"(i.item_code LIKE {k} OR i.item_name LIKE {k} OR h.name LIKE {k} OR h.{party}_name LIKE {k})" for k in keys)
+    conditions.append(f"""(({fields}) OR {alias}.name IN (SELECT i.parent FROM `tab{doctype} Item` i
+        JOIN `tab{doctype}` h ON h.name = i.parent WHERE {line}))""")
+
+
 # Purchase Flow / Job Work search boxes: doctype -> what one item line (i), its document (h) and supplier (s) match on
 _PURCHASE_SEARCH = {
     # fg_item: a subcontract PO's own item is the stitching charge, the garment is its finished good
@@ -4295,13 +4308,9 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
     elif scope == "mine":
         si_conditions.append("si.owner = %(me)s")
         params["me"] = frappe.session.user
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            si_conditions.append(f"""(si.name LIKE %({param_key})s OR si.customer LIKE %({param_key})s
-                                     OR cust.customer_name LIKE %({param_key})s OR sii.sales_order LIKE %({param_key})s
-                                     OR si.po_no LIKE %({param_key})s)""")
-            params[param_key] = f"%{word}%"
+    _search_or_item(si_conditions, params, search,
+                    "si.name LIKE {k} OR si.customer LIKE {k} OR cust.customer_name LIKE {k} OR sii.sales_order LIKE {k}"
+                    " OR si.po_no LIKE {k}", "Sales Invoice", "si", "customer")
     # Same is_scoped_to_own_customers guard as every other tab (see
     # get_purchase_flow's comment for the full reasoning). A Sales Invoice
     # belongs to exactly one Customer (si.customer), so this is a clean,
@@ -4355,13 +4364,9 @@ def get_accounts_flow(days=120, search=None, scope="open", merchandiser=None,
     elif scope == "mine":
         pi_conditions.append("pi.owner = %(me)s")
         pi_params["me"] = frappe.session.user
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            pi_conditions.append(f"""(pi.name LIKE %({param_key})s OR pi.supplier LIKE %({param_key})s
-                                     OR sup.supplier_name LIKE %({param_key})s OR poi.sales_order LIKE %({param_key})s
-                                     OR pi.bill_no LIKE %({param_key})s)""")
-            pi_params[param_key] = f"%{word}%"
+    _search_or_item(pi_conditions, pi_params, search,
+                    "pi.name LIKE {k} OR pi.supplier LIKE {k} OR sup.supplier_name LIKE {k} OR poi.sales_order LIKE {k}"
+                    " OR pi.bill_no LIKE {k}", "Purchase Invoice", "pi", "supplier")
     # Same guard, applied transitively: a Purchase/Jobber Invoice is a
     # Supplier bill, not a Customer one, but a merchandiser scoped to their
     # own customers should only see the payables tied to fulfilling THEIR
@@ -4921,14 +4926,9 @@ def get_logistics_flow(days=None, search=None, scope="open", page=1, page_size=1
         conditions.append("si.owner = %(me)s")
         params["me"] = frappe.session.user
 
-    if search:
-        for idx, word in enumerate(search.strip().split()):
-            param_key = f"q_{idx}"
-            conditions.append(f"""(si.name LIKE %({param_key})s OR si.customer LIKE %({param_key})s
-                                  OR si.customer_name LIKE %({param_key})s
-                                  OR si.lr_no LIKE %({param_key})s OR si.transporter_name LIKE %({param_key})s
-                                  OR sii.sales_order LIKE %({param_key})s)""")
-            params[param_key] = f"%{word}%"
+    _search_or_item(conditions, params, search,
+                    "si.name LIKE {k} OR si.customer LIKE {k} OR si.customer_name LIKE {k} OR si.lr_no LIKE {k}"
+                    " OR si.transporter_name LIKE {k} OR sii.sales_order LIKE {k}", "Sales Invoice", "si", "customer")
 
     # Same merchandiser scoping as every other Sales-Invoice-bearing tab
     # (Finance) — a plain Merchandiser User sees only their own customers'

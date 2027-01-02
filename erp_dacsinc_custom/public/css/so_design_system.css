@@ -582,3 +582,9 @@
                even wider horizontal scroll on its table. */
             .so-chip { white-space: normal; font-size: 9px; }
         }
+
+/* the item whose button was clicked, in a window that lists the whole order (so_make_material_request) */
+.modal tr.so-clicked-row > td { background: var(--yellow-100, #fef3c7) !important; }
+.modal tr.so-clicked-row > td:first-child { box-shadow: inset 4px 0 0 var(--yellow-500, #d97706); }
+/* the sticky head stays above the tick boxes and qty boxes of the lines scrolling under it */
+.doc-preview-table thead th { z-index: 3; }

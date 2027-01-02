@@ -1268,16 +1268,20 @@ dialog ever renders:
   dropped) and applies it directly, only when exactly one mapped row
   matches `item_code` (a split across warehouses/rates is ERPNext's own
   call, not something to guess at).
-- `so_make_material_request(so_name)` maps the **whole** Sales Order (every
-  pending line, not just one item), so there's no single `qty` to pass in —
-  instead it re-derives each mapped row's own shortfall from
-  `get_cached_stock_row` (the same per-item stock payload the widget itself
-  renders from, via `cur_frm.custom_stock_data`) using the identical formula
-  `required − delivered − picked (submitted, undelivered) − picked (draft)`.
-- Both go through `so_open_mapped_doc`'s new `opts.after_map(doc)` hook,
-  run right after `frappe.model.sync` and before the preview table is built
-  — so the preview a user reviews (and the Form it opens into) is already
-  correct, not something they'd have to notice and manually fix.
+
+**Material Request now:** the row's button opens the "Finished Item MR — items bought, not made" window
+(`so_make_material_request` → `so_make_fg_material_request_all`), the same as the order's own button, and no longer uses the
+ERPNext mapper. A line with a BOM is not listed (its raw material is requested instead), nor a line with nothing left to
+request. Required By is the line's Delivery Date (the order's top Delivery Date goes to every line when it is changed, `sales_order.js` ›
+`delivery_date`; a line that needs its own date is changed after that). "Has a BOM" means the BOM on the Sales Order line, not the item's default BOM.
+The button is beside **Purchase Order** in every state where a bought line is still short: out of stock, Short (Reserved),
+Partial Stock and partly incoming (`so_mr_btn`). It is left out when a PO / MR already covers the rest (`so_fg_uncovered`).
+Both request windows (Finished Item MR, Raw Material MR) have a tick box on every line; an unticked line is not requested.
+From a row's Material Request the clicked item is first, highlighted and the only one ticked (`opts.pick` = the row's pair key);
+from the order's own buttons and Request RM all lines are ticked.
+A bulk / make-to-stock order keeps the mapped window (`so_make_bulk_material_request`): in Full mode it is produced whatever is
+in stock, so its qty is not the shortfall. Made items and lines at 0 are taken off there too,
+and the clicked line is highlighted and ticked the same way (`opts.focus_line`).
 
 ### A line can need billing AND shipping AND sourcing, all at once
 
