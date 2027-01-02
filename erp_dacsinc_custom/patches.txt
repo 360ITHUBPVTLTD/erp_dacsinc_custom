@@ -84,3 +84,4 @@ erp_dacsinc_custom.patches.set_store_to_ho_approvers #2026-12-23 Admin Settings 
 erp_dacsinc_custom.patches.set_limited_item_roles #2026-12-24 Admin Settings › POS › Limited Item View: POS Store Manager, POS User
 erp_dacsinc_custom.patches.set_online_approvers #2026-12-24 Admin Settings › POS: Online approvers start with Admin, Production Manager, Warehouse Incharge, POS Admin
 erp_dacsinc_custom.patches.set_draft_print_block #2026-12-31 Admin Settings › Printing: no draft printing for SO, SI, DN, PO, PI, PR, PE
+erp_dacsinc_custom.patches.employee_salary_fields #2027-01-02 Employee salary / bank fields: only HR Manager and Admin

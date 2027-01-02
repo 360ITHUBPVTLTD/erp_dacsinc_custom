@@ -85,6 +85,8 @@ previously-buggy edge cases — are documented in `docs/`:
   first, with jobber / SCO / PO / Sales Order, and what each jobber still has per Subcontracting Order.
 - `docs/user-list-access.md` — only Admin / HR Manager / System Manager see every user; others see their own
   record in the User list, can't open other users, and still pick any user in Link fields.
+- `docs/employee-salary-fields.md` — salary and bank fields of an Employee only for HR Manager and Admin: field level 1, and the
+  gaps of Frappe's field level closed for them.
 - `docs/kits.md` — Order Flow › Kits: Make Kit / Break Kit as one submitted Repack Stock Entry (parts by hand, free
   stock only), the Break Kit value split, Production Manager only (Admin Settings + access sheet row).
 - `docs/stock-hold.md` — stock held for Sales Orders (Pick Lists, jobber, earmarks)
