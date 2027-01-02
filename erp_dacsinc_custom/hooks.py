@@ -1078,6 +1078,8 @@ override_doctype_class = {
 }
 
 override_whitelisted_methods = {
+    # the salary only for those who may see it (employee_salary_fields.py)
+    "mobile_app_360ithub.custom_employee.get_base_salary": "erp_dacsinc_custom.employee_salary_fields.get_base_salary",
     # search by parts of words in every Link field: "mo ra" finds "Mohan Madhan Raj" (search_words.py)
     "frappe.desk.search.search_link": "erp_dacsinc_custom.search_words.search_link",
     "frappe.desk.search.search_widget": "erp_dacsinc_custom.search_words.search_widget",
@@ -1135,6 +1137,8 @@ before_request = [
     "erp_dacsinc_custom.pos_report_scope.install",
     # Store logins: cost can't be asked for, and every answer is cleaned of it (pos_item_view.py).
     "erp_dacsinc_custom.pos_item_view.before_request",
+    # Salary and bank details of an Employee: only HR Manager and Admin (employee_salary_fields.py).
+    "erp_dacsinc_custom.employee_salary_fields.install",
 ]
 after_request = ["erp_dacsinc_custom.pos_item_view.after_request"]
 # Prepared reports run in the background: the same report rule there.
