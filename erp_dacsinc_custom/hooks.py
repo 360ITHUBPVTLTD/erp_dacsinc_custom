@@ -55,7 +55,7 @@ app_include_js = [
     # All · Normal · Returns on the SI / DN / PI / PR lists (called by their *_list.js)
     "/assets/erp_dacsinc_custom/js/return_list_toggle.js?v=1.0.1",
     # SI / PI / PO / DN / PR open in Report view with their main columns (default_report_view.js)
-    "/assets/erp_dacsinc_custom/js/default_report_view.js?v=1.1.2",
+    "/assets/erp_dacsinc_custom/js/default_report_view.js?v=1.2.3",
     # outstanding balance on the Customer / Supplier lists (called by their *_list.js)
     "/assets/erp_dacsinc_custom/js/party_balance_list.js?v=1.0.5",
     # one "Search everything" box on the Customer / Supplier lists (called by their *_list.js)

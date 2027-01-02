@@ -15,17 +15,24 @@
 			"set_warehouse", "total_qty", "grand_total", "per_billed", "is_subcontracted", "is_return"],
 		"Item": ["item_name", "custom_barcode", "valuation_rate", "custom_tax_rate", "item_group", "custom_product_category", "brand", "disabled"],
 	};
-	const VERSION = 1;   // raise it when COLUMNS changes: every user gets the new columns once
+	// raise it when COLUMNS changes: every user of that form gets the new columns once
+	const version = (doctype) => doctype === "Item" ? 2 : 1;
 
 	const WIDTHS = { name: 165, status: 140, customer_name: 230, supplier_name: 230, posting_date: 105, transaction_date: 105, due_date: 105 };
-	// the full name with its size needs the room; together they fit the page, Status is seen without scrolling
-	const ITEM_WIDTHS = { item_name: 410, custom_barcode: 98, valuation_rate: 92, custom_tax_rate: 72, item_group: 100, custom_product_category: 88,
-		brand: 118, disabled: 92, name: 200 };
+	// the client wants the full name with its size: it gets the room, Status may need a small scroll
+	const ITEM_WIDTHS = { item_name: 410, custom_barcode: 100, valuation_rate: 90, custom_tax_rate: 56, item_group: 106, custom_product_category: 94,
+		brand: 104, disabled: 101, name: 200 };
 
 	const wanted = (doctype) => COLUMNS[doctype] && !frappe.is_mobile() && frappe.model.can_get_report(doctype);
 
 	function set_columns(lv) {
-		if (cint((lv.user_settings || {}).dacs_report_columns) >= VERSION) return;   // the user's own choice from here on
+		const saved = (lv.view_user_settings || {}).fields || [];
+		// the user's own choice from here on. Without saved columns (the two saves of a first visit can cross) ours are given again
+		if (saved.length && cint((lv.user_settings || {}).dacs_report_columns) >= version(lv.doctype)) {
+			// Frappe puts ID and docstatus before the saved columns; on Item they stay as saved (the ID is needed for the links)
+			if (lv.doctype === "Item") lv.fields = saved.some((f) => f[0] === "name" && f[1] === "Item") ? saved.slice() : saved.concat([["name", "Item"]]);
+			return;
+		}
 		const columns = COLUMNS[lv.doctype].filter((f) => {
 			const df = frappe.meta.get_docfield(lv.doctype, f);
 			return df && !df.report_hide && frappe.perm.has_perm(lv.doctype, df.permlevel, "read")
@@ -34,13 +41,13 @@
 		// Item: the full name comes first and the ID last, as both are mostly the same text
 		const order = lv.doctype === "Item" ? columns.concat("name") : ["name", "docstatus"].concat(columns);
 		lv.fields = order.map((f) => [f, lv.doctype]);
-		frappe.model.user_settings.save(lv.doctype, "dacs_report_columns", VERSION);
+		frappe.model.user_settings.save(lv.doctype, "dacs_report_columns", version(lv.doctype));
 	}
 
-	// Item: Disabled shown as Status (Enabled / Disabled), the name opens the item, and a Sales Rate column. The rate is not a
+	// Item: Disabled shown as Status (Enabled / Disabled), the name opens the item, and the Sales Rate and POS Rate columns. A rate is not a
 	// field of the Item: it is read from Item Price for the lines on the screen, with the user's own right to see prices
-	// (item_list_rates.py), so it can't be sorted, filtered or exported here.
-	const RATE = "dacs_sales_rate";
+	// (item_list_rates.py), so they can't be sorted, filtered or exported here.
+	const RATES = [["dacs_sales_rate", "Sales Rate"], ["dacs_pos_rate", "POS Rate"]];   // in the order of get_rates
 
 	function item_columns(lv) {
 		const esc = frappe.utils.escape_html;
@@ -74,35 +81,36 @@
 
 		const setup = lv.setup_columns;
 		lv.setup_columns = function () {
-			const width = (this.datatable ? this.get_column_widths() : {})[RATE] || 92;
+			const widths = this.datatable ? this.get_column_widths() : {};
 			setup.call(this);
 			if (this.group_by) return;
-			const docfield = { fieldname: RATE, fieldtype: "Currency", label: __("Sales Rate"), parent: this.doctype };
-			const column = { id: RATE, field: RATE, name: docfield.label, content: docfield.label, docfield, width, editable: false, align: "right",
-				dropdown: false, format: (value) => value === undefined || value === null || value === "" ? "" : frappe.format(value, docfield, { always_show_decimals: true }) };
+			const columns = RATES.map(([id, label]) => {
+				const docfield = { fieldname: id, fieldtype: "Currency", label: __(label), parent: this.doctype };
+				return this.columns_map[id] = { id, field: id, name: docfield.label, content: docfield.label, docfield, width: widths[id] || 101, editable: false,
+					align: "right", dropdown: false, format: (value) => value === undefined || value === null || value === "" ? "" : frappe.format(value, docfield, { always_show_decimals: true }) };
+			});
 			const after = this.columns.findIndex((c) => c.id === "valuation_rate");
-			this.columns.splice(after >= 0 ? after + 1 : Math.min(2, this.columns.length), 0, column);
-			this.columns_map[RATE] = column;
+			this.columns.splice(after >= 0 ? after + 1 : Math.min(2, this.columns.length), 0, ...columns);
 		};
-		// this column is not one of the view's fields
+		// these columns are not fields of the view
 		["switch_column", "remove_column_from_datatable"].forEach((f) => {
 			const original_fn = lv[f];
 			lv[f] = function (...columns) {
-				if (columns.some((c) => c && c.field === RATE)) return this.render(true);
+				if (columns.some((c) => c && RATES.some(([id]) => id === c.field))) return this.render(true);
 				return original_fn.apply(this, columns);
 			};
 		});
 		const rates = {};
 		const render = lv.render;
-		const fill = (data) => data.forEach((d) => { if (d.name in rates) d[RATE] = rates[d.name]; });
+		const fill = (data) => data.forEach((d) => { if (d.name in rates) RATES.forEach(([id], i) => { d[id] = rates[d.name][i]; }); });
 		lv.render = function (...args) {
 			fill(this.data);
 			render.apply(this, args);
 			if (this.group_by) return;
 			const missing = this.data.map((d) => d.name).filter((n) => n && !(n in rates));
 			if (!missing.length) return;
-			frappe.call({ method: "erp_dacsinc_custom.item_list_rates.get_sales_rates", type: "POST", args: { items: missing } }).then((r) => {
-				missing.forEach((n) => { rates[n] = ((r && r.message) || {})[n]; });
+			frappe.call({ method: "erp_dacsinc_custom.item_list_rates.get_rates", type: "POST", args: { items: missing } }).then((r) => {
+				missing.forEach((n) => { rates[n] = ((r && r.message) || {})[n] || []; });
 				fill(this.data);
 				render.call(this);
 			});
