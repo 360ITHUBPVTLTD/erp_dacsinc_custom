@@ -15,7 +15,8 @@ frappe.listview_settings['Item'] = frappe.listview_settings['Item'] || {};
         if (existing_onload) {
             try { existing_onload(listview); } catch (e) { /* keep ours working */ }
         }
-        listview.filter_area.add([["Item", "disabled", "=", 0]]);
+        // Report view has a Status column and lists both; there the filter would also refresh the view before it is drawn
+        if (listview.view_name !== "Report") listview.filter_area.add([["Item", "disabled", "=", 0]]);
 
         // System Manager only.
         if (!frappe.user_roles.includes('System Manager')) return;
@@ -79,3 +80,6 @@ frappe.listview_settings['Item'] = frappe.listview_settings['Item'] || {};
         });
     };
 })();
+
+// opens in Report view (public/js/default_report_view.js)
+dacs_default_report_view('Item');
