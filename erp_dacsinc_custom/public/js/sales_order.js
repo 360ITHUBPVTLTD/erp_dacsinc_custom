@@ -50,6 +50,17 @@ function so_stage_alert_html(st, frm) {
 }
 
 frappe.ui.form.on('Sales Order', {
+    // The top Delivery Date goes to every line. ERPNext fills only blank lines, and on save puts the latest line date back on
+    // top, so a changed date was lost (and an old line date gave "Expected Delivery Date should be after Sales Order Date").
+    // A line that needs its own date is changed after this.
+    delivery_date: function (frm) {
+        if (!frm.doc.delivery_date) return;
+        const rows = (frm.doc.items || []).filter(d => d.delivery_date !== frm.doc.delivery_date);
+        rows.forEach(d => { d.delivery_date = frm.doc.delivery_date; });
+        if (!rows.length) return;
+        frm.refresh_field('items');
+        frappe.show_alert({ message: __('Delivery Date set on {0} item line(s).', [rows.length]), indicator: 'green' }, 4);
+    },
     // Bulk / make-to-stock order: confirm "Bulk Approve" with a clear item breakdown — which items are produced
     // from a BOM (subcontract / in-house) and which are bought (Purchase Order). Returns a Promise; rejecting it
     // aborts the workflow transition. Only fires for the Bulk Approve action on a bulk order.
@@ -864,7 +875,7 @@ function generate_stock_overview_table(frm, callback) {
                                 // offer to buy qty an existing incoming PO already covers.
                                 const uncovered_by_incoming = Math.max(0, flt(shortage_qty) - flt(d.total_incoming_qty));
                                 if (uncovered_by_incoming > 0.01 && submitted) {
-                                    action_parts.push(so_buy_btn(d, so_nm, ic_arg, uncovered_by_incoming, undefined, pair_key));
+                                    action_parts.push(...[so_buy_btn(d, so_nm, ic_arg, uncovered_by_incoming, undefined, pair_key), so_mr_btn(d, so_nm, pair_key)].filter(Boolean));
                                 }
                             }
 
@@ -889,7 +900,7 @@ function generate_stock_overview_table(frm, callback) {
                                     + 'already picked or reserved for other Sales Orders. Anything already delivered or '
                                     + 'picked for this order is unaffected — only the remaining quantity is waiting.');
                                 action_parts.push(so_cmd_btn(`show_picked_others_details_modal('${js_str(pair_key)}')`, 'eye', 'View', true));
-                                if (submitted) action_parts.push(so_buy_btn(d, so_nm, ic_arg, needed_stock_qty, undefined, pair_key));
+                                if (submitted) action_parts.push(...[so_buy_btn(d, so_nm, ic_arg, needed_stock_qty, undefined, pair_key), so_mr_btn(d, so_nm, pair_key)].filter(Boolean));
                             } else {
                                 const has_incoming = (flt(d.total_incoming_qty) > 0
                                     || flt(d.total_incoming_po_count) > 0
@@ -2770,8 +2781,13 @@ function so_show_mapped_doc_preview_now(doc, opts) {
     const so_of = it => it.sales_order || '';
     const grouped = selectable && items.some(it => it.sales_order) && new Set(items.map(so_of)).size > 1;
     const focus = opts.focus_so && items.some(it => it.sales_order === opts.focus_so) ? opts.focus_so : null;
-    const checked = items.map(it => !focus || it.sales_order === focus);
+    // opts.focus_line (pair key of the row clicked): that line first, highlighted and the only one ticked.
+    const line_key = String(opts.focus_line || '').split('||');
+    const is_clicked = it => !!opts.focus_line && it.item_code === line_key[0] && (!line_key[2] || it.sales_order_item === line_key[2]);
+    const clicked = items.some(is_clicked);
+    const checked = items.map(it => clicked ? is_clicked(it) : (!focus || it.sales_order === focus));
     const order = items.map((it, i) => i);
+    if (clicked) order.sort((a, b) => is_clicked(items[b]) - is_clicked(items[a]) || a - b);
     // The order the action started from first, then the others by order number.
     const rank = i => (focus && so_of(items[i]) === focus ? '0' : '1') + so_of(items[i]);
     if (grouped) order.sort((a, b) => rank(a).localeCompare(rank(b)) || a - b);
@@ -2800,7 +2816,7 @@ function so_show_mapped_doc_preview_now(doc, opts) {
                 </label></td></tr>`;
         }
         return head + `
-        <tr class="dp-line-row" data-i="${i}">
+        <tr class="dp-line-row${clicked && is_clicked(it) ? ' so-clicked-row' : ''}" data-i="${i}">
             ${selectable ? `<td class="dp-chk"><input type="checkbox" class="dp-line" data-i="${i}"></td>` : ''}
             <td>${esc(it.item_code || '')}${it.item_name && it.item_name !== it.item_code
                 ? `<div class="doc-preview-item-name">${esc(it.item_name)}</div>` : ''}</td>
@@ -3462,34 +3478,32 @@ function so_make_po_from_mr(mr_name) {
     });
 }
 
-// Maps every pending line on the order — ERPNext has no per-item variant.
-function so_make_material_request(so_name) {
+// The row's "Material Request": the same window as "Finished Item MR". It asks only for what is bought (a line with a BOM is
+// made: its raw material is requested instead) and only for what is still short, so a covered line is not listed.
+// ERPNext's own Sales Order → Material Request mapper, used before, took every line of the order.
+// pair_key = the row clicked: its item comes first, highlighted and ticked, the others unticked.
+function so_make_material_request(so_name, pair_key) {
+    if (!window.cur_frm || !cur_frm.doc || cur_frm.doc.name !== so_name) return;
+    if (cur_frm.doc.custom_is_bulk_order) return so_make_bulk_material_request(so_name, pair_key);
+    so_make_fg_material_request_all(cur_frm, { required_by_delivery: true, pick: pair_key || null });
+}
+
+// Bulk / make-to-stock order: in Full mode it is produced whatever is in stock, so the qty is what is ordered less what is
+// delivered or picked, not the shortfall. The made items (BOM on the line) and lines with nothing left are taken off.
+function so_make_bulk_material_request(so_name, pair_key) {
     so_open_mapped_doc({
         method: 'erpnext.selling.doctype.sales_order.sales_order.make_material_request',
         source_name: so_name,
         freeze_message: __('Creating Material Request…'),
         preview_title: __('Review Material Request'),
         confirm_label: __('Create Material Request'),
-        // Same issue as so_make_purchase_order: ERPNext's own mapper only
-        // knows "how much of this SO line has never been put on an MR/PO" —
-        // it has no idea a line is already partly covered by stock, a Pick
-        // List or a Delivery Note, so it maps the FULL remaining qty even
-        // when most of it already shipped straight from stock. Cap every
-        // mapped row back down to this app's own shortfall figure (the
-        // cached per-item stock data the widget itself was built from),
-        // same formula _compute_stage_info-adjacent code uses: required -
-        // delivered - picked (submitted, undelivered) - picked (draft).
+        focus_line: pair_key || null,
         after_map: (doc) => {
-            // Bulk / make-to-stock order: a BOM item is MADE (Subcontract PO) — a Material Request covers its
-            // RAW MATERIAL, not the finished item itself. Drop the made items so the MR only ever asks to buy
-            // the non-BOM finished goods. Normal Sales Orders are untouched.
-            if (cur_frm && cur_frm.doc && cur_frm.doc.custom_is_bulk_order) {
-                const made = new Set((cur_frm.doc.items || []).filter(i => i.bom_no).map(i => i.item_code));
-                doc.items = (doc.items || []).filter(row => !made.has(row.item_code));
-            }
-            (doc.items || []).forEach(row => {
+            const made = new Set((cur_frm.doc.items || []).filter(i => i.bom_no).map(i => i.item_code));
+            doc.items = (doc.items || []).filter(row => !made.has(row.item_code));
+            doc.items.forEach(row => {
                 // A line of an item that is on several lines has its own entry (so_stock_pair_key).
-                const cached = (row.sales_order_item && (cur_frm && cur_frm.custom_stock_data || {})[`${row.item_code}||no_bom||${row.sales_order_item}`])
+                const cached = (row.sales_order_item && (cur_frm.custom_stock_data || {})[`${row.item_code}||no_bom||${row.sales_order_item}`])
                     || get_cached_stock_row(`${row.item_code}||no_bom`);
                 if (!cached) return;
                 const needed = flt(cached.required_qty) - flt(cached.delivered_qty)
@@ -3499,6 +3513,7 @@ function so_make_material_request(so_name) {
                     if (row.conversion_factor) row.stock_qty = flt(needed) * flt(row.conversion_factor);
                 }
             });
+            doc.items = doc.items.filter(row => flt(row.qty) > 0.001);
         }
     });
 }
@@ -3734,54 +3749,70 @@ function so_resolve_single_so_line(frm, pair_key, d) {
     return matches.length === 1 ? matches[0].name : null;
 }
 
+// How much of a bought line (no BOM on it) is still to request: To Buy less what a PO / MR already covers; 0 for a made line.
+// Used by the Finished Item MR window and by the row's Material Request button.
+function so_fg_uncovered(d) {
+    const none = { uncovered: 0, truly_available: 0 };
+    // "Made" means this LINE has a BOM — exactly the test so_buy_btn uses
+    // to choose between a Purchase Order and a Subcontract PO. The Item
+    // master's own is_sub_contracted_item flag is NOT sufficient on its
+    // own: it can be set on an item that is bought outright on this line
+    // (confirmed live — "Item 1 without BOM" carries the flag with no
+    // bom_no), and treating that as made skipped exactly the rows this
+    // action exists for.
+    const is_made = (d.is_sub_contracted_item || d.is_bom_item) && d.bom_no;
+    if (is_made) return none;
+
+    const required = flt(d.required_qty);
+    const delivered = flt(d.delivered_qty);
+    const picked_sub = flt(d.picked_submitted_undelivered_qty);
+    const picked_draft = flt(d.picked_draft_qty_so);
+    const all_reservation = picked_sub + picked_draft
+        + flt(d.picked_for_others_qty) + flt(d.draft_qty_for_others)
+        + flt(d.picked_submitted_other_rows) + flt(d.picked_draft_other_rows);
+
+    const truly_available = Math.max(0, flt(d.total_available_stock) - all_reservation);
+    const remaining_to_plan = required - (delivered + picked_sub + picked_draft);
+    // The widget's own To Make/Buy (fg_shortfall) when present — it also
+    // takes out stock reserved as raw material for a BOM and stock out at
+    // embroidery, which this local formula does not know about.
+    const rp = d.rm_procurement_status || {};
+    const shortage = rp.fg_shortfall != null
+        ? flt(rp.fg_shortfall)
+        : Math.max(0, remaining_to_plan - truly_available);
+    // total_incoming_qty covers SUBMITTED POs/EWOs only. A qty already
+    // sitting on an open Material Request or a draft PO has been asked for
+    // too — raising ANOTHER request for it is the duplicate this button
+    // must not offer. total_paper_coverage_qty is that figure, already
+    // de-duplicated server-side (a draft PO raised from an MR is the same
+    // qty as that MR's open balance, not another one).
+    const covered = flt(d.total_incoming_qty) + flt(d.total_paper_coverage_qty);
+    const uncovered = Math.max(0, shortage - covered);
+    return { uncovered: uncovered > 0.001 ? uncovered : 0, truly_available };
+}
+
+// The Delivery Date of the line a request serves; of an item on several lines, the earliest.
+function so_line_delivery_date(frm, row) {
+    const lines = (frm.doc.items || []).filter(i => row.sales_order_item ? i.name === row.sales_order_item
+        : (i.item_code === row.item_code && !i.bom_no));
+    return lines.map(i => i.delivery_date).filter(Boolean).sort()[0] || null;
+}
+
 function so_collect_pending_fg(frm) {
     const out = [];
     Object.entries(frm.custom_stock_data || {}).forEach(([pair_key, d]) => {
-        // "Made" means this LINE has a BOM — exactly the test so_buy_btn uses
-        // to choose between a Purchase Order and a Subcontract PO. The Item
-        // master's own is_sub_contracted_item flag is NOT sufficient on its
-        // own: it can be set on an item that is bought outright on this line
-        // (confirmed live — "Item 1 without BOM" carries the flag with no
-        // bom_no), and treating that as made skipped exactly the rows this
-        // action exists for.
-        const is_made = (d.is_sub_contracted_item || d.is_bom_item) && d.bom_no;
-        if (is_made) return;
-
-        const required = flt(d.required_qty);
-        const delivered = flt(d.delivered_qty);
-        const picked_sub = flt(d.picked_submitted_undelivered_qty);
-        const picked_draft = flt(d.picked_draft_qty_so);
-        const all_reservation = picked_sub + picked_draft
-            + flt(d.picked_for_others_qty) + flt(d.draft_qty_for_others)
-            + flt(d.picked_submitted_other_rows) + flt(d.picked_draft_other_rows);
-
-        const truly_available = Math.max(0, flt(d.total_available_stock) - all_reservation);
-        const remaining_to_plan = required - (delivered + picked_sub + picked_draft);
-        // The widget's own To Make/Buy (fg_shortfall) when present — it also
-        // takes out stock reserved as raw material for a BOM and stock out at
-        // embroidery, which this local formula does not know about.
-        const rp = d.rm_procurement_status || {};
-        const shortage = rp.fg_shortfall != null
-            ? flt(rp.fg_shortfall)
-            : Math.max(0, remaining_to_plan - truly_available);
-        // total_incoming_qty covers SUBMITTED POs/EWOs only. A qty already
-        // sitting on an open Material Request or a draft PO has been asked for
-        // too — raising ANOTHER request for it is the duplicate this button
-        // must not offer. total_paper_coverage_qty is that figure, already
-        // de-duplicated server-side (a draft PO raised from an MR is the same
-        // qty as that MR's open balance, not another one).
-        const covered = flt(d.total_incoming_qty) + flt(d.total_paper_coverage_qty);
-        const uncovered = Math.max(0, shortage - covered);
-        if (uncovered <= 0.001) return;
+        const { uncovered, truly_available } = so_fg_uncovered(d);
+        if (!uncovered) return;
 
         out.push({
+            pair_key: pair_key,
             item_code: d.item_code,
             item_name: d.item_name || d.item_code,
             qty: flt(uncovered, 3),
             uom: d.stock_uom || '',
             warehouse: d.warehouse || '',
-            required: required,
-            delivered: delivered,
+            required: flt(d.required_qty),
+            delivered: flt(d.delivered_qty),
             stock: truly_available,
             incoming: flt(d.total_incoming_qty) + flt(d.total_paper_coverage_qty),
             // The Sales Order LINE this request serves — set only when the
@@ -3806,7 +3837,26 @@ function so_collect_pending_fg(frm) {
  * order — the counterpart of so_make_rm_material_request_all, which covers the
  * raw materials of the items that ARE made.
  */
-function so_make_fg_material_request_all(frm) {
+// Tick boxes of the two Material Request windows: an unticked line's qty is switched off and is neither counted nor sent.
+function so_wire_line_ticks(dialog, qty_input) {
+    const $w = dialog.$wrapper;
+    const refresh_ticks = () => {
+        const $ticks = $w.find('.mr-pick'), n = $ticks.filter(':checked').length;
+        $ticks.each(function () { $(this).closest('tr').find(qty_input).prop('disabled', !this.checked); });
+        $w.find('.mr-pick-all').prop({ checked: n === $ticks.length, indeterminate: n > 0 && n < $ticks.length });
+        $w.find('.mr-pick-count').text(__('{0} of {1} items', [n, $ticks.length]));
+        $w.find(qty_input).first().trigger('input');
+    };
+    $w.on('change', '.mr-pick', refresh_ticks);
+    $w.on('change', '.mr-pick-all', function () {
+        $w.find('.mr-pick').prop('checked', this.checked);
+        refresh_ticks();
+    });
+    refresh_ticks();
+}
+
+// opts.required_by_delivery: Required By = the line's Delivery Date (else today).
+function so_make_fg_material_request_all(frm, opts) {
     inject_so_styles();
     const rows = so_collect_pending_fg(frm);
     if (!rows.length) {
@@ -3815,18 +3865,30 @@ function so_make_fg_material_request_all(frm) {
     }
 
     const total_lines = rows.length;
-    const body = `
+    // Every line has a tick box. From a row (opts.pick) the clicked item is first, highlighted and the only one ticked; from the
+    // order's own "Finished Item MR" button all are ticked.
+    const pick = (opts && opts.pick) || null;
+    const is_picked = r => !!pick && r.pair_key === pick;
+    const found = rows.some(is_picked);
+    if (found) rows.sort((a, b) => is_picked(b) - is_picked(a));
+    const picked_name = pick ? String(pick).split('||')[0] : '';
+    const pick_hint = !pick ? '' : `<p class="doc-preview-hint" style="margin:0 2px 10px;">${found
+        ? __('{0} is ticked. Tick other items to add them to the same Material Request.', [`<b>${esc(picked_name)}</b>`])
+        : __('{0} has nothing left to request. These other items of the order are short: tick what you want.', [`<b>${esc(picked_name)}</b>`])}</p>`;
+    const body = `${pick ? pick_hint : `
         <p class="doc-preview-hint" style="margin:0 2px 10px;">
             ${__('One Material Request will be created for these {0} item(s) — finished goods that are bought rather than made, so the item itself is what gets requested.', [total_lines])}
-        </p>
+        </p>`}
         <div class="doc-preview-wrap"><table class="doc-preview-table" style="table-layout:fixed;">
             <thead><tr>
+                <th style="width:36px;"><input type="checkbox" class="mr-pick-all" title="${esc(__('Tick all'))}"></th>
                 <th style="width:30%;">${__('Item')}</th>
                 <th style="width:44%;">${__('How this qty is worked out')}</th>
                 <th style="width:26%;" class="text-right">${__('Request')}</th>
             </tr></thead>
             <tbody>${rows.map((r, i) => `
-                <tr>
+                <tr class="${is_picked(r) ? 'so-clicked-row' : ''}">
+                    <td><input type="checkbox" class="mr-pick" ${!pick || is_picked(r) ? 'checked' : ''}></td>
                     <td>
                         <b>${esc(r.item_code)}</b>${r.item_name && r.item_name !== r.item_code
             ? `<div class="doc-preview-item-name">${esc(r.item_name)}</div>` : ''}
@@ -3851,13 +3913,14 @@ function so_make_fg_material_request_all(frm) {
                     </td>
                 </tr>`).join('')}</tbody>
             <tfoot><tr>
-                <td>${__('Total')} · ${rows.length} ${rows.length === 1 ? __('item') : __('items')}</td>
+                <td></td>
+                <td>${__('Total')} · <span class="mr-pick-count">${rows.length} ${rows.length === 1 ? __('item') : __('items')}</span></td>
                 <td></td>
                 <td class="text-right"><span class="fg-req-total">${flt(rows.reduce((s, r) => s + flt(r.qty), 0), 2)}</span></td>
             </tr></tfoot>
         </table></div>
         <p class="doc-preview-hint" style="margin:10px 2px 0;">
-            ${__('Request less than the full shortfall to take only part of it now — set a line to 0 to leave it out.')}
+            ${__('Request less than the full shortfall to take only part of it now — untick a line to leave it out.')}
             <br><b>${__('Submit the Material Request to have it counted.')}</b>
             ${__('It opens as a draft, and a draft commits nothing — the shortfall here only drops once it is submitted.')}
         </p>`;
@@ -3875,7 +3938,7 @@ function so_make_fg_material_request_all(frm) {
                 const row = rows[parseInt($inp.data('idx'), 10)];
                 const max = flt($inp.data('max'));
                 const val = flt($inp.val());
-                if (!row) return;
+                if (!row || $inp.prop('disabled')) return;   // unticked
                 if (val - max > 0.001) { over = { code: row.item_code, val: val, max: max, uom: row.uom }; return false; }
                 if (val > 0.001) {
                     chosen.push({
@@ -3885,6 +3948,7 @@ function so_make_fg_material_request_all(frm) {
                         // coverage for the line, and stays inside the
                         // over-request cap (guard_mr_item_not_over_so_need).
                         sales_order_item: row.sales_order_item || undefined,
+                        schedule_date: (opts && opts.required_by_delivery && so_line_delivery_date(frm, row)) || undefined,
                     });
                 }
             });
@@ -3898,7 +3962,7 @@ function so_make_fg_material_request_all(frm) {
                 return;
             }
             if (!chosen.length) {
-                frappe.msgprint(__('Every line is set to 0 — nothing to request.'));
+                frappe.msgprint(__('Tick at least one item with a qty.'));
                 return;
             }
 
@@ -3925,9 +3989,10 @@ function so_make_fg_material_request_all(frm) {
     dialog.fields_dict.preview.$wrapper.html(body);
     dialog.$wrapper.on('input change', '.fg-req-qty', () => {
         let tot = 0;
-        dialog.$wrapper.find('.fg-req-qty').each(function () { tot += flt($(this).val()); });
+        dialog.$wrapper.find('.fg-req-qty:not(:disabled)').each(function () { tot += flt($(this).val()); });
         dialog.$wrapper.find('.fg-req-total').text(flt(tot, 2));
     });
+    so_wire_line_ticks(dialog, '.fg-req-qty');
     dialog.show();
 }
 
@@ -3954,6 +4019,7 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
         </p>
         <div class="doc-preview-wrap"><table class="doc-preview-table" style="table-layout:fixed;">
             <thead><tr>
+                <th style="width:36px;"><input type="checkbox" class="mr-pick-all" title="${esc(__('Tick all'))}"></th>
                 <th style="width:22%;">${__('Raw Material')}</th>
                 <th style="width:28%;">${__('Needed by (finished good)')}</th>
                 <th style="width:30%;">${__('How this qty is worked out')}</th>
@@ -3961,6 +4027,7 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
             </tr></thead>
             <tbody>${rows.map((r, i) => `
                 <tr>
+                    <td><input type="checkbox" class="mr-pick" checked></td>
                     <td>
                         <b>${esc(r.item_code)}</b>${r.item_name && r.item_name !== r.item_code
             ? `<div class="doc-preview-item-name">${esc(r.item_name)}</div>` : ''}
@@ -3998,13 +4065,14 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
                     </td>
                 </tr>`).join('')}</tbody>
             <tfoot><tr>
-                <td>${__('Total')} · ${rows.length} ${rows.length === 1 ? __('item') : __('items')}</td>
+                <td></td>
+                <td>${__('Total')} · <span class="mr-pick-count"></span></td>
                 <td colspan="2"></td>
                 <td class="text-right"><span class="rm-req-total">${flt(rows.reduce((s, r) => s + flt(r.qty), 0), 2)}</span></td>
             </tr></tfoot>
         </table></div>
         <p class="doc-preview-hint" style="margin:10px 2px 0;">
-            ${__('Request less than the full shortfall if you only want part of it now — set a line to 0 to leave it out entirely; the rest stays short and can be requested later.')}
+            ${__('Request less than the full shortfall if you only want part of it now — untick a line to leave it out entirely; the rest stays short and can be requested later.')}
             <br><b>${__('Submit the Material Request to have it counted.')}</b>
             ${__('It opens as a draft, and a draft commits nothing — the shortfall here only drops (and stops being asked for again) once it is submitted, at which point it counts as Pending MR.')}
         </p>`;
@@ -4030,7 +4098,7 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
                 const max = flt($inp.data('max'));
                 const val = flt($inp.val());
                 const row = rows[idx];
-                if (!row) return;
+                if (!row || $inp.prop('disabled')) return;   // unticked
                 if (val - max > 0.001) {
                     over = { code: row.item_code, val: val, max: max, uom: row.uom };
                     return false;
@@ -4053,7 +4121,7 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
                 return;
             }
             if (!chosen.length) {
-                frappe.msgprint(__('Every line is set to 0 — nothing to request. Enter a qty on at least one raw material.'));
+                frappe.msgprint(__('Tick at least one raw material with a qty.'));
                 return;
             }
 
@@ -4088,9 +4156,10 @@ function so_make_rm_material_request_all(frm, only_pair_key) {
     dialog.fields_dict.preview.$wrapper.html(body);
     dialog.$wrapper.on('input change', '.rm-req-qty', () => {
         let tot = 0;
-        dialog.$wrapper.find('.rm-req-qty').each(function () { tot += flt($(this).val()); });
+        dialog.$wrapper.find('.rm-req-qty:not(:disabled)').each(function () { tot += flt($(this).val()); });
         dialog.$wrapper.find('.rm-req-total').text(flt(tot, 2));
     });
+    so_wire_line_ticks(dialog, '.rm-req-qty');
     dialog.show();
 }
 
@@ -4719,7 +4788,7 @@ function create_pick_list_for_bulk(frm, items, total_qty) {
     frappe.confirm(
         `Create a bulk Pick List for <b>${Math.floor(total_qty)}</b> units across <b>${items.length}</b> item(s)`
         + ` on <b>${esc(frm.doc.name)}</b>?`
-        + `<ul style="margin-top:8px; font-size:12px; max-height:180px; overflow:auto;">${item_lines}</ul>`
+        + `<ul class="dacs-item-list" style="margin-top:8px; font-size:12px; max-height:180px; overflow:auto;">${item_lines}</ul>`
         + `<small class="text-muted">This will create draft Pick Lists immediately without leaving the page.</small>`,
         () => so_open_pick_list_draft(frm.doc.name, line_items)
     );
@@ -5921,7 +5990,7 @@ function so_shortfall_actions(d, so_nm, ic_arg, pair_key, qty, submitted, allow_
     } else if (has_incoming) {
         const uncovered_by_incoming = Math.max(0, flt(qty) - flt(d.total_incoming_qty));
         if (uncovered_by_incoming > 0.01 && submitted) {
-            buttons.push(so_buy_btn(d, so_nm, ic_arg, uncovered_by_incoming, primary, pair_key));
+            buttons.push(...[so_buy_btn(d, so_nm, ic_arg, uncovered_by_incoming, primary, pair_key), so_mr_btn(d, so_nm, pair_key)].filter(Boolean));
         }
         buttons.push(so_cmd_btn(`show_details_modal('${js_str(pair_key)}','incoming_docs')`, 'eye', 'Track Incoming',
             primary && uncovered_by_incoming <= 0.01));
@@ -5937,7 +6006,7 @@ function so_shortfall_actions(d, so_nm, ic_arg, pair_key, qty, submitted, allow_
     } else if (submitted) {
         buttons.push(so_buy_btn(d, so_nm, ic_arg, qty, primary, pair_key));
         if (!d.is_bom_item) {
-            buttons.push(so_cmd_btn(`so_make_material_request('${so_nm}')`, 'file-text-o', 'Material Request'));
+            buttons.push(so_cmd_btn(`so_make_material_request('${so_nm}','${js_str(pair_key || '')}')`, 'file-text-o', 'Material Request'));
         }
     }
     return { buttons, status_note, rm_blocks_this, has_incoming };
@@ -5969,6 +6038,11 @@ function so_dn_si_status_label(route_lock) {
     return 'Ready for DN / SI';
     */
     return 'Ready — Delivery Note';
+}
+
+// The row's "Material Request" beside "Purchase Order", wherever a bought line still has something to request.
+function so_mr_btn(d, so_nm, pair_key) {
+    return so_fg_uncovered(d).uncovered ? so_cmd_btn(`so_make_material_request('${so_nm}','${js_str(pair_key || '')}')`, 'file-text-o', 'Material Request') : '';
 }
 
 // A Next Action command button. `primary` marks the one step that moves

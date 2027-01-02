@@ -3360,11 +3360,11 @@ class OrderFlow {
             jobwork: __('Search SCO PO / Receipt #, Jobber, Item name, Sales Order…'),
             stock: __('Search item code, item name…'),
             picklist: __('Search Pick List #, Customer, Sales Order, Item…'),
-            billing: __('Search Sales Order #, Customer…'),
-            accounts: __('Search Invoice #, Customer, Supplier, Sales Order, Cust PO / Supplier Inv #…'),
-            approval: __('Search Sales Order #, Customer…'),
+            billing: __('Search Sales Order #, Customer, Item…'),
+            accounts: __('Search Invoice #, Customer, Supplier, Item, Sales Order, Cust PO / Supplier Inv #…'),
+            approval: __('Search Sales Order #, Customer, Item…'),
             uniform: __('Search transfers…'),
-            logistics: __('Search Sales Invoice #, Customer…'),
+            logistics: __('Search Sales Invoice #, Customer, Item…'),
             kit: __('Search Stock Entry #, item…')
         };
         this.$body.find('#of-search').attr('placeholder', placeholders[tab] || __('Search…'));

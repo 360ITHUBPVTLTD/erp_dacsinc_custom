@@ -68,6 +68,8 @@ app_include_js = [
     "/assets/erp_dacsinc_custom/js/pos_item_view.js?v=1.0.0",
     # Send to HO through Transit: dialogs for the POS Requests Board and the Stock Entry form (pos_transit.py)
     "/assets/erp_dacsinc_custom/js/pos_transit.js?v=1.2.4",
+    # "Search item code or name" above the item list of every window (item_search.js) — bump ?v= on change
+    "/assets/erp_dacsinc_custom/js/item_search.js?v=1.0.1",
     # Overall discount skips items ticked "Exclude from Overall Discount" (overall_discount.py)
     "/assets/erp_dacsinc_custom/js/overall_discount.js?v=1.0.1",
     # Workspace shortcuts without a count filter are not counted (single DocTypes have no table)
@@ -91,7 +93,7 @@ app_include_css = [
     # so-* design system (Sales Order "Item Stock & Action Plan", incl. the bulk / make-to-stock view): loaded
     # globally so the form and the Order Flow dashboard render the same so-* markup; sales_order.js no longer
     # injects these styles itself (inject_so_styles is a no-op) — bump ?v= on every edit
-    "/assets/erp_dacsinc_custom/css/so_design_system.css?v=1.0.3"
+    "/assets/erp_dacsinc_custom/css/so_design_system.css?v=1.0.5"
 ]
 
 # include js, css files in header of web template
